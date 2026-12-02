@@ -24,7 +24,7 @@ At 80×24 — single column, two events, all six keys:
   TODAY                                                             next 14:00
     09:00  Standup                                                         30m
   ▸ 14:00  Dentist                                                         60m
-  3h56 free · until 14:00 · no rain today
+  no rain today
 
   SLIPPING
   ! tinygpt idle 4d · 1 inbox item > 7 days
@@ -53,7 +53,7 @@ At 120×40 — two columns, up to five events, a day strip, and the free windows
   ○ Lesson 0.2 — matmul & broadcasting                   40m      09:00  Standup                                   30m
   ○ Wire the weather pane                                       ▸ 14:00  Dentist                                   60m
                                                                   19:00  Deep work block                           90m
-                                                                3h56 free · until 14:00 · no rain today
+                                                                no rain today
 
 
   08:00 ───────▓▓▓▓────│────────────────────────────▓▓▓▓▓▓▓──────────────────────────────▓▓▓▓▓▓▓▓▓▓▓─────────── 22:00
@@ -147,9 +147,9 @@ The screen refreshes itself every 15 seconds for the clock and free window, and 
 | `helm now` | One line: current action, minutes, reason, current event |
 | `helm --brief` | Same one-liner (for shell prompts) |
 | `helm --dump-state` | Print the whole `State` as JSON |
-| `helm --preview 80x24` | Render the screen at a fixed size and exit (minimum 20×10) |
+| `helm --preview 80x24` | Render the screen at a fixed size and exit (below 60×18 it prints the size notice) |
 | `helm --demo` | Use the built-in sample state instead of real sources |
-| `helm --no-color` | Plain text in `--preview` (the TUI also honours `NO_COLOR`) |
+| `helm --no-color` | Switch the TUI and `--preview` to the mono palette (also `NO_COLOR=1`) |
 | `helm cal add "Dentist" --at "14:00" --for 60` | Add an event today, or pass `"YYYY-MM-DD HH:MM"` |
 | `helm cal list` | List today's events with IDs |
 | `helm cal rm <id>` | Delete an event |
@@ -216,14 +216,14 @@ Relative paths in `~/.config/helm/config.toml` resolve from the current working 
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -e .
-PYTHONPATH=src .venv/bin/python -m pytest -q      # 109 tests
-.venv/bin/ruff check src tests
-.venv/bin/ruff format src tests
+.venv/bin/pip install -e . pytest ruff
+PYTHONPATH=src .venv/bin/python -m pytest -q      # 301 tests
+.venv/bin/ruff check src tests scripts
+.venv/bin/ruff format src tests scripts
 PYTHONPATH=src .venv/bin/helm --demo --preview 80x24
 ```
 
-`flow.py` holds the sources and the ranker; `render.py` is a pure `State + size -> Rich Text` layer; `app.py` is the Textual shell — keys, painting, timers, and the background weather fetch. A full rebuild (`build_state`) runs in the refresh action and reads files, SQLite, and git synchronously; the git call is capped at 2 seconds. `docs/SPEC.md` is the authoritative behaviour spec.
+`flow.py` holds the sources and the ranker; `render.py` is a pure `State + size -> Rich Text` layer; `app.py` is the Textual shell — keys, painting, timers, and workers. Initial paint is built before the app starts; `r` and the 300s timer rebuild in a worker thread with its own SQLite connection, so the UI thread never waits on files, git, or weather. The git call is capped at 2 seconds. `docs/SPEC.md` is the authoritative behaviour spec.
 
 ## Limitations
 
@@ -233,5 +233,5 @@ PYTHONPATH=src .venv/bin/helm --demo --preview 80x24
 - No mouse, no tabs, no settings screen. One screen by design.
 - Weather is current conditions plus the first hour with 50%+ rain probability. Nothing more.
 - `d` only completes the NOW item. To finish something further down, complete your way to it or edit the file.
-- `helm --no-color` affects `--preview`; in the TUI, set `NO_COLOR=1`.
-- `--demo` supplies sample data but still opens the real config and database, so `d` / `a` / `n` write to your real files.
+- `helm --no-color` and `NO_COLOR=1` switch the screen to the mono palette.
+- `--demo` uses in-memory storage and sample data; `d` / `a` / `n` never touch your real files.

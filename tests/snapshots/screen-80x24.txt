@@ -13,7 +13,7 @@
   TODAY                                                             next 14:00
     09:00  Standup                                                         30m
   ▸ 14:00  Dentist                                                         60m
-  3h56 free · until 14:00 · no rain today
+  no rain today
 
   SLIPPING
   ! tinygpt idle 4d · 1 inbox item > 7 days

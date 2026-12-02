@@ -13,7 +13,7 @@
   ○ Lesson 0.2 — matmul & broadcasting                   40m      09:00  Standup                                   30m
   ○ Wire the weather pane                                       ▸ 14:00  Dentist                                   60m
                                                                   19:00  Deep work block                           90m
-                                                                3h56 free · until 14:00 · no rain today
+                                                                no rain today
 
 
   08:00 ───────▓▓▓▓────│────────────────────────────▓▓▓▓▓▓▓──────────────────────────────▓▓▓▓▓▓▓▓▓▓▓─────────── 22:00

@@ -215,7 +215,8 @@ def test_help_lists_every_key() -> None:
     rendered = render_plain(render_help(fake_state(), 80, 24), 80, 24)
     for keys in ("a add", "n note", "d done", "r refresh", "? help", "q quit"):
         assert keys in rendered
-    assert "esc or any key to close" in rendered
+    assert "esc close" in rendered
+    assert "any key closes" in rendered
 
 
 def test_help_lists_every_source() -> None:
@@ -298,10 +299,12 @@ def test_long_event_title_truncates_without_wrapping() -> None:
     assert hits[0].rstrip().endswith("60m")
 
 
-def test_long_momentum_line_truncates_with_ellipsis() -> None:
-    rendered = "\n".join(screen_lines(fake_state(), 56, 24))
-    assert "…" in rendered
-    assert all(cell_len(line) <= 56 for line in screen_lines(fake_state(), 56, 24))
+def test_minimum_width_never_overflows() -> None:
+    state = fake_state()
+    state.do_now = Action("job", "X" * 200, "why", "job", 15)
+    lines = screen_lines(state, 60, 24)
+    assert "…" in "\n".join(lines)
+    assert all(cell_len(line) <= 60 for line in lines)
 
 
 # --------------------------------------------------------------------------- footer + flash

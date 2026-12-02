@@ -151,14 +151,14 @@ def clip(line: Text, width: int) -> Text:
 
 def age_text(seconds: int | None, p: Palette) -> Text:
     if seconds is None:
-        return Text("absent", style=p.whisper)
+        return Text("absent", style=p.quiet)
     if seconds < 60:
-        return Text("fresh", style=p.whisper)
+        return Text("fresh", style=p.quiet)
     if seconds < 3600:
-        return Text(f"{seconds // 60}m old", style=p.whisper)
+        return Text(f"{seconds // 60}m old", style=p.quiet)
     if seconds < 86_400:
-        return Text(f"{seconds // 3600}h old", style=p.whisper)
-    return Text(f"{seconds // 86_400}d old", style=p.whisper)
+        return Text(f"{seconds // 3600}h old", style=p.quiet)
+    return Text(f"{seconds // 86_400}d old", style=p.quiet)
 
 
 def span_text(minutes: int) -> str:
@@ -170,7 +170,7 @@ def weather_text(state: State, p: Palette) -> Text:
     source = state.sources.get("weather", Source("weather"))
     if not source.ok or state.weather in {"—", "weather unavailable", ""}:
         if not source.ok and source.age_seconds is None and not source.error:
-            return Text("weather —", style=p.whisper)
+            return Text("weather —", style=p.quiet)
         return Text("weather unavailable", style=p.bad)
     temp, _, condition = state.weather.partition(" ")
     out = Text()
@@ -179,7 +179,7 @@ def weather_text(state: State, p: Palette) -> Text:
         out.append(f" {condition}", style=p.quiet)
     stale = source.age_seconds
     if stale is not None and stale > 2 * 3600:
-        out.append(f" · {stale // 3600}h old", style=p.whisper)
+        out.append(f" · {stale // 3600}h old", style=p.quiet)
     return out
 
 
@@ -362,20 +362,19 @@ def today_block(state: State, width: int, p: Palette, limit: int = 3) -> list[Te
         right = Text(f"{event.duration_min}m", style=p.quiet)
         lines.append(row(left, right, width))
 
+    # The hero already carries the free-time synthesis. Keep this line for
+    # conditions so the two panes do not say the same thing twice.
     summary = Text()
-    if state.current_event:
-        summary.append(
-            f"{state.current_event.title} ends {state.current_event.end:%H:%M}", style=p.quiet
-        )
-    elif state.next_event and state.free_minutes is not None:
-        summary.append(f"{span_text(state.free_minutes)} free", style=p.quiet)
-        summary.append(f" · until {state.next_event.start:%H:%M}", style=p.whisper)
-    else:
-        summary.append("the rest of the day is open", style=p.whisper)
-    if state.weather_detail and weather_ok and not state.weather_detail.startswith("run "):
-        summary.append(" · ", style=p.whisper)
+    if weather_ok and state.weather_detail and not state.weather_detail.startswith("run "):
         summary.append(state.weather_detail, style=p.quiet)
-    lines.append(fit_text(summary, width))
+    elif state.current_event:
+        summary.append(
+            f"{state.current_event.title} until {state.current_event.end:%H:%M}", style=p.quiet
+        )
+    elif not state.next_event:
+        summary.append("the rest of the day is open", style=p.whisper)
+    if summary.cell_len:
+        lines.append(fit_text(summary, width))
     return lines
 
 
@@ -463,14 +462,19 @@ def compact_slipping(state: State, width: int, p: Palette) -> Text:
 
 def compact_momentum(state: State, width: int, p: Palette) -> Text:
     m = state.momentum
+    learning_ok = state.sources.get("learning", Source("learning")).ok
+    commits_ok = state.sources.get("commits", Source("commits")).ok
+    tasks_ok = state.sources.get("tasks", Source("tasks")).ok
     lessons = (
-        (f"{m.lessons_done}/{m.lessons_total}", "lessons") if m.lessons_total else ("—", "lessons")
+        (f"{m.lessons_done}/{m.lessons_total}", "lessons")
+        if m.lessons_total and learning_ok
+        else ("—", "lessons")
     )
     day_label = "day" if m.days_active == 1 else "days"
     parts = [
         lessons,
-        (str(m.commits_week), "commits"),
-        (str(m.tasks_done), "tasks"),
+        (str(m.commits_week) if commits_ok else "—", "commits"),
+        (str(m.tasks_done) if tasks_ok else "—", "tasks"),
         (str(m.days_active), day_label),
     ]
     line = Text()
@@ -549,19 +553,24 @@ def footer_block(
         style = p.good if flash_kind == "ok" else (p.bad if flash_kind == "bad" else p.quiet)
         right = Text(flash, style=style)
     else:
-        stamp = f"refreshed {refreshed_at:%H:%M}" if refreshed_at else ""
+        compact = width < 74
         style = p.quiet
         if refreshed_at and state.age != "fresh":
-            stamp = f"partial · {refreshed_at:%H:%M}"
+            stamp = "partial" if compact else f"partial · {refreshed_at:%H:%M}"
             style = p.bad
+        elif refreshed_at:
+            stamp = f"{refreshed_at:%H:%M}" if compact else f"refreshed {refreshed_at:%H:%M}"
+        else:
+            stamp = ""
         right = Text(stamp, style=style)
 
     if width < 44:
         keys = [("a", "add"), ("d", "done"), ("r", "refresh"), ("q", "quit")]
+    sep = "  " if width < 72 else "   "
     left = Text()
     for index, (key, name) in enumerate(keys):
         if index:
-            left.append("   ", style=p.whisper)
+            left.append(sep, style=p.whisper)
         left.append_text(keycap(key, name, p))
 
     budget = width - left.cell_len - 1
@@ -616,9 +625,10 @@ def render_screen(
             right_w = content - left_w - GUTTER
             next_lines = next_block(state, left_w, p, limit=next_limit)
             today_lines = today_block(state, right_w, p, limit=event_limit)
+            empty_next = "— nothing after this" if state.do_now else "— nothing queued"
             left = next_lines or [
                 section_label("next", left_w, p),
-                Text("— queue is clear", style=p.whisper),
+                Text(empty_next, style=p.whisper),
             ]
             rows = max(len(left), len(today_lines))
             for index in range(rows):
@@ -727,41 +737,39 @@ def render_help(
         ]
     )
     lines.append(blank(content))
-    lines.append(Text("SOURCES", style=p.style(p.muted, bold=True)))
-    ordered = ["tasks", "learning", "inbox", "agenda", "commits", "weather"]
-    for name in ordered:
-        source = state.sources.get(name)
-        if source is None:
-            continue
-        label = {
-            "tasks": "tasks.md",
-            "learning": "PROGRESS.md",
-            "inbox": "inbox/",
-            "agenda": "local agenda",
-            "commits": "git log",
-            "weather": "Open-Meteo",
-        }[name]
-        line = Text(f"{label:<16}", style=p.quiet)
-        if not source.ok:
-            line.append(source.error or "unavailable", style=p.bad)
-        else:
-            line.append_text(age_text(source.age_seconds, p))
-        lines.append(fit_text(line, content))
-    lines.append(blank(content))
-    lines.append(Text("esc or any key to close", style=p.whisper))
+    if height >= 24:
+        lines.append(Text("SOURCES", style=p.style(p.muted, bold=True)))
+        ordered = ["tasks", "learning", "inbox", "agenda", "commits", "weather"]
+        for name in ordered:
+            source = state.sources.get(name)
+            if source is None:
+                continue
+            label = {
+                "tasks": "tasks.md",
+                "learning": "PROGRESS.md",
+                "inbox": "inbox/",
+                "agenda": "local agenda",
+                "commits": "git log",
+                "weather": "Open-Meteo",
+            }[name]
+            line = Text(f"{label:<16}", style=p.quiet)
+            if not source.ok:
+                line.append(source.error or "unavailable", style=p.bad)
+            else:
+                line.append_text(age_text(source.age_seconds, p))
+            lines.append(fit_text(line, content))
+    else:
+        lines.append(Text("source ages · run helm doctor", style=p.quiet))
 
     body = lines[: max(0, height - 2)]
     while len(body) < height - 2:
         body.append(blank(content))
     body.append(blank(content))
-    body.append(
-        footer_block(
-            state,
-            content,
-            p,
-            hint="esc closes",
-        )
-    )
+    help_footer = Text()
+    help_footer.append("esc", style=p.warm_bold)
+    help_footer.append(" close", style=p.quiet)
+    help_footer.append("   ·   any key closes", style=p.whisper)
+    body.append(fit_text(help_footer, content))
 
     out = Text()
     for index, line in enumerate(body[:height]):

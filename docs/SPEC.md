@@ -34,7 +34,7 @@ Real output of `helm --demo --preview 80x24`:
   TODAY                                                             next 14:00
     09:00  Standup                                                         30m
   ▸ 14:00  Dentist                                                         60m
-  3h56 free · until 14:00 · no rain today
+  no rain today
 
   SLIPPING
   ! tinygpt idle 4d · 1 inbox item > 7 days
@@ -72,8 +72,9 @@ item is the last one), unless the layout is too tight to spare the rows.
 `HH:MM  Title` with duration right-aligned. The next event is prefixed `▸` and
 its time is accent; past events are muted. The right side of the label is
 `next 14:00`, `● Standup until 09:30` for an ongoing event, or `open day`.
-A summary line follows: free time, the next start, and the rain detail when
-weather is available. Empty state: `— nothing on the agenda`.
+A summary line follows with conditions (`no rain today`, `rain 16:00`) or the
+current event; free time lives in the NOW context, which already answers the
+same question. Empty state: `— nothing on the agenda`.
 
 **SLIPPING.** `!` in accent, then up to three strings joined by ` · `. Empty
 state: `— nothing stale`.

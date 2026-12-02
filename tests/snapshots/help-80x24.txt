@@ -18,7 +18,7 @@
   git log         fresh
   Open-Meteo      3m old
 
-  esc or any key to close
 
 
-  a add   n note   d done   r refresh   ? help   q quit             esc closes
+
+  esc close   ·   any key closes

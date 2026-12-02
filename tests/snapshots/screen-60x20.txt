@@ -10,11 +10,11 @@
   ○ Lesson 0.2 — matmul & broadcasting                 40m
   TODAY                                         next 14:00
   ▸ 14:00  Dentist                                     60m
-  3h56 free · until 14:00 · no rain today
+  no rain today
 
   SLIPPING  ! tinygpt idle 4d · 1 inbox item > 7 days
   MOMENTUM  8/32 lessons  14 commits  6 tasks  12 days
 
 
 
-  a add   n note   d done   r refresh   ? help   q quit
+  a add  n note  d done  r refresh  ? help  q quit   10:04
