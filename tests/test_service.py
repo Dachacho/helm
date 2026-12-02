@@ -6,12 +6,9 @@ store lives under ``tmp_path``, no test sleeps and nothing touches the network.
 construction, so tests that count items start from ``item_count()`` rather than
 from zero or use the item returned by ``add``.
 
-Six cases across five tests carry ``xfail(strict=True)``: they pin real
-deviations from ``docs/V2-CONTRACT.md`` found while writing this suite
-(invariant 2 says every mutation is undoable; invariant 5 says a finished item
-logs exactly one move). When the foundation is fixed, the strict marker turns
-red and forces its removal instead of passing silently. Every reason names the
-call that misbehaves, so ``pytest --runxfail`` is enough to see the bug.
+The service bugs this suite originally pinned (undo of add/edit, a second
+complete, an emptied buffer) are fixed, and the parser no longer eats a
+trailing ISO date. Every assertion here is expected to pass.
 """
 
 from __future__ import annotations
@@ -126,10 +123,6 @@ def test_add_lifts_the_right_fields(
     assert rig.agenda.get(item.id) == item
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="a trailing ISO date is eaten as a time: '2026-12-20' becomes 20:00 today",
-)
 def test_add_keeps_a_trailing_iso_date(rig: Rig) -> None:
     item = rig.agenda.add("submit report 2026-12-20", now=NOW)
 
@@ -217,7 +210,6 @@ def test_edit_estimate_overrides_minutes_only(rig: Rig) -> None:
     assert updated.tags == ("health",)
 
 
-@pytest.mark.xfail(strict=True, reason="update() turns an emptied buffer into the title 'Untitled'")
 @pytest.mark.parametrize("text", ["", "   "])
 def test_edit_emptied_buffer_keeps_the_item_unchanged(rig: Rig, text: str) -> None:
     item = rig.agenda.add("dentist tomorrow 14:00 #health 45m", now=NOW)
@@ -291,9 +283,6 @@ def test_complete_repeat_advances_due_and_logs_one_move(rig: Rig) -> None:
     assert item.id in [entry.id for entry in rig.agenda.items()]
 
 
-@pytest.mark.xfail(
-    strict=True, reason="complete() logs a second move for an item that is already DONE"
-)
 def test_complete_twice_logs_one_move(rig: Rig) -> None:
     item = rig.agenda.add("dentist 45m", now=NOW)
     assert item is not None
@@ -370,7 +359,6 @@ def test_undo_delete_restores_the_exact_item(rig: Rig) -> None:
     assert item.id in [entry.id for entry in rig.agenda.items()]
 
 
-@pytest.mark.xfail(strict=True, reason="undo of an add leaves the new item in place")
 def test_undo_add_removes_the_item(rig: Rig) -> None:
     item = rig.agenda.add("call the bank", now=NOW)
     assert item is not None
@@ -381,7 +369,6 @@ def test_undo_add_removes_the_item(rig: Rig) -> None:
     assert item.id not in [entry.id for entry in rig.agenda.items()]
 
 
-@pytest.mark.xfail(strict=True, reason="undo of an edit does not restore the old fields")
 def test_undo_edit_restores_the_old_fields(rig: Rig) -> None:
     item = rig.agenda.add("dentist tomorrow 14:00 #health 45m", now=NOW)
     assert item is not None

@@ -296,11 +296,12 @@ def _run(args: argparse.Namespace, cfg: Config, store: Store) -> None:
         return
 
     from .app import HelmApp
-    from .render import MONO
+    from .theme import MONO
 
-    # The lead owns app.py; it takes (state, config, store) as it does today.
-    # `state` is gone in v2, so the app builds its own View from the store.
-    tui = HelmApp(None, None, None) if args.demo else HelmApp(None, cfg, store)
+    if args.demo:
+        tui = HelmApp(view=_view(args, cfg, store))
+    else:
+        tui = HelmApp(agenda=agenda, cfg=cfg, store=store)
     if args.no_color:
         tui.palette = MONO
     tui.run()
@@ -504,16 +505,11 @@ def _cal(args: argparse.Namespace, agenda: Agenda) -> None:
 
 
 def _add_event(agenda: Agenda, title: str, start: datetime, minutes: int) -> Item:
-    """An event has an exact start, so it is added by clock, not by prose.
-
-    It still goes through `Agenda.add`, which parses the explicit date and
-    estimate back out and records the undo entry; only `kind` needs setting.
-    """
-    item = agenda.add(f"{title} {start:%Y-%m-%d %H:%M} {minutes}m")
+    """An event has an exact start, so it is added by clock, not by prose."""
+    item = agenda.add_event(title, start, minutes)
     if item is None:
         raise SystemExit("nothing to add")
-    agenda.store.update_item(item.id, kind="event")
-    return agenda.get(item.id) or item
+    return item
 
 
 def _task(args: argparse.Namespace, agenda: Agenda) -> None:

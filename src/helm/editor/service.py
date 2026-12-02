@@ -31,14 +31,16 @@ class UndoRecord:
     kind: str  # completion | item | delete | state
     item: Item | None = None
     completion: Completion | None = None
+    move_id: int | None = None
 
 
 def merge_edit(item: Item, text: str, now: datetime) -> Item:
     """Keep a schedule the user did not retype. Title edits stay cheap."""
     parsed = parse_quick_add(text, now)
+    title = parsed.title if parsed.title and parsed.title != "Untitled" else item.title
     return replace(
         item,
-        title=parsed.title,
+        title=title,
         due=parsed.due if parsed.due is not None else item.due,
         all_day=parsed.all_day if parsed.due is not None else item.all_day,
         repeat=parsed.repeat if parsed.repeat is not None else item.repeat,
@@ -105,16 +107,31 @@ class Agenda:
         )
         item = self.store.get_item(item_id)
         if item is not None:
-            self.undo_stack.append(UndoRecord(f"added {item.title}", "item", item=item))
+            self.undo_stack.append(UndoRecord(f"added {item.title}", "add", item=item))
+        return item
+
+    def add_event(
+        self, title: str, start: datetime, minutes: int = 30
+    ) -> Item | None:
+        """An appointment with an exact clock time, not a parsed line."""
+        title = title.strip()
+        if not title:
+            return None
+        item_id = self.store.add_item(
+            title, kind="event", due=start, minutes=max(1, minutes), all_day=False
+        )
+        item = self.store.get_item(item_id)
+        if item is not None:
+            self.undo_stack.append(UndoRecord(f"added {item.title}", "add", item=item))
         return item
 
     def update(self, item_id: str, text: str, now: datetime | None = None) -> Item | None:
         item = self.store.get_item(item_id)
         if item is None:
             return None
-        updated = merge_edit(item, text, now or datetime.now())
-        if not updated.title:
+        if not text.strip():
             return item
+        updated = merge_edit(item, text, now or datetime.now())
         before = item
         self.store.update_item(
             item_id,
@@ -125,7 +142,7 @@ class Agenda:
             tags=updated.tags,
             minutes=updated.minutes,
         )
-        self.undo_stack.append(UndoRecord(f"edited {updated.title}", "item", item=before))
+        self.undo_stack.append(UndoRecord(f"edited {updated.title}", "edit", item=before))
         return self.store.get_item(item_id)
 
     def set_state(self, item_id: str, state: str) -> bool:
@@ -133,7 +150,19 @@ class Agenda:
         if item is None:
             return False
         self.undo_stack.append(UndoRecord(f"{item.title} -> {state}", "state", item=item))
-        self.store.update_item(item_id, state=state, done_at=None if state != "DONE" else item.done_at)
+        self.store.update_item(
+            item_id,
+            state=state,
+            done_at=(item.done_at or datetime.now()) if state == "DONE" else None,
+        )
+        return True
+
+    def clear_due(self, item_id: str) -> bool:
+        item = self.store.get_item(item_id)
+        if item is None:
+            return False
+        self.undo_stack.append(UndoRecord(f"cleared date on {item.title}", "state", item=item))
+        self.store.update_item(item_id, due=None, all_day=True, repeat=None)
         return True
 
     def delete(self, item_id: str) -> bool:
@@ -150,6 +179,8 @@ class Agenda:
         now = now or datetime.now()
         item = self.store.get_item(item_id)
         if item is None:
+            return None
+        if item.state == "DONE" and not item.repeat:
             return None
         spent = item.minutes if minutes is None else minutes
         completion = complete_item(self.store, item, max(0, spent or 0), now)
@@ -187,7 +218,9 @@ class Agenda:
         move_id = self.store.add_move(
             item_id=None, kind=kind, title=title, minutes=max(0, minutes), at=now
         )
-        self.undo_stack.append(UndoRecord(f"logged {minutes}m · {title}", "completion"))
+        self.undo_stack.append(
+            UndoRecord(f"logged {minutes}m · {title}", "completion", move_id=move_id)
+        )
         return move_id
 
     # ------------------------------------------------------------------ undo
@@ -197,17 +230,12 @@ class Agenda:
         record = self.undo_stack.pop()
         if record.kind == "completion" and record.completion is not None:
             undo_completion(self.store, self.cfg, record.completion)
-        elif record.kind == "item" and record.item is not None:
-            if self.store.get_item(record.item.id) is None:
-                self.store.restore_item(record.item)
-        elif record.kind == "delete" and record.item is not None or record.kind == "state" and record.item is not None:
+        elif record.kind == "completion" and record.move_id is not None:
+            self.store.delete_move(record.move_id)
+        elif record.kind == "add" and record.item is not None:
+            self.store.delete_item(record.item.id)
+        elif record.kind in {"edit", "delete", "state"} and record.item is not None:
             self.store.restore_item(record.item)
-        else:
-            # A manual log leaves only the move; remove the newest for that title.
-            if record.label.startswith("logged "):
-                moves = self.store.moves_since(datetime.now().date() - timedelta(days=1))
-                if moves:
-                    self.store.delete_move(moves[-1].id)
         return record.label
 
     # ------------------------------------------------------------------ health

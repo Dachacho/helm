@@ -124,9 +124,7 @@ def test_full_score_table_order() -> None:
         "item:timed",  # 55 due today
         "item:next",  # 50 next in line
         "lesson:0.3",  # 40 next lesson
-        "item:exam",  # 30 open, still a candidate in its own right
-        "item:prep-only",  # 30 open
-        "item:todo",  # 30 open
+        "item:todo",  # 30 open backlog
     ]
 
 
@@ -144,7 +142,6 @@ def test_scores_are_exactly_the_documented_numbers() -> None:
     assert scores == {
         "item:late": 90,
         "prep:exam": 80,
-        "item:exam": 30,
         "item:apply": 60,
         "item:timed": 55,
         "lesson:0.3": 40,
@@ -302,8 +299,7 @@ def test_apply_nudge_steps_aside_once_today_is_done() -> None:
         NO_LESSONS,
         NOW,
     )
-    assert candidates[0].score == 30
-    assert "daily nudge" not in candidates[0].reason
+    assert candidates == ()
 
 
 # ---------------------------------------------------------------------------

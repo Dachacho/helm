@@ -396,7 +396,7 @@ def test_now_is_one_script_friendly_line(
     assert len(lines) == 1
     assert lines[0].startswith("NOW  ")
     assert "45m" in lines[0]
-    assert "next in line" in lines[0]
+    assert "open" in lines[0]
     assert not ANSI.search(lines[0])
 
 

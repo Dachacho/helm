@@ -1,104 +1,123 @@
 # AGENTS.md
 
-Project instructions for coding agents working on **helm** — a terminal cockpit for the day.
+Project instructions for coding agents working on **helm** — the terminal tab you
+open before Twitter: an editable agenda that picks one move, starts the timer,
+logs it, and shows a seven-day receipt.
 
-**Read `docs/SPEC.md` before changing product behavior.** It is the authoritative product and data-flow spec. This file covers commands, architecture, and rules.
+**Read `docs/SPEC.md` before changing product behavior.** It is the authoritative
+product and data-flow spec. This file covers commands, architecture, and rules.
 
 ## Commands
 
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -e .
-.venv/bin/helm                  # run the TUI
-.venv/bin/helm now              # one-line answer, script-friendly
-.venv/bin/helm --dump-state     # print the real State as JSON
-.venv/bin/helm --demo --preview 80x24   # render a frame without a terminal
-.venv/bin/helm doctor           # where every source comes from
+.venv/bin/helm                                  # the screen
+.venv/bin/helm add "dentist tomorrow 14:00 #health 45m"
+.venv/bin/helm list
+.venv/bin/helm done dentist
+.venv/bin/helm receipt
+.venv/bin/helm now                              # one line, script-friendly
+.venv/bin/helm --demo --preview 80x24           # a real frame, no TTY
+.venv/bin/helm --demo --preview 120x40
+.venv/bin/helm --dump-view                      # the editor View as JSON
+.venv/bin/helm doctor
 .venv/bin/helm cal list --today
 .venv/bin/helm weather
 ```
 
-Tests: `PYTHONPATH=src .venv/bin/python -m pytest -q`. Dev tools are `pytest` and `ruff`
-(not runtime dependencies). Add or update tests for `flow.py` before changing ranking logic.
+Tests: `PYTHONPATH=src .venv/bin/python -m pytest -q`. Lint: `.venv/bin/ruff check src tests scripts`.
+Real terminal: `PYTHONPATH=src .venv/bin/python scripts/tty_check.py 80x24 120x40`
+(drives the app in a pty and snapshots it under `lab/runs/tty/`, which is gitignored).
+
+Dev tools are `pytest` and `ruff` (not runtime dependencies). Add or update tests
+for `editor/parse.py`, `editor/focus.py`, `editor/service.py` and `ui.py` before
+changing their behaviour.
 
 ## Architecture
 
 ```text
 src/helm/
-├── __main__.py   CLI: run, dump-state, now, cal, task, note, weather, init, doctor
-├── app.py        Textual shell: keys, inline prompt, timers, workers
-├── render.py     pure State + (width, height) -> Rich Text
-├── theme.tcss    screen, prompt row, palette
-├── config.py     ~/.config/helm/config.toml
-├── flow.py       sources + deterministic ranker -> State
-├── state.py      dataclasses: Event, Action, Momentum, Source, State
-├── store.py      SQLite: events, completions, opens, cache
-├── term.py       TTY/colour/unicode/size detection
-├── textutil.py   display-width safe truncate/pad/age helpers
-└── modules/      a tiny Module protocol reserved for future sources
+├── __main__.py      CLI: run, add, list, done, rm, edit, log, receipt, focus,
+│                    now, cal, task, note, weather, doctor, init, dump-view
+├── app.py           Textual shell: modes, cursor, timer, palette, workers
+├── ui.py            pure View + size + UI state -> Rich Text
+├── theme.py         the palette (one accent, five grays)
+├── store.py         SQLite: items, moves, events, cache, legacy tables
+├── config.py        ~/.config/helm/config.toml
+├── flow.py          legacy v0 sources + weather fetch (reused by the CLI)
+├── editor/
+│   ├── model.py     frozen dataclasses: Item, Row, Focus, View, Receipt, …
+│   ├── parse.py     plain language -> date, repeat, tags, estimate
+│   ├── rows.py      items -> agenda rows, overdue rules, grouping facts
+│   ├── focus.py     deterministic focus scores, receipt, timer math
+│   ├── service.py   Agenda: the only writer; every mutation is undoable
+│   ├── edit.py      pure one-line text buffer (cursor, kill word, window)
+│   ├── commands.py  the command-palette catalogue
+│   └── demo.py      a rich fixed View for previews and design work
+├── render.py        legacy v0 dashboard renderer (kept only for old tests)
+└── state.py         legacy v0 State
 ```
 
-Data flow: **sources → `flow.build_state()` → `State` → `render.render_screen()` → `app.py`**.
-The UI must never read files or the network directly. Initial state is built before the
-app starts; `r` and the 300s timer rebuild it in a worker thread.
+Data flow: **Store → `Agenda` → `View` → `ui.render_view()` → `app.py`**.
+The UI must never read files or the network directly. The view is built before
+the app starts; `r` and the timer rebuild it with a fresh SQLite connection in a
+worker thread. Writes are tiny local rows on the UI thread; refreshes are not.
 
-## Research context
+## The product
 
-A local, gitignored `research/` mirror may exist. Read it before non-trivial product work:
-
-- `research/helm/DOSSIER.md` — product, scope, decisions
-- `research/helm/DESIGN.md` — visual system
-- `research/helm/PRODUCT.md` — why it's useful
-- `research/helm/CALENDAR.md` — local agenda
-- `research/helm/PERFORMANCE.md` — performance budgets
-- `research/helm/SYNTHESIS.md` — the v1 AI layer
-- `research/strategy/research/trend-map-2027.md` — why this project
-
-It is **private**. Never copy it into the repo or publish it. If `research/` is absent, use `docs/SPEC.md` only.
-
-## Agent workflow
-
-1. Read `docs/SPEC.md` and the research above if present.
-2. Pick one unchecked item from `docs/ROADMAP.md`.
-3. State the hypothesis and the files you will touch.
-4. Make the smallest change. Run `helm --dump-state`, the TUI at 80×24, and
-   `helm --demo --preview 120x40`; run `pytest` and `ruff check`.
-5. Commit one behaviour per commit. Update `SPEC.md` and `ROADMAP.md` if behaviour changes.
-
-Do not start more than one roadmap item per session. If a change needs a new dependency, stop and ask.
+- **One screen.** Header, the NOW hero, the editable agenda, the receipt, keys.
+  No tabs, pages, navigation, or settings screens. `?` and `:` are overlays.
+- **Editor-first.** The agenda is the interface. `a` captures a line at the top,
+  `enter` edits the selected line, `d` finishes it, `f` starts a focus block.
+- **Plain language, no syntax.** `dentist tomorrow 14:00 #health 45m`,
+  `every mon,wed gym 18:00`, `write the spec 1h30`. Editing merges: retyping the
+  title keeps the schedule you did not touch.
+- **One deterministic move.** Overdue 90, prep 80, daily apply 60, due today 55,
+  NEXT 50, next lesson 40, open backlog 30. Future items are not candidates
+  unless marked NEXT. Ties by key. No LLM in v0.3.
+- **The timer logs.** `f` starts it, `d` finishes and logs elapsed minutes; zero
+  auto-logs the full block. `esc` cancels without logging.
+- **The receipt is honest.** One row in `moves` per finished item or timed block.
+  Seven days, today last. No streaks, targets, or guilt.
 
 ## Rules
 
-1. **The UI never blocks.** `app.py` renders a `State` and never reads files, HTTP, or subprocesses. Refreshes and weather run in worker threads with their own SQLite connection.
-2. **No new dependencies** unless the stdlib can't do it. Current: `textual`, `httpx`.
-3. **One screen.** Do not add tabs, pages, navigation, or settings screens. The first-run welcome and `?` guide are overlays, not new screens.
-4. **Deterministic ranker.** No LLM in v0. Job +60, tasks 50 − 5 × position, lesson +40, +20 when a 40m lesson fits before the next event. Ties by action id. Scores must be explainable from the data.
-5. **Every source shows age.** Never fake freshness. If a source fails, show it as unavailable and keep the app alive.
-6. **No job tracker, note editor, habit streaks, or 20-metric dashboards.**
-7. **Plain text is the interface.** Tasks and notes live in markdown files, not a proprietary DB. Events are the only SQLite-owned data.
-8. **One accent colour.** Follow the palette in `README.md` / the design notes. No boxes inside boxes.
-9. **Type hints everywhere.** Use `from __future__ import annotations`. Dataclasses over dicts.
-10. **Small commits.** One behaviour per commit.
+1. **The UI never blocks.** No file/network/git reads on the UI thread. Weather
+   is the only network call, cached in SQLite, refreshed in a worker.
+2. **No new dependencies** unless the stdlib cannot do it. Current: `textual`,
+   `httpx`. Dev: `pytest`, `ruff`.
+3. **One accent colour.** Palette in `theme.py`. No boxes inside boxes. Align
+   columns. Dim metadata, bold content. Design every empty state.
+4. **`Agenda` is the only writer.** Every mutation pushes an undo record. Do not
+   write SQLite from the renderer, app, or CLI directly.
+5. **Under 60×18** the layout is abandoned for the resize notice. At 60×18,
+   80×24 and 120×40 the frame is complete: exact line count, no overflow.
+6. **Type hints everywhere.** `from __future__ import annotations`. Frozen
+   dataclasses over dicts. Pure functions where possible.
+7. **Small commits.** One behaviour per commit. Update `docs/SPEC.md` and
+   `docs/ROADMAP.md` when behaviour changes.
+8. **No job tracker, note editor, habit streaks, or 20-metric dashboard.**
 
 ## Code style
 
 - Python 3.12+, `ruff` line length 100.
-- Functions small and pure where possible. `flow.py` functions take paths/config and return data.
 - No `print` in library code. CLI output belongs in `__main__.py`.
-- Handle missing files and empty data without exceptions.
+- Handle missing files, empty data, and a broken source without exceptions.
+- Terminal width is cells, not characters: use `rich.cells.cell_len` and test
+  CJK/emoji titles.
 
 ## Definition of done
 
-A change is done when:
-
-- `.venv/bin/helm --dump-state` prints valid JSON
-- `.venv/bin/helm` renders at 80×24 and 120×40; nothing overflows at 60×18
-- `helm --demo --preview 60x18` is complete, not a truncated frame
-- `q` quits, `r` refreshes, `d` completes the current action
-- No blocking I/O in `app.py`
-- The decision ("do now") is still explainable
-- The first-run welcome explains `d`, `a`, `n`, `u`, and `?` in plain words
-- `u` restores the last completion; a held `d` cannot clear the queue
+- `.venv/bin/helm --dump-view` prints valid JSON.
+- `.venv/bin/helm --demo --preview 60x18`, `80x24`, `120x40` are complete frames,
+  with no line wider than the terminal.
+- `scripts/tty_check.py` passes in a real pty at 80×24 and 120×40.
+- `q` quits, `r` refreshes, `a` adds, `enter` edits, `d` completes and the queue
+  moves up, `u` undoes, `f` starts a timer that logs.
+- No blocking network I/O in `app.py`.
+- The "do now" decision is explainable from the score table.
+- `pytest` and `ruff check` pass.
 
 ## Do not
 

@@ -121,7 +121,7 @@ def build_agenda(
         due = stress_due(index, now)
         store.add_item(
             f"Stress item {index:03d} that needs truncating before its tags",
-            kind="event" if index % 5 == 0 else "task",
+            kind="event" if index % 5 == 0 and index >= 52 else "task",
             due=due,
             minutes=25 if index % 3 else None,
             tags=",".join(stress_tags(index, pool)),

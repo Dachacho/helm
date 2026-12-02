@@ -364,6 +364,30 @@ def agenda_entries(
             entries.append((group, None))
             last_group = group
         entries.append(("row", index))
+
+    def render_window(window: list[tuple[str, int | None]]) -> list[Text]:
+        out: list[Text] = []
+        for kind, index in window:
+            if index is None:
+                out.append(label(kind, p))
+                continue
+            entry = rows[index]
+            if edit is not None and index == cursor:
+                out.append(edit_line(edit, width, p, viewing=entry))
+                out.append(edit_preview(edit, view.now, width, p))
+                continue
+            out.append(agenda_line(entry, view.now, width, p, selected=index == cursor))
+        return out
+
+    capture: list[Text] = []
+    if edit is not None and edit.item_id is None:
+        capture = [
+            edit_line(edit, width, p, viewing=None),
+            edit_preview(edit, view.now, width, p),
+        ]
+        budget = max(0, capacity - len(capture))
+        return (capture + render_window(entries[:budget]))[:capacity]
+
     if not entries:
         return [Text("  — nothing queued · a adds the first thing", style=p.quiet)]
 
@@ -382,24 +406,12 @@ def agenda_entries(
     window = entries[start : start + capacity]
     if cursor_entry >= start + capacity:
         window = entries[cursor_entry - capacity + 1 : cursor_entry + 1]
-
-    out: list[Text] = []
-    for kind, index in window:
-        if index is None:
-            out.append(label(kind, p))
-            continue
-        entry = rows[index]
-        if edit is not None and index == cursor:
-            out.append(edit_line(edit, width, p, viewing=entry))
-            out.append(edit_preview(edit, view.now, width, p))
-            continue
-        out.append(agenda_line(entry, view.now, width, p, selected=index == cursor))
-    return out
+    return render_window(window)[:capacity]
 
 
-def edit_line(edit: EditState, width: int, p: Palette, *, viewing: Row) -> Text:
+def edit_line(edit: EditState, width: int, p: Palette, *, viewing: Row | None) -> Text:
     hint = Text("⏎ save  esc cancel", style=p.whisper)
-    body_width = max(8, width - hint.cell_len - 2)
+    body_width = max(8, width - hint.cell_len - 4)
     buffer, caret = window_buffer(edit.buffer, edit.cursor, body_width)
     body = Text(buffer, style=p.strong)
     body.stylize(p.on_panel)

@@ -204,16 +204,20 @@ the next unlearned lesson. No model, no randomness.
 
 | Candidate | Score | Reason |
 |---|---:|---|
-| overdue item, soonest first | **90** | `overdue · 2d overdue` |
-| prep for an event 0–2 days out whose title contains quiz/exam/interview/test/midterm/final | **80** | `{event} is tomorrow 14:00` |
-| daily apply nudge, not done today | **60** | `daily nudge · not done today` |
-| task due today, or `NEXT`, or undated | **50** | `next in line` |
-| repeating item due today | **30** | `↻ mon,wed` |
+| overdue item, soonest first | **90** | `2d overdue`, `overdue · 09:00` |
+| prep for an event 0–2 days out whose title contains quiz/exam/interview/test/midterm/final | **80** | `prepare for Interview · tomorrow` |
+| daily apply nudge, due today | **60** | `daily nudge · not done today` |
+| item due today, time not past | **55** | `due 14:00` |
+| item in `NEXT` state | **50** | `next in line` |
 | next unchecked TinyGPT lesson | **40** | `next lesson` |
+| open backlog (no due date) | **30** | `open` |
 
+- A future item is not a candidate until its day arrives, unless it is marked
+  `NEXT`. That is how a finished daily nudge steps aside: its due date advances
+  to tomorrow and it leaves the focus list.
 - The list is sorted by score descending, then by key ascending
-  (`item:<id>`, `prep:<id>`, `lesson:<id>`). An overdue item always wins; a
-  lesson at 40 loses to any task at 50 and beats a repeating item at 30.
+  (`item:<id>`, `prep:<id>`, `lesson:<id>`). An overdue item always wins; the
+  lesson at 40 beats open backlog at 30 and loses to `NEXT` at 50.
 - Candidates are de-duplicated by key, so an overdue item is not listed twice.
 - `Focus.minutes` is the item's estimate, or 20 for a task, 25 for a prep or a
   lesson. `helm focus --for N` overrides the displayed block only.
@@ -233,8 +237,9 @@ counts **seconds**. The label is `mm:ss`. `tick_timer` subtracts one second;
 
 - The bar fills as the block elapses: `▓` accent for done time, `░` faint for
   remaining.
-- When the timer reaches zero it shows `time is up`; it does not vanish.
-- `d` while a timer exists finishes the block and logs
+- When the timer reaches zero it logs the full block, clears the hero, and
+  flashes `✓ 25m logged · u undo`. The receipt moves at the same moment.
+- `d` while a timer is running finishes the block early and logs
   `max(1, round(elapsed))` minutes — a finish is never logged as zero.
 - `esc` cancels the timer without logging.
 - Finishing the focus logs the move through `Agenda`, so the receipt and the

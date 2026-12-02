@@ -144,6 +144,7 @@ class View:
     next_row: Row | None = None
     tracker: Tracker = field(default_factory=Tracker)
     receipt: Receipt = field(default_factory=Receipt)
+    log: tuple[Move, ...] = ()
     weather: str = "—"
     weather_detail: str = ""
 

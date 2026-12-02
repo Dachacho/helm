@@ -33,8 +33,18 @@ def demo_view(now: datetime | None = None) -> View:
         ("Dentist #health", "event", now.replace(hour=14, minute=0), None, 60),
         ("Ship helm v0.3", "task", now.replace(hour=16, minute=0), None, 90),
         ("Coffee with Nika", "event", (now + timedelta(days=1)).replace(hour=10, minute=0), None, 60),
+        ("Draft the README", "task", (now + timedelta(days=1)).replace(hour=15, minute=0), None, 45),
+        ("Review the parser tests", "task", (now + timedelta(days=3)).replace(hour=9, minute=0), None, 30),
         ("Renew passport", "task", (now + timedelta(days=9)).replace(hour=0, minute=0), None, None),
+        ("Book a dentist follow-up", "task", (now + timedelta(days=14)).replace(hour=0, minute=0), None, None),
     ]
+    open_items = [
+        ("Read Deep Learning ch. 5", "SOMEDAY"),
+        ("Inbox zero", "WAIT"),
+        ("Learn vim macros", "SOMEDAY"),
+    ]
+    for title, state in open_items:
+        store.add_item(title, state=state)
     for index, (title, kind, due, repeat, minutes) in enumerate(seeds):
         item_id = store.add_item(
             title.split(" #")[0],

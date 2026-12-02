@@ -118,6 +118,9 @@ def _item_focus(item: Item, now: datetime) -> Focus | None:
     """The one move an item earns, or None when the item is not a move."""
     if item.state in {"DONE", "WAIT", "SOMEDAY"} or item.kind == "event":
         return None
+    # Something due later is not "now" unless the user marked it NEXT.
+    if item.due is not None and item.due.date() > now.date() and item.state != "NEXT":
+        return None
     # Only the apply kind routes to the daily-nudge completion path; a lesson
     # item still completes like a task, its minutes come from the kind.
     focus_kind = "apply" if item.kind == "apply" else "task"

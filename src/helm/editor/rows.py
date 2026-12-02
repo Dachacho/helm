@@ -11,6 +11,9 @@ from .parse import format_when
 def is_overdue(item: Item, now: datetime) -> bool:
     if item.due is None:
         return False
+    if item.kind == "event":
+        # A meeting you have already sat through is not a debt.
+        return False
     if item.all_day:
         return item.due.date() < now.date()
     return item.due < now
@@ -52,7 +55,10 @@ def agenda_rows(items: list[Item], now: datetime, days: int = 30) -> tuple[Row, 
     keep = [
         item
         for item in items
-        if item.due is not None and item.state != "DONE" and item.due <= cutoff
+        if item.due is not None
+        and item.state != "DONE"
+        and item.due <= cutoff
+        and not (item.kind == "event" and item.due.date() < now.date())
     ]
     keep.sort(key=lambda item: (item.due or now, item.title.lower()))
     return tuple(row_for(item, now, "agenda") for item in keep)

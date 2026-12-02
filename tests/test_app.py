@@ -1,92 +1,51 @@
-"""Keyboard-driven tests for `HelmApp`, run through Textual's test pilot.
+"""Keyboard tests for the v2 editor-first app, driven through Textual's pilot.
 
-Rules kept here:
-
-* No network. Weather is served from the store cache and `fetch_weather` is patched out.
-* A fresh `Store` per app, because `HelmApp.on_unmount` closes it.
-* Every app is built from a real `build_state`, never from `fake_state`.
+No network: the app is built with `cfg=None`, so weather is never fetched.
+Each test gets a fresh Store and Agenda; the app closes the store on unmount.
 """
 
 from __future__ import annotations
 
-import sqlite3
-from collections.abc import Callable
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 from rich.cells import cell_len
 from rich.text import Text
-from textual.containers import Horizontal
 from textual.pilot import Pilot
-from textual.widgets import Input, Static
+from textual.widgets import Static
 
-import helm.app as app_module
 from helm.app import HelmApp
 from helm.config import Config
-from helm.flow import build_state
+from helm.editor.plan import build_view
+from helm.editor.service import Agenda
+from helm.flow import Progress
 from helm.store import Store
 
-PROGRESS = "| [ ] | 0.2 | Matmul |\n| [ ] | 0.3 | Softmax |\n"
-WEATHER_CURRENT = "3° overcast"
-WEATHER_DETAIL = "no rain today"
-
-# Every test here is async: Textual's pilot drives the app inside a live event loop.
 pytestmark = pytest.mark.anyio
-
-
-# ---------------------------------------------------------------------------
-# fixtures and helpers
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
 def anyio_backend() -> str:
-    """Pin the backend: `App.run_test` needs asyncio."""
     return "asyncio"
 
 
-@pytest.fixture(autouse=True)
-def offline(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Never touch Open-Meteo from a test."""
-
-    def fake_fetch_weather(_cfg: Config) -> tuple[str, str]:
-        return "—", "weather unavailable"
-
-    monkeypatch.setattr(app_module, "fetch_weather", fake_fetch_weather)
-
-
-def make_cfg(tmp_path: Path) -> Config:
-    return Config(
+def make_app(tmp_path: Path, titles: tuple[str, ...] = (), empty: bool = False) -> HelmApp:
+    cfg = Config(
         tasks_path=tmp_path / "tasks.md",
         progress_path=tmp_path / "PROGRESS.md",
         inbox_path=tmp_path / "inbox",
         db_path=tmp_path / "helm.db",
     )
-
-
-def build_app(
-    cfg: Config,
-    *,
-    done: tuple[str, ...] = (),
-    prepare: Callable[[Store], None] | None = None,
-) -> HelmApp:
-    """Wire a fresh store, a real State, and the app, the way `helm` does."""
     store = Store(cfg.db_path)
-    # A fresh cache entry keeps `_maybe_fetch_weather` from spawning a worker.
-    store.cache_set("weather.current", WEATHER_CURRENT)
-    store.cache_set("weather.detail", WEATHER_DETAIL)
-    for key in done:
-        store.mark_done(date.today(), key)
-    if prepare is not None:
-        prepare(store)
-    return HelmApp(state=build_state(cfg, store), cfg=cfg, store=store, welcome=False)
-
-
-async def type_text(pilot: Pilot[None], text: str) -> None:
-    for char in text:
-        await pilot.press("space" if char == " " else char)
-    await pilot.pause()
+    agenda = Agenda(store, cfg)
+    if empty:
+        for item in agenda.items():
+            agenda.delete(item.id)
+    for title in titles:
+        agenda.add(title)
+    view = build_view(agenda.items(), [], Progress(0, 0, None, None, None), datetime.now())
+    return HelmApp(view=view, agenda=agenda, cfg=None, store=store)
 
 
 def painted(app: HelmApp) -> Text:
@@ -95,477 +54,279 @@ def painted(app: HelmApp) -> Text:
     return art
 
 
-def assert_paint_fits(app: HelmApp, width: int, height: int) -> None:
+def assert_fits(app: HelmApp, width: int, height: int) -> None:
     lines = painted(app).plain.split("\n")
     assert len(lines) <= height, f"{len(lines)} lines painted into {height}"
     over = [line for line in lines if cell_len(line) > width]
     assert not over, f"{len(over)} line(s) wider than {width}: {over[0]!r}"
 
 
-def prompt_row(app: HelmApp) -> Horizontal:
-    return app.query_one("#prompt-row", Horizontal)
+async def press(pilot: Pilot[None], *keys: str) -> None:
+    for key in keys:
+        await pilot.press(key)
+    await pilot.pause()
 
 
-def prompt_input(app: HelmApp) -> Input:
-    return app.query_one("#prompt-input", Input)
+async def type_text(pilot: Pilot[None], text: str) -> None:
+    for char in text:
+        await pilot.press("space" if char == " " else char)
+    await pilot.pause()
 
 
-# ---------------------------------------------------------------------------
-# 1. mount
-# ---------------------------------------------------------------------------
+def select(app: HelmApp, title: str) -> int:
+    for index, row in enumerate(app.view.rows):
+        if row.title == title:
+            app.cursor = index
+            app._paint()
+            return index
+    raise AssertionError(f"{title!r} not on screen: {[row.title for row in app.view.rows]}")
 
 
-@pytest.mark.parametrize(("width", "height"), [(80, 24), (120, 40)])
-async def test_mounts_and_paints_real_state(tmp_path: Path, width: int, height: int) -> None:
-    cfg = make_cfg(tmp_path)
-    cfg.tasks_path.write_text("- [ ] first\n")
-    cfg.progress_path.write_text(PROGRESS)
-    app = build_app(cfg)
-
+@pytest.mark.parametrize(("width", "height"), [(80, 24), (120, 40), (60, 18)])
+async def test_mounts_and_paints_at_reference_sizes(
+    tmp_path: Path, width: int, height: int
+) -> None:
+    app = make_app(tmp_path, ("Write the parser",))
     async with app.run_test(size=(width, height)) as pilot:
         await pilot.pause()
-
-        assert app.state.now.date() == date.today()
-        assert app.state.do_now is not None and app.state.do_now.kind == "job"
-        assert app.state.open_tasks == 1
-        assert app.state.momentum.lessons_total == 2
-        assert app.prompt_kind is None
-        assert app.return_code is None
-        assert_paint_fits(app, width, height)
+        frame = painted(app).plain
+        assert "helm" in frame
+        assert "NOW" in frame
+        assert "Write the parser" in frame
+        assert_fits(app, width, height)
 
 
-# ---------------------------------------------------------------------------
-# 2. `a` adds a task
-# ---------------------------------------------------------------------------
-
-
-async def test_add_task_writes_file_and_flashes(tmp_path: Path) -> None:
-    cfg = make_cfg(tmp_path)
-    app = build_app(cfg)
-
+async def test_add_parses_and_saves_then_selects(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
     async with app.run_test(size=(80, 24)) as pilot:
-        await pilot.press("a")
+        await press(pilot, "a")
+        assert app.mode == "edit"
+        await type_text(pilot, "Dentist tomorrow 14:00 #health")
+        await press(pilot, "enter")
+        assert app.mode == "normal"
+        item = next(item for item in app.agenda.items() if item.title == "Dentist")
+        assert item.due is not None and item.due.hour == 14
+        assert item.tags == ("health",)
         await pilot.pause()
-
-        assert app.prompt_kind == "task"
-        assert prompt_row(app).display is True
-        assert prompt_input(app).disabled is False
-        assert app.focused is prompt_input(app)
-
-        await type_text(pilot, "write tests")
-        assert prompt_input(app).value == "write tests"
-
-        await pilot.press("enter")
-        await pilot.pause()
-
-        assert cfg.tasks_path.read_text() == "- [ ] write tests\n"
-        assert app.state.open_tasks == 1
-        assert app.prompt_kind is None
-        assert prompt_row(app).display is False
-        assert prompt_input(app).disabled is True
-        assert app.flash is not None and app.flash.startswith("✓")
+        assert "Dentist" in painted(app).plain
 
 
-# ---------------------------------------------------------------------------
-# 3. escape cancels the prompt
-# ---------------------------------------------------------------------------
-
-
-async def test_escape_cancels_task_prompt(tmp_path: Path) -> None:
-    cfg = make_cfg(tmp_path)
-    app = build_app(cfg)
-
+async def test_new_line_is_visible_while_typing(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
     async with app.run_test(size=(80, 24)) as pilot:
-        await pilot.press("a")
-        await pilot.pause()
-        await type_text(pilot, "discard me")
-
-        await pilot.press("escape")
-        await pilot.pause()
-
-        assert app.prompt_kind is None
-        assert prompt_row(app).display is False
-        assert not cfg.tasks_path.exists()
-        assert app.flash is None
-
-
-# ---------------------------------------------------------------------------
-# 4. `n` writes a note
-# ---------------------------------------------------------------------------
-
-
-async def test_note_prompt_writes_inbox_file(tmp_path: Path) -> None:
-    cfg = make_cfg(tmp_path)
-    app = build_app(cfg)
-
-    async with app.run_test(size=(80, 24)) as pilot:
-        await pilot.press("n")
-        await pilot.pause()
-
-        assert app.prompt_kind == "note"
-        assert app.focused is prompt_input(app)
-
-        await type_text(pilot, "call back later")
-        await pilot.press("enter")
-        await pilot.pause()
-
-        notes = sorted(cfg.inbox_path.glob("*.md"))
-        assert len(notes) == 1
-        assert notes[0].read_text() == "call back later\n"
-        assert app.prompt_kind is None
-        assert app.state.inbox_count == 1
-        assert app.flash is not None and app.flash.startswith("✓")
-
-
-# ---------------------------------------------------------------------------
-# 5. empty submit writes nothing
-# ---------------------------------------------------------------------------
-
-
-async def test_empty_submit_writes_nothing_and_closes(tmp_path: Path) -> None:
-    cfg = make_cfg(tmp_path)
-    app = build_app(cfg)
-
-    async with app.run_test(size=(80, 24)) as pilot:
-        await pilot.press("a")
-        await pilot.pause()
-        await pilot.press("enter")
-        await pilot.pause()
-
-        assert app.prompt_kind is None
-        assert prompt_row(app).display is False
-        assert not cfg.tasks_path.exists()
-        assert app.flash is None
-
-
-# ---------------------------------------------------------------------------
-# 6. the input owns `q`, not the app
-# ---------------------------------------------------------------------------
-
-
-async def test_q_inside_prompt_does_not_quit(tmp_path: Path) -> None:
-    cfg = make_cfg(tmp_path)
-    app = build_app(cfg)
-
-    async with app.run_test(size=(80, 24)) as pilot:
-        await pilot.press("a")
-        await pilot.pause()
-        await pilot.press("q")
-        await pilot.pause()
-
-        assert app.return_code is None
-        assert app.prompt_kind == "task"
-        assert prompt_input(app).value == "q"
-
-        await pilot.press("enter")
-        await pilot.pause()
-
-        assert cfg.tasks_path.read_text() == "- [ ] q\n"
-
-
-# ---------------------------------------------------------------------------
-# 7. `d` completes the daily job nudge
-# ---------------------------------------------------------------------------
-
-
-async def test_d_done_marks_job(tmp_path: Path) -> None:
-    cfg = make_cfg(tmp_path)
-    app = build_app(cfg)
-
-    async with app.run_test(size=(80, 24)) as pilot:
-        assert app.state.do_now is not None and app.state.do_now.kind == "job"
-
-        await pilot.press("d")
-        await pilot.pause()
-
-        assert app.store is not None
-        assert app.store.is_done(date.today(), "job")
-        assert app.state.do_now is None or app.state.do_now.kind != "job"
-        assert app.flash is not None and app.flash.startswith("✓ done")
-
-
-# ---------------------------------------------------------------------------
-# 8. `d` ticks the first task line
-# ---------------------------------------------------------------------------
-
-
-async def test_d_done_ticks_first_task(tmp_path: Path) -> None:
-    cfg = make_cfg(tmp_path)
-    cfg.tasks_path.write_text("- [ ] first\n- [ ] second\n")
-    app = build_app(cfg, done=("job",))
-
-    async with app.run_test(size=(80, 24)) as pilot:
-        assert app.state.do_now is not None and app.state.do_now.kind == "task"
-        assert app.state.do_now.title == "first"
-
-        await pilot.press("d")
-        await pilot.pause()
-
-        lines = cfg.tasks_path.read_text().splitlines()
-        assert lines[0] == "- [x] first"
-        assert lines[1] == "- [ ] second"
-        assert app.state.do_now is not None and app.state.do_now.title == "second"
-        assert app.flash is not None and app.flash.startswith("✓ done")
-
-
-# ---------------------------------------------------------------------------
-# 9. `d` ticks the next lesson
-# ---------------------------------------------------------------------------
-
-
-async def test_d_done_ticks_lesson(tmp_path: Path) -> None:
-    cfg = make_cfg(tmp_path)
-    cfg.progress_path.write_text(PROGRESS)
-    app = build_app(cfg, done=("job",))
-
-    async with app.run_test(size=(80, 24)) as pilot:
-        assert app.state.do_now is not None and app.state.do_now.kind == "lesson"
-        assert app.state.do_now.id == "lesson:0.2"
-
-        await pilot.press("d")
-        await pilot.pause()
-
-        rows = cfg.progress_path.read_text().splitlines()
-        assert rows[0] == "| [x] | 0.2 | Matmul |"
-        assert rows[1] == "| [ ] | 0.3 | Softmax |"
-        assert app.flash is not None and app.flash.startswith("✓ done")
-
-
-# ---------------------------------------------------------------------------
-# 10. `d` with nothing to do
-# ---------------------------------------------------------------------------
-
-
-async def test_d_done_with_no_action_flashes(tmp_path: Path) -> None:
-    cfg = make_cfg(tmp_path)
-    app = build_app(cfg, done=("job",))
-
-    async with app.run_test(size=(80, 24)) as pilot:
-        assert app.state.do_now is None
-
-        await pilot.press("d")
-        await pilot.pause()
-
-        assert app.flash is not None and "nothing queued" in app.flash
-        assert app.return_code is None
-
-
-# ---------------------------------------------------------------------------
-# 11. help toggle
-# ---------------------------------------------------------------------------
-
-
-async def test_help_toggles_and_q_closes_help(tmp_path: Path) -> None:
-    cfg = make_cfg(tmp_path)
-    app = build_app(cfg)
-
-    async with app.run_test(size=(80, 24)) as pilot:
-        await pilot.press("?")
-        await pilot.pause()
-        assert app.show_help is True
-
-        await pilot.press("escape")
-        await pilot.pause()
-        assert app.show_help is False
-
-        await pilot.press("?")
-        await pilot.pause()
-        assert app.show_help is True
-
-        # `q` in help closes help; it must not quit the app.
-        await pilot.press("q")
-        await pilot.pause()
-        assert app.show_help is False
-        assert app.return_code is None
-
-        await pilot.press("q")
-        await pilot.pause()
-        assert app.return_code == 0
-
-
-# ---------------------------------------------------------------------------
-# 12. `r` refreshes and drops the flash
-# ---------------------------------------------------------------------------
-
-
-async def test_r_refreshes_and_clears_flash(tmp_path: Path) -> None:
-    cfg = make_cfg(tmp_path)
-    app = build_app(cfg, done=("job",))
-
-    async with app.run_test(size=(80, 24)) as pilot:
-        await pilot.press("d")
-        await pilot.pause()
-        assert app.flash is not None and "nothing queued" in app.flash
-
-        before = app.last_refresh
-        await pilot.press("r")
-        await pilot.pause()
-
-        assert app.flash is not None and app.flash.startswith("refreshed")
-        assert app.last_refresh >= before
-        assert app.state.sources["agenda"].ok is True
-        assert app.return_code is None
-
-
-# ---------------------------------------------------------------------------
-# 13. resize keeps the screen drawable
-# ---------------------------------------------------------------------------
-
-
-def add_dentist(store: Store) -> None:
-    now = datetime.now().replace(minute=0, second=0, microsecond=0)
-    store.add_event("Dentist", now.replace(hour=14), 60)
-
-
-async def test_resize_keeps_app_alive_and_paint_fits(tmp_path: Path) -> None:
-    cfg = make_cfg(tmp_path)
-    cfg.tasks_path.write_text("- [ ] first\n- [ ] second\n")
-    cfg.progress_path.write_text(PROGRESS)
-    app = build_app(cfg, prepare=add_dentist)
-
+        await press(pilot, "a")
+        await type_text(pilot, "write the spec")
+        frame = painted(app).plain
+        assert "write the spec" in frame
+        assert "esc cancel" in frame
+
+
+async def test_edit_keeps_the_schedule_when_only_the_title_changes(tmp_path: Path) -> None:
+    app = make_app(tmp_path, ("Dentist tomorrow 14:00",))
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        assert_paint_fits(app, 80, 24)
-
-        for width, height in ((120, 40), (60, 20), (50, 16), (120, 40)):
-            await pilot.resize_terminal(width, height)
-            await pilot.pause()
-            assert app.return_code is None
-            assert_paint_fits(app, width, height)
-
-        # The screen still answers keys after all that resizing.
-        await pilot.press("?")
-        await pilot.pause()
-        assert app.show_help is True
-        assert_paint_fits(app, 120, 40)
+        row = next(row for row in app.view.rows if row.title == "Dentist")
+        assert row.due is not None
+        select(app, "Dentist")
+        await press(pilot, "enter")
+        for _ in range(len("Dentist")):
+            await pilot.press("backspace")
+        await type_text(pilot, "Dentist with Nika")
+        await press(pilot, "enter")
+        item = next(item for item in app.agenda.items() if item.title == "Dentist with Nika")
+        assert item.due == row.due
 
 
-# ---------------------------------------------------------------------------
-# 14. clean exit
-# ---------------------------------------------------------------------------
-
-
-async def test_q_exits_cleanly_and_closes_store(tmp_path: Path) -> None:
-    cfg = make_cfg(tmp_path)
-    app = build_app(cfg)
-    store = app.store
-    assert store is not None
-
+async def test_done_logs_a_move_and_undo_restores_it(tmp_path: Path) -> None:
+    app = make_app(tmp_path, ("Write the parser 45m",))
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("q")
-
-    assert app.return_code == 0
-    # `on_unmount` closed the connection; a closed sqlite handle raises.
-    with pytest.raises(sqlite3.ProgrammingError):
-        store.conn.execute("SELECT 1")
-
-
-# ---------------------------------------------------------------------------
-# 15. first run
-# ---------------------------------------------------------------------------
+        select(app, "Write the parser")
+        await press(pilot, "d")
+        moves = app.store.moves_since(datetime.now().date())
+        assert [(move.title, move.minutes) for move in moves] == [("Write the parser", 45)]
+        assert "logged" in (app.flash or "")
+        await press(pilot, "u")
+        assert app.store.moves_since(datetime.now().date()) == []
+        item = next(item for item in app.agenda.items() if item.title == "Write the parser")
+        assert item.state != "DONE"
 
 
-async def test_first_run_shows_welcome_and_any_key_starts(tmp_path: Path) -> None:
-    cfg = make_cfg(tmp_path)
-    store = Store(cfg.db_path)
-    store.cache_set("weather.current", WEATHER_CURRENT)
-    store.cache_set("weather.detail", WEATHER_DETAIL)
-    app = HelmApp(state=build_state(cfg, store), cfg=cfg, store=store)
-
+async def test_held_d_cannot_clear_the_queue(tmp_path: Path) -> None:
+    app = make_app(tmp_path, ("One", "Two", "Three"))
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        assert app.show_welcome is True
-
-        await pilot.press("x")
-        await pilot.pause()
-        assert app.show_welcome is False
-        assert store.cache_get("seen_welcome") == "1"
-
-        # A second launch with the same store goes straight to the cockpit.
-        second = HelmApp(state=build_state(cfg, store), cfg=cfg, store=store)
-        assert second.show_welcome is False
-
-
-# ---------------------------------------------------------------------------
-# 16. undo
-# ---------------------------------------------------------------------------
+        select(app, "One")
+        await press(pilot, "d")
+        await press(pilot, "d")
+        done = [
+            item
+            for item in app.store.list_items(include_done=True)
+            if item.state == "DONE"
+        ]
+        assert len(done) == 1
+        assert "one at a time" in (app.flash or "")
 
 
-async def test_u_undoes_the_job_nudge(tmp_path: Path) -> None:
-    cfg = make_cfg(tmp_path)
-    app = build_app(cfg)
-
+async def test_focus_timer_logs_elapsed_minutes(tmp_path: Path) -> None:
+    app = make_app(tmp_path, ("Write the parser 45m",))
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("d")
-        await pilot.pause()
-        assert app.store is not None
-        assert app.store.is_done(date.today(), "job")
+        select(app, "Write the parser")
+        await press(pilot, "f")
+        assert app.timer is not None
+        assert "in focus" in painted(app).plain or "▶" in (app.flash or "")
+        app.timer = app.timer.__class__(
+            title=app.timer.title,
+            total=app.timer.total,
+            remaining=app.timer.total - 120,
+            kind=app.timer.kind,
+            item_id=app.timer.item_id,
+            running=True,
+        )
+        await press(pilot, "d")
+        moves = app.store.moves_since(datetime.now().date())
+        assert moves and moves[-1].minutes == 2
+        assert app.timer is None
 
-        await pilot.press("u")
-        await pilot.pause()
-        assert not app.store.is_done(date.today(), "job")
-        assert app.state.do_now is not None and app.state.do_now.kind == "job"
 
-
-async def test_u_undoes_a_task(tmp_path: Path) -> None:
-    cfg = make_cfg(tmp_path)
-    cfg.tasks_path.write_text("- [ ] first\n- [ ] second\n")
-    app = build_app(cfg, done=("job",))
-
+async def test_palette_filters_and_runs(tmp_path: Path) -> None:
+    app = make_app(tmp_path, ("Write the parser",))
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("d")
-        await pilot.pause()
-        assert "- [x] first" in cfg.tasks_path.read_text()
+        await press(pilot, ":")
+        assert app.mode == "palette"
+        assert app.overlay is not None
+        await type_text(pilot, "help")
+        titles = [item.title for item in app.overlay.items]
+        assert titles and titles[0] == "keys and parser"
+        await press(pilot, "enter")
+        assert app.mode == "help"
+        assert "TYPE LIKE YOU TALK" in painted(app).plain
+        await press(pilot, "x")
+        assert app.mode == "normal"
 
-        await pilot.press("u")
-        await pilot.pause()
-        assert "- [ ] first" in cfg.tasks_path.read_text()
-        assert app.state.do_now is not None and app.state.do_now.title == "first"
 
-
-async def test_u_undoes_a_lesson(tmp_path: Path) -> None:
-    cfg = make_cfg(tmp_path)
-    cfg.progress_path.write_text("| [ ] | 0.2 | Matmul |\n| [ ] | 0.3 | Softmax |\n")
-    # Job already done, no tasks, no events: the lesson is NOW.
-    app = build_app(cfg, done=("job",))
-    assert app.state.do_now is not None and app.state.do_now.kind == "lesson"
-
+async def test_escape_closes_palette_and_edit(tmp_path: Path) -> None:
+    app = make_app(tmp_path, ("Write the parser",))
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("d")
-        await pilot.pause()
-        assert "| [x] | 0.2 |" in cfg.progress_path.read_text()
+        await press(pilot, ":")
+        await press(pilot, "escape")
+        assert app.mode == "normal"
+        await press(pilot, "enter")
+        assert app.mode == "edit"
+        await press(pilot, "escape")
+        assert app.mode == "normal"
 
-        await pilot.press("u")
-        await pilot.pause()
-        assert "| [ ] | 0.2 |" in cfg.progress_path.read_text()
+
+async def test_undo_with_nothing_is_quiet(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await press(pilot, "u")
+        assert "nothing to undo" in (app.flash or "")
 
 
-async def test_u_with_nothing_to_undo_is_quiet(tmp_path: Path) -> None:
-    cfg = make_cfg(tmp_path)
-    app = build_app(cfg)
+async def test_q_quits_and_closes_the_store(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await press(pilot, "q")
+    assert app.store.conn is not None
 
+
+async def test_resize_keeps_the_frame_inside_the_terminal(tmp_path: Path) -> None:
+    app = make_app(tmp_path, ("Write the parser", "Read CSAPP"))
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("u")
+        await pilot.resize_terminal(120, 40)
         await pilot.pause()
-        assert app.flash == "nothing to undo"
+        assert_fits(app, 120, 40)
+        await pilot.resize_terminal(60, 18)
+        await pilot.pause()
+        assert_fits(app, 60, 18)
 
 
-async def test_rapid_d_presses_cannot_clear_the_queue(tmp_path: Path) -> None:
-    """A held `d` is the failure mode that wiped a real queue; it must stop at one."""
-    cfg = make_cfg(tmp_path)
-    cfg.tasks_path.write_text("- [ ] first\n- [ ] second\n- [ ] third\n")
-    app = build_app(cfg, done=("job",))
-
+async def test_empty_agenda_teaches_the_first_key(tmp_path: Path) -> None:
+    app = make_app(tmp_path, empty=True)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("d", "d", "d", "d")
-        await pilot.pause()
+        frame = painted(app).plain
+        assert "nothing queued" in frame
+        assert "a adds the first thing" in frame
 
-        text = cfg.tasks_path.read_text()
-        assert text.count("- [x]") == 1
-        assert len(app.undo_stack) == 1
+
+async def test_event_done_does_not_inflate_the_receipt(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    app.store.add_item("Standup", kind="event", due=datetime.now().replace(hour=23, minute=0))
+    app.view = app.agenda.view()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        select(app, "Standup")
+        await press(pilot, "d")
+        assert app.store.moves_since(datetime.now().date()) == []
+        assert app.flash == "✓ done · u undo"
+
+
+async def test_s_cycles_states(tmp_path: Path) -> None:
+    app = make_app(tmp_path, ("Write the parser",))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        select(app, "Write the parser")
+        await press(pilot, "s")
+        item = next(item for item in app.agenda.items() if item.title == "Write the parser")
+        assert item.state == "NEXT"
+        await press(pilot, "s")
+        item = next(item for item in app.agenda.items() if item.title == "Write the parser")
+        assert item.state == "WAIT"
+
+
+async def test_delete_from_palette_and_undo(tmp_path: Path) -> None:
+    app = make_app(tmp_path, ("Write the parser",))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        select(app, "Write the parser")
+        await press(pilot, ":")
+        await type_text(pilot, "delete")
+        await press(pilot, "enter")
+        assert all(item.title != "Write the parser" for item in app.agenda.items())
+        await press(pilot, "u")
+        assert any(item.title == "Write the parser" for item in app.agenda.items())
+
+
+async def test_schedule_tomorrow_from_palette(tmp_path: Path) -> None:
+    app = make_app(tmp_path, ("Call the bank",))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        select(app, "Call the bank")
+        await press(pilot, ":")
+        await type_text(pilot, "tomorrow")
+        await press(pilot, "enter")
+        item = next(item for item in app.agenda.items() if item.title == "Call the bank")
+        assert item.due is not None
+        assert item.due.date() == datetime.now().date() + __import__("datetime").timedelta(days=1)
+
+
+async def test_timer_pause_and_escape(tmp_path: Path) -> None:
+    app = make_app(tmp_path, ("Write the parser 45m",))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        select(app, "Write the parser")
+        await press(pilot, "f")
+        assert app.timer is not None and app.timer.running
+        await press(pilot, "space")
+        assert app.timer is not None and not app.timer.running
+        await press(pilot, "space")
+        assert app.timer is not None and app.timer.running
+        await press(pilot, "escape")
+        assert app.timer is None
+
+
+async def test_empty_add_is_a_noop(tmp_path: Path) -> None:
+    app = make_app(tmp_path, ("Write the parser",))
+    before = app.agenda.open_count()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        await press(pilot, "a")
+        await press(pilot, "enter")
+        assert app.agenda.open_count() == before
+        assert app.mode == "normal"

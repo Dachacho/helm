@@ -6,13 +6,12 @@ and tests render it headlessly at fixed sizes.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import datetime
 
 from rich.text import Text
 
 from .state import Event, Source, State
-from .theme import DARK, MONO, Palette
+from .theme import DARK, MONO, Palette  # noqa: F401 - MONO is re-exported for legacy tests
 
 PAD_X = 2
 RULE = "─"

@@ -57,6 +57,13 @@ def build_view(
         next_row=next_row,
         tracker=build_tracker(moves, now),
         receipt=build_receipt(moves, now),
+        log=tuple(
+            sorted(
+                (move for move in moves if move.day == now.date().isoformat()),
+                key=lambda move: move.at,
+                reverse=True,
+            )
+        ),
         weather=weather,
         weather_detail=weather_detail,
     )
