@@ -31,6 +31,30 @@ src/helm/
 
 Data flow: **sources → `flow.build_state()` → `State` → `app.py`**. The UI must never read files or the network directly.
 
+## Research context
+
+A local, gitignored `research/` mirror may exist. Read it before non-trivial product work:
+
+- `research/helm/DOSSIER.md` — product, scope, decisions
+- `research/helm/DESIGN.md` — visual system
+- `research/helm/PRODUCT.md` — why it's useful
+- `research/helm/CALENDAR.md` — local agenda
+- `research/helm/PERFORMANCE.md` — performance budgets
+- `research/helm/SYNTHESIS.md` — the v1 AI layer
+- `research/strategy/research/trend-map-2027.md` — why this project
+
+It is **private**. Never copy it into the repo or publish it. If `research/` is absent, use `docs/SPEC.md` only.
+
+## Agent workflow
+
+1. Read `docs/SPEC.md` and the research above if present.
+2. Pick one unchecked item from `docs/ROADMAP.md`.
+3. State the hypothesis and the files you will touch.
+4. Make the smallest change. Run `helm --dump-state` and the TUI at 80×24.
+5. Commit one behaviour per commit. Update `SPEC.md` and `ROADMAP.md` if behaviour changes.
+
+Do not start more than one roadmap item per session. If a change needs a new dependency, stop and ask.
+
 ## Rules
 
 1. **The UI never blocks.** `app.py` only renders a `State`. No file reads, no HTTP, no subprocess in the UI thread.
