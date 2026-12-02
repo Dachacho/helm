@@ -12,83 +12,12 @@ from datetime import datetime
 from rich.text import Text
 
 from .state import Event, Source, State
+from .theme import DARK, MONO, Palette
 
 PAD_X = 2
 RULE = "─"
 BAR = "▌"
 GUTTER = 4
-
-
-@dataclass(frozen=True)
-class Palette:
-    bg: str = "#0B0C0E"
-    panel: str = "#14171C"
-    text: str = "#E8E8E3"
-    muted: str = "#9A9FA8"
-    faint: str = "#4A4F57"
-    accent: str = "#E5B567"
-    danger: str = "#E06C75"
-    success: str = "#8FBF7F"
-    mono: bool = False
-
-    def style(
-        self,
-        color: str | None = None,
-        *,
-        bg: str | None = None,
-        bold: bool = False,
-        dim: bool = False,
-    ) -> str:
-        parts: list[str] = []
-        if bold:
-            parts.append("bold")
-        if dim:
-            parts.append("dim")
-        if not self.mono and color:
-            parts.append(color)
-        if not self.mono and bg:
-            parts.append(f"on {bg}")
-        return " ".join(parts)
-
-    @property
-    def body(self) -> str:
-        return self.style(self.text)
-
-    @property
-    def quiet(self) -> str:
-        return self.style(self.muted)
-
-    @property
-    def whisper(self) -> str:
-        return self.style(self.faint)
-
-    @property
-    def warm(self) -> str:
-        return self.style(self.accent)
-
-    @property
-    def warm_bold(self) -> str:
-        return self.style(self.accent, bold=True)
-
-    @property
-    def strong(self) -> str:
-        return self.style(self.text, bold=True)
-
-    @property
-    def bad(self) -> str:
-        return self.style(self.danger)
-
-    @property
-    def good(self) -> str:
-        return self.style(self.success)
-
-    @property
-    def on_panel(self) -> str:
-        return self.style(bg=self.panel)
-
-
-DARK = Palette()
-MONO = Palette(mono=True)
 
 
 # ---------------------------------------------------------------------------
