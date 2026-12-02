@@ -1,7 +1,13 @@
 """Pure rendering for the editor-first helm.
 
-`View + size + a little UI state -> Rich Text`. No I/O, no widgets, no clock:
+`View + size + a little UI state -> Rich Text`. No I/O, no clock, no widgets:
 the caller passes everything in. Tests render this headlessly at fixed sizes.
+
+The screen is one page, no boxes: a header, the hero for the one move, the
+agenda grouped by day, the seven-day receipt, and a key line. At wide sizes the
+agenda and the receipt sit in two columns with a faint rule between them.
+`screen()` is the only place that pads, so every render is exactly
+`height` lines of `width` cells.
 """
 
 from __future__ import annotations
@@ -9,19 +15,33 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from rich.cells import cell_len
 from rich.text import Text
 
 from .editor.focus import sparkline, timer_label
 from .editor.model import EditState, Row, TimerState, View
 from .editor.parse import parse_quick_add
-from .theme import DARK, Palette
+from .theme import DARK, MONO, Palette
+
+__all__ = [
+    "DARK",
+    "MONO",
+    "Overlay",
+    "OverlayItem",
+    "Palette",
+    "render_help",
+    "render_view",
+]
 
 PAD = 2
 RULE = "─"
 BAR = "▌"
 DIVIDER = "│"
+CARET = "▏"
+PLUS = "+"
 MIN_WIDTH = 60
 MIN_HEIGHT = 18
+DAY_END = 22 * 60  # minutes since midnight, the edge of the open-time block
 
 
 # ---------------------------------------------------------------------------
@@ -29,60 +49,78 @@ MIN_HEIGHT = 18
 # ---------------------------------------------------------------------------
 
 
-def truncate(text: Text, width: int) -> Text:
+def _clip(text: Text, width: int, overflow: str = "ellipsis") -> Text:
+    if width <= 0:
+        return Text("")
+    if text.cell_len <= width:
+        return text.copy()
     out = text.copy()
-    if width <= 0:
-        return Text("")
-    if out.cell_len > width:
-        out.truncate(width, overflow="ellipsis")
+    out.truncate(max(1, width), overflow=overflow)
     return out
 
 
-def fit(text: Text, width: int, align: str = "left") -> Text:
-    out = truncate(text, width)
+def _fit(text: Text, width: int) -> Text:
+    """Exactly `width` cells: content left, spaces right."""
+    out = _clip(text, width)
     gap = width - out.cell_len
-    if gap <= 0:
-        return out
-    if align == "right":
-        padded = Text(" " * gap)
-        padded.append_text(out)
-        return padded
-    out.append(" " * gap)
+    if gap > 0:
+        out.append(" " * gap)
     return out
 
 
-def row(left: Text, right: Text, width: int, gap: int = 2) -> Text:
+def _fit_right(text: Text, width: int) -> Text:
+    """Exactly `width` cells: spaces left, content right."""
+    body = _clip(text, width)
+    gap = width - body.cell_len
+    if gap <= 0:
+        return body
+    out = Text(" " * gap)
+    out.append_text(body)
+    return out
+
+
+def _merge(left: Text, right: Text, width: int, gap: int = 2) -> Text:
+    """Left content, then air, then right content flush to the edge."""
     if width <= 0:
         return Text("")
-    rw = right.cell_len
-    if rw >= width:
-        return truncate(right, width)
-    left = truncate(left, max(0, width - rw - gap))
-    spaces = width - left.cell_len - rw
+    right_width = right.cell_len
+    if right_width >= width:
+        return _clip(right, width)
+    room = width - right_width - gap
+    left = _clip(left, room) if room > 0 else Text("")
     out = Text()
     out.append_text(left)
+    spaces = width - left.cell_len - right_width
     if spaces > 0:
         out.append(" " * spaces)
     out.append_text(right)
     return out
 
 
-def blank(width: int) -> Text:
-    return Text(" " * max(0, width))
+def _blank() -> Text:
+    return Text("")
 
 
-def label(name: str, p: Palette) -> Text:
-    return Text(name.upper(), style=p.style(p.muted, bold=True))
+def _label(name: str, p: Palette) -> Text:
+    return Text(name.upper(), style=p.heading)
 
 
-def keycap(key: str, name: str, p: Palette) -> Text:
-    out = Text()
-    out.append(key, style=p.warm_bold)
+def _keycap(key: str, name: str, p: Palette) -> Text:
+    out = Text(key, style=p.warm_bold)
     out.append(f" {name}", style=p.quiet)
     return out
 
 
-def span(minutes: int) -> str:
+def _keycaps(pairs: list[tuple[str, str]], p: Palette) -> Text:
+    out = Text()
+    for index, (key, name) in enumerate(pairs):
+        if index:
+            out.append("  ", style=p.whisper)
+        out.append_text(_keycap(key, name, p))
+    return out
+
+
+def _span(minutes: int) -> str:
     hours, mins = divmod(max(0, minutes), 60)
     if hours and mins:
         return f"{hours}h{mins:02d}"
@@ -91,70 +129,49 @@ def span(minutes: int) -> str:
     return f"{mins}m"
 
 
-def clock(view: View) -> Text:
-    return Text(f"{view.now:%a} {view.now:%d} {view.now:%b} · {view.now:%H:%M}".lower())
+def _screen(lines: list[Text], width: int, height: int) -> Text:
+    """The one place that pads: exactly `height` lines, `width` cells each."""
+    margin = min(PAD, max(0, width // 2))
+    content = max(0, width - 2 * margin)
+    out = Text()
+    for index in range(height):
+        line = lines[index] if index < len(lines) else _blank()
+        line = _clip(line, content)
+        pad = content - line.cell_len
+        out.append(" " * margin)
+        out.append_text(line)
+        if pad > 0:
+            out.append(" " * pad)
+        out.append(" " * margin)
+        if index < height - 1:
+            out.append("\n")
+    return out
 
 
-def weather(view: View, p: Palette) -> Text:
-    if view.weather in {"—", "", "weather unavailable"}:
+# ---------------------------------------------------------------------------
+# header
+# ---------------------------------------------------------------------------
+
+
+def _weather(view: View, p: Palette) -> Text:
+    value = (view.weather or "").strip()
+    if not value or value in {"—", "-", "weather unavailable"}:
         return Text("weather —", style=p.quiet)
-    temp, _, condition = view.weather.partition(" ")
+    temp, _, condition = value.partition(" ")
     out = Text(temp, style=p.warm_bold)
     if condition:
         out.append(f" {condition}", style=p.quiet)
     return out
 
 
-# ---------------------------------------------------------------------------
-# header / footer
-# ---------------------------------------------------------------------------
-
-
-def header(view: View, width: int, p: Palette) -> list[Text]:
-    left = Text("helm", style=p.strong)
-    right = clock(view)
+def _header(view: View, width: int, p: Palette) -> list[Text]:
+    stamp = f"{view.now:%a} {view.now.day:02d} {view.now:%b}".lower()
+    right = Text(stamp, style=p.quiet)
     right.append(" · ", style=p.whisper)
-    right.append_text(weather(view, p))
-    return [row(left, right, width), Text(RULE * width, style=p.whisper)]
-
-
-def footer(
-    width: int,
-    p: Palette,
-    *,
-    flash: str | None = None,
-    flash_kind: str = "ok",
-    hint: str | None = None,
-) -> Text:
-    if hint is not None:
-        left = Text(hint, style=p.quiet)
-        right = Text("")
-    else:
-        keys = [
-            ("a", "add"),
-            ("⏎", "edit"),
-            ("d", "done"),
-            ("f", "focus"),
-            ("u", "undo"),
-            (":", "cmd"),
-            ("?", "help"),
-            ("q", "quit"),
-        ]
-        if width < 58:
-            keys = [("a", "add"), ("⏎", "edit"), ("d", "done"), ("f", "focus"), (":", "cmd")]
-            keys.append(("?", "help"))
-        left = Text()
-        for index, (key, name) in enumerate(keys):
-            if index:
-                left.append("  ", style=p.whisper)
-            left.append_text(keycap(key, name, p))
-        right = Text("")
-        if flash:
-            style = p.bad if flash_kind == "bad" else (p.quiet if flash_kind == "quiet" else p.warm)
-            right = Text(flash, style=style)
-    if right.cell_len + left.cell_len + 2 > width:
-        left = truncate(left, max(0, width - right.cell_len - 2))
-    return row(left, right, width)
+    right.append(f"{view.now:%H:%M}", style=p.body)
+    right.append(" · ", style=p.whisper)
+    right.append_text(_weather(view, p))
+    return [_merge(Text("helm", style=p.strong), right, width), Text(RULE * width, style=p.whisper)]
 
 
 # ---------------------------------------------------------------------------
@@ -162,98 +179,133 @@ def footer(
 # ---------------------------------------------------------------------------
 
 
-def next_event(view: View) -> Row | None:
+def _event_end(entry: Row) -> datetime | None:
+    if entry.due is None:
+        return None
+    return entry.due + timedelta(minutes=entry.minutes or 30)
+
+
+def _is_past_event(entry: Row, now: datetime) -> bool:
+    if entry.kind != "event":
+        return False
+    end = _event_end(entry)
+    return end is not None and end <= now
+
+
+def _next_event(view: View) -> Row | None:
     for entry in view.agenda:
-        if entry.kind != "event" or entry.due is None:
+        if entry.kind != "event":
             continue
-        end = entry.due + timedelta(minutes=entry.minutes or 30)
-        if end > view.now:
+        end = _event_end(entry)
+        if end is not None and end > view.now:
             return entry
     return None
 
 
-def context(view: View, p: Palette) -> Text:
-    nxt = next_event(view)
-    if nxt is not None and nxt.due is not None:
-        if nxt.due <= view.now:
-            end = nxt.due + timedelta(minutes=nxt.minutes or 30)
-            return Text(f"{nxt.title} until {end:%H:%M}", style=p.quiet)
-        minutes = max(0, int((nxt.due - view.now).total_seconds() // 60))
-        if minutes >= 45:
-            return Text.assemble(
-                (span(minutes), p.warm),
-                (f" clear before {nxt.title} at {nxt.due:%H:%M}", p.quiet),
-            )
-        return Text(f"{nxt.title} at {nxt.due:%H:%M}", style=p.quiet)
-    return Text("no commitments left · the day is yours", style=p.quiet)
+def _context(view: View, p: Palette, *, short: bool = False) -> Text:
+    nxt = _next_event(view)
+    if nxt is None or nxt.due is None:
+        text = "nothing left today" if short else "no commitments left · the day is yours"
+        return Text(text, style=p.quiet)
+    end = _event_end(nxt)
+    if nxt.due <= view.now and end is not None:
+        return Text(f"{nxt.title} until {end:%H:%M}", style=p.quiet)
+    day = nxt.due.strftime("%H:%M")
+    if nxt.due.date() > view.now.date():
+        return Text(f"{nxt.title} tomorrow" if short else f"{nxt.title} tomorrow {day}", style=p.quiet)
+    return Text(f"{nxt.title} {day}" if short else f"{nxt.title} at {day}", style=p.quiet)
 
 
-def hero(
-    view: View,
-    width: int,
-    p: Palette,
-    timer: TimerState | None,
-    *,
-    roomy: bool,
-) -> list[Text]:
-    inner = max(0, width - 2)
+def _hero_meta(view: View, focus, inner: int, p: Palette) -> Text:
+    """`20 min · reason · context`, shedding the context before the reason."""
+    for context in (_context(view, p), _context(view, p, short=True), None):
+        meta = Text(f"{focus.minutes} min", style=p.warm)
+        meta.append(" · ", style=p.whisper)
+        meta.append(focus.reason, style=p.quiet)
+        if context is not None:
+            meta.append(" · ", style=p.whisper)
+            meta.append_text(context)
+        if meta.cell_len <= inner:
+            return meta
+    return meta
+
+
+def _hero_focus(view: View, inner: int, p: Palette) -> list[Text]:
     focus = view.focus
-    top = row(
-        Text("NOW", style=p.warm_bold),
-        Text("f pause" if timer and timer.running else ("f resume" if timer else "f focus"), style=p.quiet)
-        if timer
-        else keycap("f", "focus", p),
-        inner,
-    )
-    lines: list[Text] = [top]
-    if focus is None and timer is None:
-        lines.append(Text("Nothing queued", style=p.strong))
-        lines.append(
+    if focus is None:
+        return [
+            _merge(Text("NOW", style=p.warm_bold), _keycap("a", "add", p), inner),
+            Text("Nothing queued", style=p.strong),
             Text.assemble(
                 ("a", p.warm_bold),
                 (" add something · ", p.quiet),
                 (":", p.warm_bold),
                 (" commands", p.quiet),
-            )
-        )
-    elif timer is not None:
-        lines.append(
-            row(
-                Text(timer.title, style=p.strong),
-                Text(timer_label(timer.remaining), style=p.warm_bold),
-                inner,
-            )
-        )
-        bar_width = max(8, inner - 2)
-        filled = 0 if timer.total <= 0 else round(bar_width * (1 - timer.remaining / timer.total))
-        bar = Text("▓" * filled, style=p.warm)
-        bar.append("░" * (bar_width - filled), style=p.whisper)
-        lines.append(bar)
-        note = Text()
-        state = "paused" if not timer.running else ("time is up" if timer.done else "in focus")
-        note.append(state, style=p.warm if timer.running else p.quiet)
-        note.append(f" · {span(round(timer.total / 60))} block", style=p.quiet)
-        lines.append(note)
+            ),
+        ]
+    return [
+        _merge(Text("NOW", style=p.warm_bold), _keycap("f", "focus", p), inner),
+        Text(focus.title, style=p.strong),
+        _hero_meta(view, focus, inner, p),
+    ]
+
+
+def _hero_timer(timer: TimerState, inner: int, p: Palette) -> list[Text]:
+    if timer.done:
+        keys = _keycap("d", "log it", p)
+    elif timer.running:
+        keys = _keycaps([("f", "pause"), ("d", "finish")], p)
     else:
-        assert focus is not None
-        lines.append(Text(focus.title, style=p.strong))
-        meta = Text()
-        meta.append(f"{focus.minutes} min", style=p.warm)
-        meta.append(" · ", style=p.whisper)
-        meta.append(focus.reason, style=p.quiet)
-        meta.append(" · ", style=p.whisper)
-        meta.append_text(context(view, p))
-        lines.append(meta)
+        keys = _keycaps([("f", "resume"), ("d", "finish")], p)
+    title = _merge(
+        Text(timer.title, style=p.strong),
+        Text(timer_label(timer.remaining), style=p.warm_bold),
+        inner,
+    )
+    bar_width = max(10, min(28, inner // 3))
+    spent = 0.0 if timer.total <= 0 else 1 - (timer.remaining / timer.total)
+    filled = max(0, min(bar_width, round(bar_width * spent)))
+    bar = Text("▓" * filled, style=p.warm)
+    bar.append("░" * (bar_width - filled), style=p.whisper)
+    if timer.done:
+        state = Text("time is up", style=p.warm_bold)
+    elif timer.running:
+        state = Text("in focus", style=p.warm)
+    else:
+        state = Text("paused", style=p.quiet)
+    state.append(f" · {_span(round(timer.total / 60))} block", style=p.quiet)
+    line = Text()
+    line.append_text(bar)
+    if bar_width + 3 < inner:
+        line.append("   ", style=p.whisper)
+        line.append_text(state)
+    return [
+        _merge(Text("FOCUS", style=p.warm_bold), keys, inner),
+        title,
+        line,
+    ]
+
+
+def _hero(
+    view: View,
+    width: int,
+    p: Palette,
+    timer: TimerState | None,
+    *,
+    roomy: bool = False,
+) -> list[Text]:
+    inner = max(0, width - 2)
+    if timer is not None:
+        body = _hero_timer(timer, inner, p)
+    else:
+        body = _hero_focus(view, inner, p)
     if roomy:
-        lines.insert(1, blank(inner))
-        lines.append(blank(inner))
+        body = [_blank(), *body, _blank()]
     out: list[Text] = []
-    for line in lines:
-        body = fit(line, inner)
-        full = Text()
-        full.append(BAR, style=p.style(p.accent, bold=True))
-        full.append(" ", style=p.on_panel)
-        full.append_text(body)
+    for line in body:
+        full = Text(BAR, style=p.warm_bold)
+        full.append(" ")
+        full.append_text(_fit(line, inner))
         full.stylize(p.on_panel)
         out.append(full)
     return out
@@ -264,7 +316,9 @@ def hero(
 # ---------------------------------------------------------------------------
 
 
-def group_of(entry: Row, now: datetime) -> str:
+def _group_of(entry: Row, now: datetime) -> str:
+    if entry.overdue:
+        return "OVERDUE"
     if entry.due is None:
         return "SOMEDAY"
     day = entry.due.date()
@@ -279,21 +333,26 @@ def group_of(entry: Row, now: datetime) -> str:
     return "LATER"
 
 
-def due_text(entry: Row, now: datetime, p: Palette) -> Text:
-    if entry.due is None or entry.all_day:
-        return Text("     ", style=p.quiet)
-    return Text(f"{entry.due:%H:%M}", style=p.warm if entry.due.date() == now.date() else p.quiet)
-
-
-def entry_right(entry: Row, now: datetime, p: Palette) -> Text:
-    out = Text()
+def _glyph(entry: Row, p: Palette, *, past: bool) -> tuple[str, str]:
+    if entry.state == "DONE":
+        return "✓", p.done
     if entry.overdue:
-        days = max(1, (now.date() - entry.due.date()).days) if entry.due else 1
+        return "!", p.bad
+    if entry.state == "NEXT":
+        return "◐", p.warm
+    if entry.state in {"WAIT", "SOMEDAY"}:
+        return "◌", p.quiet
+    return "○", p.whisper if past else p.quiet
+
+
+def _row_meta(entry: Row, now: datetime, p: Palette) -> Text:
+    out = Text()
+    if entry.overdue and entry.due is not None:
+        days = max(1, (now.date() - entry.due.date()).days)
         out.append(f"{days}d over", style=p.bad)
         return out
     if entry.due is None:
-        state = entry.state.lower() if entry.state != "TODO" else "someday"
-        out.append(state, style=p.quiet)
+        out.append("someday" if entry.state == "TODO" else entry.state.lower(), style=p.quiet)
         return out
     if entry.due.date() > now.date():
         out.append(entry.when, style=p.quiet)
@@ -310,162 +369,220 @@ def entry_right(entry: Row, now: datetime, p: Palette) -> Text:
     return out
 
 
-def agenda_line(
-    entry: Row,
+def _agenda_line(entry: Row, now: datetime, width: int, p: Palette, *, selected: bool) -> Text:
+    past = _is_past_event(entry, now)
+    marker = Text(BAR if selected else " ", style=p.warm_bold)
+    glyph, glyph_style = _glyph(entry, p, past=past)
+    when = Text(f"{entry.due:%H:%M}") if entry.due is not None and not entry.all_day else Text("")
+    if past or (entry.due is not None and entry.due.date() != now.date()):
+        when.style = p.quiet
+    else:
+        when.style = p.warm
+    if entry.state == "DONE":
+        title_style = p.done
+    elif past:
+        title_style = p.quiet
+    elif selected:
+        title_style = p.strong
+    else:
+        title_style = p.body
+    title = Text(entry.title, style=title_style)
+    for tag in entry.tags:
+        title.append(f"  #{tag}", style=p.whisper)
+    left = Text()
+    left.append_text(marker)
+    left.append_text(Text(glyph + " ", style=glyph_style))
+    left.append_text(_fit_right(when, 5))
+    left.append("  ")
+    left.append_text(title)
+    return _merge(left, _row_meta(entry, now, p), width)
+
+
+# ---------------------------------------------------------------------------
+# edit-in-place
+# ---------------------------------------------------------------------------
+
+
+def _window(buffer: str, cursor: int, width: int) -> tuple[str, int]:
+    """The part of `buffer` that fits `width` cells with the caret visible."""
+    if width <= 0:
+        return "", 0
+    cursor = max(0, min(cursor, len(buffer)))
+    start = cursor
+    cells = 0
+    while start > 0:
+        step = cell_len(buffer[start - 1])
+        if cells + step > width - 1:
+            break
+        start -= 1
+        cells += step
+    end = cursor
+    while end < len(buffer):
+        step = cell_len(buffer[end])
+        if cells + step > width - 1:
+            break
+        cells += step
+        end += 1
+    return buffer[start:end], cursor - start
+
+
+def _parsed_preview(edit: EditState, now: datetime, width: int, p: Palette) -> Text:
+    parsed = parse_quick_add(edit.buffer, now)
+    parts: list[tuple[str, str]] = []
+    if parsed.due is not None:
+        if parsed.all_day:
+            when = f"{parsed.due.day} {parsed.due:%b}"
+            if parsed.due.date() == now.date():
+                when = "Today"
+            elif parsed.due.date() == now.date() + timedelta(days=1):
+                when = "Tomorrow"
+        else:
+            day = parsed.due.date()
+            if day == now.date():
+                prefix = "Today"
+            elif day == now.date() + timedelta(days=1):
+                prefix = "Tomorrow"
+            elif day < now.date():
+                prefix = "Overdue"
+            elif day < now.date() + timedelta(days=7):
+                prefix = parsed.due.strftime("%a")
+            else:
+                prefix = f"{parsed.due.day} {parsed.due:%b}"
+            when = f"{prefix} {parsed.due:%H:%M}"
+        parts.append((when, p.warm))
+    if parsed.repeat:
+        parts.append((f"↻ {parsed.repeat}", p.quiet))
+    for tag in parsed.tags:
+        parts.append((f"#{tag}", p.quiet))
+    if parsed.minutes:
+        parts.append((f"{parsed.minutes}m", p.quiet))
+    out = Text("→ ", style=p.whisper)
+    if not parts:
+        out.append("no date or tag · save keeps what it had", style=p.whisper)
+        return _clip(out, width)
+    for index, (value, style) in enumerate(parts):
+        if index:
+            out.append("  ", style=p.whisper)
+        out.append(value, style=style)
+    return _clip(out, width)
+
+
+def _edit_block(
+    edit: EditState,
     now: datetime,
     width: int,
     p: Palette,
     *,
-    selected: bool,
-    checked: bool = False,
-) -> Text:
-    marker = Text(BAR if selected else " ", style=p.warm_bold)
-    if checked:
-        box = Text("✓ ", style=p.good)
-    elif entry.overdue:
-        box = Text("! ", style=p.bad)
-    elif entry.state == "NEXT":
-        box = Text("◐ ", style=p.warm)
-    elif entry.state in {"WAIT", "SOMEDAY"}:
-        box = Text("◌ ", style=p.quiet)
-    else:
-        box = Text("○ ", style=p.quiet)
-    when = due_text(entry, now, p)
-    title = Text(entry.title, style=p.strong if selected else p.body)
-    if entry.state == "DONE":
-        title.stylize(p.done)
-    for tag in entry.tags:
-        title.append(f"  #{tag}", style=p.whisper)
-    right = entry_right(entry, now, p)
-    left = Text()
-    left.append_text(marker)
-    left.append_text(box)
-    left.append_text(when)
-    left.append("  ", style=p.whisper)
-    left.append_text(title)
-    return row(left, right, width)
+    marker: str,
+) -> list[Text]:
+    hint = Text("⏎ save  esc cancel", style=p.whisper)
+    body_width = max(6, width - 2 - hint.cell_len - 2)
+    visible, caret = _window(edit.buffer, edit.cursor, body_width)
+    body = Text()
+    body.append(visible[:caret], style=p.strong)
+    body.append(CARET, style=p.warm_bold)
+    body.append(visible[caret:], style=p.strong)
+    line = Text()
+    line.append(marker, style=p.warm_bold)
+    line.append(" ")
+    line.append_text(_fit(body, body_width))
+    line.append("  ")
+    line.append_text(hint)
+    return [_fit(line, width), _parsed_preview(edit, now, width, p)]
 
 
-def agenda_entries(
+# ---------------------------------------------------------------------------
+# agenda window
+# ---------------------------------------------------------------------------
+
+
+def _agenda_lines(
     view: View,
     width: int,
     p: Palette,
     *,
     cursor: int,
-    capacity: int,
-    edit: EditState | None = None,
-) -> list[Text]:
+    edit: EditState | None,
+    airy: bool = False,
+    tight: bool = False,
+) -> tuple[list[tuple[Text, str]], int]:
+    """The list as `(line, kind)` pairs: `label`, `row`, `edit`, `blank`, `note`."""
     rows = view.rows
-    entries: list[tuple[str, int | None]] = []
-    last_group: str | None = None
+    new_item = edit is not None and edit.item_id is None
+    items: list[tuple[Text, str]] = []
+    cursor_line = 0
+    group: str | None = None
+
+    def add(line: Text, kind: str) -> None:
+        items.append((line, kind))
+        if airy and kind == "row":
+            items.append((_blank(), "blank"))
+
+    def add_edit(block: list[Text]) -> None:
+        for index, line in enumerate(block):
+            items.append((line, "edit" if index == 0 else "note"))
+
     for index, entry in enumerate(rows):
-        group = group_of(entry, view.now)
-        if group != last_group:
-            entries.append((group, None))
-            last_group = group
-        entries.append(("row", index))
-
-    def render_window(window: list[tuple[str, int | None]]) -> list[Text]:
-        out: list[Text] = []
-        for kind, index in window:
-            if index is None:
-                out.append(label(kind, p))
-                continue
-            entry = rows[index]
-            if edit is not None and index == cursor:
-                out.append(edit_line(edit, width, p, viewing=entry))
-                out.append(edit_preview(edit, view.now, width, p))
-                continue
-            out.append(agenda_line(entry, view.now, width, p, selected=index == cursor))
-        return out
-
-    capture: list[Text] = []
-    if edit is not None and edit.item_id is None:
-        capture = [
-            edit_line(edit, width, p, viewing=None),
-            edit_preview(edit, view.now, width, p),
-        ]
-        budget = max(0, capacity - len(capture))
-        return (capture + render_window(entries[:budget]))[:capacity]
-
-    if not entries:
-        return [Text("  — nothing queued · a adds the first thing", style=p.quiet)]
-
-    # Keep the selected row on screen, and start at a group label when possible.
-    cursor_entry = next((i for i, (kind, idx) in enumerate(entries) if idx == cursor), 0)
-    start = max(0, cursor_entry - capacity // 2)
-    if start > 0:
-        while start > 0 and entries[start][0] != "row":
-            start -= 1
-        if start > 0 and entries[start - 1][0] == "row":
-            start = cursor_entry
-            while start > 0 and entries[start][0] != "row":
-                start -= 1
-            while start > 0 and entries[start - 1][0] != "row":
-                start -= 1
-    window = entries[start : start + capacity]
-    if cursor_entry >= start + capacity:
-        window = entries[cursor_entry - capacity + 1 : cursor_entry + 1]
-    return render_window(window)[:capacity]
+        current = _group_of(entry, view.now)
+        if current != group:
+            if items and not tight:
+                items.append((_blank(), "blank"))
+            items.append((_label(current, p), "label"))
+            group = current
+        if edit is not None and not new_item and index == cursor:
+            cursor_line = len(items)
+            add_edit(_edit_block(edit, view.now, width, p, marker=BAR))
+            continue
+        if index == cursor:
+            cursor_line = len(items)
+        add(_agenda_line(entry, view.now, width, p, selected=index == cursor), "row")
+    if new_item:
+        if items:
+            items.append((_blank(), "blank"))
+        cursor_line = len(items)
+        add_edit(_edit_block(edit, view.now, width, p, marker=PLUS))
+    elif not rows:
+        items.append((Text("— nothing queued · a adds the first thing", style=p.quiet), "note"))
+    while items and items[-1][1] in {"blank", "label"}:
+        items.pop()
+    return items, cursor_line
 
 
-def edit_line(edit: EditState, width: int, p: Palette, *, viewing: Row | None) -> Text:
-    hint = Text("⏎ save  esc cancel", style=p.whisper)
-    body_width = max(8, width - hint.cell_len - 4)
-    buffer, caret = window_buffer(edit.buffer, edit.cursor, body_width)
-    body = Text(buffer, style=p.strong)
-    body.stylize(p.on_panel)
-    if 0 <= caret <= len(buffer):
-        body = Text()
-        body.append(buffer[:caret], style=p.strong)
-        body.append("▏", style=p.warm_bold)
-        body.append(buffer[caret:], style=p.strong)
-        body.stylize(p.on_panel)
-    marker = Text(BAR, style=p.warm_bold)
-    line = Text()
-    line.append_text(marker)
-    line.append(" ", style=p.on_panel)
-    line.append_text(fit(body, body_width))
-    line.append("  ", style=p.whisper)
-    line.append_text(hint)
-    line.stylize(p.on_panel)
-    return fit(line, width)
-
-
-def edit_preview(edit: EditState, now: datetime, width: int, p: Palette) -> Text:
-    parsed = parse_quick_add(edit.buffer, now)
-    parts: list[tuple[str, str]] = []
-    if parsed.due is not None:
-        when = f"{parsed.due:%a %H:%M}" if not parsed.all_day else f"{parsed.due:%a %d %b}"
-        parts.append((when, p.warm))
-    if parsed.repeat:
-        parts.append((f"↻ {parsed.repeat}", p.quiet))
-    if parsed.minutes:
-        parts.append((f"{parsed.minutes}m", p.quiet))
-    for tag in parsed.tags:
-        parts.append((f"#{tag}", p.quiet))
-    out = Text("→ ", style=p.whisper)
-    if not parts:
-        out.append("no date or tag · save keeps what it had", style=p.whisper)
-        return out
-    for index, (value, style) in enumerate(parts):
-        if index:
-            out.append("  ", style=p.whisper)
-        out.append(value, style=style)
-    return truncate(out, width)
-
-
-def window_buffer(buffer: str, cursor: int, width: int) -> tuple[str, int]:
-    """Return a window of the buffer that contains the caret."""
-    if width <= 0:
-        return "", 0
-    if len(buffer) <= width:
-        return buffer, cursor
-    start = max(0, cursor - width + 1)
-    if start == 0:
-        return buffer[:width], cursor
-    window = buffer[start : start + width]
-    return window, cursor - start
+def _window_items(
+    items: list[tuple[Text, str]],
+    cursor_line: int,
+    capacity: int,
+    total_rows: int,
+    p: Palette,
+) -> list[Text]:
+    """Show the cursor, start at a group label, and never strand a label or the editor."""
+    if capacity <= 0:
+        return []
+    if len(items) <= capacity:
+        return [line for line, _ in items]
+    start = max(0, min(cursor_line - capacity // 2, len(items) - capacity))
+    need = min(len(items), cursor_line + 2)
+    for back in range(4):
+        candidate = start - back
+        if candidate <= 0 or candidate >= len(items):
+            continue
+        if candidate + capacity < need:
+            continue
+        if items[candidate - 1][1] in {"blank", "label"}:
+            start = candidate
+            break
+    window = list(items[start : start + capacity])
+    while window and window[-1][1] in {"blank", "label"}:
+        window.pop()
+    rows_before = sum(1 for _, kind in items[:start] if kind == "row")
+    rows_shown = sum(1 for _, kind in window if kind == "row")
+    hidden = max(0, total_rows - rows_before - rows_shown)
+    out = [line for line, _ in window]
+    if hidden and len(out) < capacity:
+        out.append(Text(f"↓ {hidden} more", style=p.whisper))
+    if rows_before and len(out) < capacity:
+        out.insert(0, Text(f"↑ {rows_before} above", style=p.whisper))
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -473,7 +590,13 @@ def window_buffer(buffer: str, cursor: int, width: int) -> tuple[str, int]:
 # ---------------------------------------------------------------------------
 
 
-def receipt_line(view: View, width: int, p: Palette) -> Text:
+def _minutes_label(minutes: int, p: Palette) -> Text:
+    if minutes <= 0:
+        return Text("—", style=p.whisper)
+    return Text(_span(minutes), style=p.quiet)
+
+
+def _receipt_line(view: View, width: int, p: Palette) -> Text:
     receipt = view.receipt
     if receipt.moves == 0:
         return Text("last 7 days  ·  nothing logged yet — f starts a timer", style=p.quiet)
@@ -482,87 +605,318 @@ def receipt_line(view: View, width: int, p: Palette) -> Text:
     left.append(sparkline(receipt), style=p.warm)
     left.append("  ", style=p.whisper)
     left.append(f"{receipt.moves} moves", style=p.strong)
-    left.append(f" · {span(receipt.minutes)}", style=p.quiet)
-    right = Text(f"today {receipt.today_moves} · {span(receipt.today_minutes)}", style=p.quiet)
-    return row(left, right, width)
+    left.append(f" · {_span(receipt.minutes)}", style=p.quiet)
+    right = Text(f"today {receipt.today_moves} · {_span(receipt.today_minutes)}", style=p.quiet)
+    return _merge(left, right, width)
 
 
-def week_chart(view: View, width: int, p: Palette, levels: int = 7) -> list[Text]:
-    """Seven vertical columns of minutes. The shape of the week at a glance."""
-    days = view.receipt.days
-    if not days:
-        return []
-    col = max(2, min(4, width // len(days)))
-    peak = max((day.minutes for day in days), default=0)
+def _receipt_days(view: View, width: int, p: Palette) -> list[Text]:
+    receipt = view.receipt
     today = view.now.date().isoformat()
+    peak = max((day.minutes for day in receipt.days), default=0)
+    bar_width = max(6, min(18, width - 17))
     out: list[Text] = []
-    for level in range(levels, 0, -1):
-        threshold = peak * level / levels
+    for day in receipt.days:
         line = Text()
-        for day in days:
-            on = day.minutes > 0 and day.minutes >= threshold
-            style = p.warm if day.iso == today else p.quiet
-            line.append("█" if on else " ", style=style)
-            line.append(" " * (col - 1))
-        out.append(fit(line, width))
-    labels = Text()
-    for day in days:
-        labels.append(f"{day.label:<{col}}", style=p.whisper)
-    out.append(fit(labels, width))
+        is_today = day.iso == today
+        line.append(day.label, style=p.strong if is_today else p.quiet)
+        line.append("  ", style=p.whisper)
+        filled = 0 if peak <= 0 else round(bar_width * day.minutes / peak)
+        style = p.warm if is_today else p.quiet
+        line.append("█" * filled, style=style)
+        line.append("░" * (bar_width - filled), style=p.whisper)
+        right = Text()
+        if day.moves:
+            right.append_text(_fit_right(Text(str(day.moves), style=p.strong if is_today else p.quiet), 2))
+        else:
+            right.append_text(_fit_right(Text("·", style=p.whisper), 2))
+        right.append("  ")
+        right.append_text(_fit_right(_minutes_label(day.minutes, p), 5))
+        out.append(_merge(line, right, width))
     return out
 
 
-def receipt_panel(view: View, width: int, p: Palette) -> list[Text]:
+def _receipt_totals(view: View, width: int, p: Palette) -> list[Text]:
     receipt = view.receipt
-    out: list[Text] = [label("receipt", p)]
-    if receipt.moves == 0:
-        out.append(Text("nothing logged yet", style=p.quiet))
-        out.append(Text("f starts a timer · d finishes", style=p.whisper))
-        return out
-    peak = max((day.minutes for day in receipt.days), default=0)
-    bar_width = max(4, min(10, width - 22))
-    for day in receipt.days:
-        line = Text()
-        line.append(day.label, style=p.quiet)
-        line.append("  ", style=p.whisper)
-        filled = 0 if peak <= 0 else round(bar_width * day.minutes / peak)
-        line.append("█" * filled, style=p.warm if day.iso == view.now.date().isoformat() else p.quiet)
-        line.append("·" * (bar_width - filled), style=p.whisper)
-        line.append("  ", style=p.whisper)
-        line.append(f"{day.moves}", style=p.strong if day.moves else p.whisper)
-        line.append(f"  {span(day.minutes)}" if day.minutes else "  —", style=p.quiet)
-        out.append(fit(line, width))
-    out.append(blank(width))
-    out.append(label("this week", p))
     total = Text(f"{receipt.moves} moves", style=p.strong)
-    total.append(f" · {span(receipt.minutes)}", style=p.warm)
-    out.append(total)
+    total.append("  ·  ", style=p.whisper)
+    total.append(_span(receipt.minutes), style=p.warm)
+    out = [_label("THIS WEEK", p), total]
     if receipt.best is not None:
-        out.append(
-            Text(f"best {receipt.best.label} · {span(receipt.best.minutes)}", style=p.quiet)
-        )
-    out.append(blank(width))
-    out.extend(week_chart(view, width, p, levels=7))
-    out.append(blank(width))
-    out.append(label("up next", p))
-    nxt = next_event(view)
-    if nxt is not None and nxt.due is not None:
-        ahead = max(0, int((nxt.due - view.now).total_seconds() // 60))
-        out.append(Text(f"{nxt.title}", style=p.body))
-        out.append(
-            Text.assemble(
-                (f"{nxt.due:%H:%M}", p.warm),
-                (" · ", p.whisper),
-                (f"in {span(ahead)}" if ahead else "now", p.quiet),
-            )
-        )
-    else:
+        best = Text(f"best {receipt.best.label}", style=p.quiet)
+        best.append("  ·  ", style=p.whisper)
+        best.append(_span(receipt.best.minutes), style=p.quiet)
+        out.append(best)
+    return out
+
+
+def _receipt_chart(view: View, width: int, p: Palette, levels: int) -> list[Text]:
+    days = view.receipt.days
+    if not days:
+        return []
+    today = view.now.date().isoformat()
+    peak = max((day.minutes for day in days), default=0)
+    cells = 2
+    step = cells + 2
+    out: list[Text] = []
+    for level in range(levels, 0, -1):
+        line = Text()
+        for day in days:
+            on = peak > 0 and day.minutes > 0 and round(day.minutes / peak * levels) >= level
+            style = p.warm if day.iso == today else p.quiet
+            line.append("█" * cells if on else " " * cells, style=style)
+            line.append("  ")
+        out.append(_clip(line, width))
+    labels = Text()
+    for day in days:
+        label = day.label
+        labels.append(label + " " * max(0, step - cell_len(label)), style=p.whisper)
+    out.append(_clip(labels, width))
+    return out
+
+
+def _upcoming_events(view: View, limit: int = 2) -> list[Row]:
+    out: list[Row] = []
+    for entry in view.agenda:
+        if entry.kind != "event":
+            continue
+        end = _event_end(entry)
+        if end is None or end <= view.now:
+            continue
+        out.append(entry)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _receipt_up_next(view: View, width: int, p: Palette) -> list[Text]:
+    out = [_label("UP NEXT", p)]
+    events = _upcoming_events(view)
+    if not events:
         out.append(Text("— clear day", style=p.whisper))
+        return out
+    for entry in events:
+        assert entry.due is not None
+        when = Text(f"{entry.due:%H:%M}", style=p.warm)
+        when.append("  ", style=p.whisper)
+        when.append(entry.title, style=p.body)
+        if entry.due <= view.now:
+            note = "now"
+        elif entry.due.date() > view.now.date():
+            note = "tomorrow"
+        else:
+            ahead = max(1, int((entry.due - view.now).total_seconds() // 60))
+            note = f"in {_span(ahead)}"
+        out.append(_merge(when, Text(note, style=p.quiet), width))
+    return out
+
+
+def _receipt_panel(view: View, width: int, height: int, p: Palette) -> list[Text]:
+    receipt = view.receipt
+    if receipt.moves == 0 or not receipt.days:
+        empty = [
+            _label("RECEIPT", p),
+            _blank(),
+            Text("nothing logged yet", style=p.quiet),
+            Text("f starts a timer · d finishes", style=p.whisper),
+        ]
+        return empty + [_blank() for _ in range(max(0, height - len(empty)))]
+
+    sections: list[list[Text]] = [
+        [_label("RECEIPT", p), _blank(), *_receipt_days(view, width, p)],
+        _receipt_totals(view, width, p),
+    ]
+    if height >= 22:
+        budget = max(0, height - 21)
+        levels = max(3, min(7, budget))
+        sections.append([_label("MINUTES", p), *_receipt_chart(view, width, p, levels)])
+    sections.append(_receipt_up_next(view, width, p))
+
+    out: list[Text] = []
+    for section in sections:
+        block = ([_blank()] if out else []) + section
+        if len(out) + len(block) > height:
+            room = height - len(out) - (1 if out else 0)
+            if room > 0:
+                out.append(_blank())
+                out.extend(section[:room])
+            break
+        out.extend(block)
+    out.extend(_blank() for _ in range(height - len(out)))
+    return out[:height]
+
+
+# ---------------------------------------------------------------------------
+# open time
+# ---------------------------------------------------------------------------
+
+
+def _open_windows(view: View) -> list[tuple[int, int]]:
+    now_minutes = view.now.hour * 60 + view.now.minute
+    cursor = now_minutes
+    windows: list[tuple[int, int]] = []
+    events = sorted(
+        (
+            entry
+            for entry in view.agenda
+            if entry.kind == "event" and entry.due is not None and entry.due.date() == view.now.date()
+        ),
+        key=lambda entry: entry.due or view.now,
+    )
+    for entry in events:
+        assert entry.due is not None
+        start = entry.due.hour * 60 + entry.due.minute
+        end = start + (entry.minutes or 30)
+        if end <= cursor:
+            continue
+        if start > cursor and start - cursor >= 20:
+            windows.append((cursor, start))
+        cursor = max(cursor, end)
+    if DAY_END - cursor >= 20:
+        windows.append((cursor, DAY_END))
+    return windows[:3]
+
+
+def _open_block(view: View, width: int, p: Palette) -> list[Text]:
+    windows = _open_windows(view)
+    if not windows:
+        return []
+    out = [_label("OPEN", p)]
+    for start, end in windows:
+        left = Text(f"{start // 60:02d}:{start % 60:02d}", style=p.quiet)
+        left.append(" → ", style=p.whisper)
+        left.append(f"{end // 60:02d}:{end % 60:02d}", style=p.quiet)
+        out.append(_merge(left, Text(_span(end - start), style=p.quiet), width))
     return out
 
 
 # ---------------------------------------------------------------------------
-# overlays
+# help
+# ---------------------------------------------------------------------------
+
+
+HELP_KEYS: tuple[tuple[str, str], ...] = (
+    ("a", "add a line"),
+    ("⏎", "edit it"),
+    ("d", "done"),
+    ("f", "focus"),
+    ("space", "pause"),
+    ("u", "undo"),
+    ("↑↓", "select"),
+    ("g G", "top / bottom"),
+    ("r", "refresh"),
+    (":", "commands"),
+    ("?", "this page"),
+    ("q", "quit"),
+)
+
+
+HELP_EXAMPLES: tuple[str, ...] = (
+    "dentist tomorrow 14:00",
+    "every mon,wed gym 18:00",
+    "write the spec 45m",
+    "renew passport 12 dec",
+    "read csapp #study",
+)
+
+
+def _example_result(text: str, now: datetime) -> str:
+    parsed = parse_quick_add(text, now)
+    parts: list[str] = []
+    if parsed.due is not None:
+        day = parsed.due.date()
+        if day == now.date() + timedelta(days=1):
+            prefix = "Tomorrow"
+        elif day == now.date():
+            prefix = "Today"
+        elif day < now.date():
+            prefix = "Overdue"
+        elif day < now.date() + timedelta(days=7):
+            prefix = parsed.due.strftime("%a")
+        else:
+            prefix = f"{parsed.due.day} {parsed.due:%b}"
+        parts.append(prefix if parsed.all_day else f"{prefix} {parsed.due:%H:%M}")
+    if parsed.repeat:
+        parts.append(f"↻ {parsed.repeat}")
+    for tag in parsed.tags:
+        parts.append(f"#{tag}")
+    if parsed.minutes:
+        parts.append(f"{parsed.minutes}m")
+    return "   ".join(parts) or "plain text"
+
+
+def _help_body(view: View, width: int, p: Palette) -> list[Text]:
+    sections: list[list[Text]] = []
+
+    columns = 3
+    col_width = max(16, min(22, width // columns))
+    keys: list[Text] = [_label("KEYS", p)]
+    row: list[Text] = []
+    for key, name in HELP_KEYS:
+        row.append(_fit(_keycap(key, name, p), col_width))
+        if len(row) == columns:
+            line = Text()
+            for cell in row:
+                line.append_text(cell)
+            keys.append(_clip(line, width))
+            row = []
+    if row:
+        line = Text()
+        for cell in row:
+            line.append_text(cell)
+        keys.append(_clip(line, width))
+    sections.append(keys)
+
+    example_width = max(len(text) for text in HELP_EXAMPLES)
+    result_width = max(cell_len(_example_result(text, view.now)) for text in HELP_EXAMPLES)
+    result_width = min(result_width, max(0, width - example_width - 4))
+    examples: list[Text] = [_label("TYPE LIKE YOU TALK", p)]
+    for text in HELP_EXAMPLES:
+        line = Text(text, style=p.body)
+        line.append(" " * max(1, example_width - len(text) + 2), style=p.whisper)
+        line.append("→  ", style=p.whisper)
+        line.append(_example_result(text, view.now), style=p.warm)
+        examples.append(_clip(line, width))
+    sections.append(examples)
+
+    note: list[Text] = [_label("THE RECEIPT", p)]
+    note.append(Text("every timed block and finished thing lands in the week.", style=p.quiet))
+    note.append(
+        Text.assemble(
+            ("f", p.warm_bold),
+            (" starts a timer · ", p.quiet),
+            ("d", p.warm_bold),
+            (" finishes it · ", p.quiet),
+            ("u", p.warm_bold),
+            (" undoes it.", p.quiet),
+        )
+    )
+    sections.append(note)
+    return sections
+
+
+def _help_screen(view: View, width: int, height: int, p: Palette) -> Text:
+    content = width - 2 * PAD
+    lines = [*_header(view, content, p)]
+    for section in _help_body(view, content, p):
+        block = ([_blank()] if lines else []) + section
+        if len(lines) + len(block) + 2 > height:
+            break
+        lines.extend(block)
+    while len(lines) < height - 1:
+        lines.append(_blank())
+    lines.append(Text("? or any key closes", style=p.whisper))
+    return _screen(lines, width, height)
+
+
+def render_help(view: View, width: int, height: int, palette: Palette = DARK) -> Text:
+    if width < MIN_WIDTH or height < MIN_HEIGHT:
+        return notice(width, height, palette)
+    return _help_screen(view, width, height, palette)
+
+
+# ---------------------------------------------------------------------------
+# overlay
 # ---------------------------------------------------------------------------
 
 
@@ -580,100 +934,147 @@ class Overlay:
     selected: int = 0
 
 
-def overlay_block(overlay: Overlay, width: int, p: Palette, height: int) -> list[Text]:
-    out: list[Text] = [Text(RULE * width, style=p.warm)]
-    line = Text(": ", style=p.warm_bold)
-    line.append(overlay.query, style=p.strong)
-    line.append("▏", style=p.warm_bold)
-    out.append(fit(line, width))
-    budget = max(1, height - 2)
-    start = 0
-    if overlay.selected >= budget:
-        start = overlay.selected - budget + 1
-    for index, item in enumerate(overlay.items[start : start + budget], start=start):
-        marker = "▸ " if index == overlay.selected else "  "
-        key = f"{item.key:<10}"
-        note = item.note
-        line = Text(marker, style=p.warm_bold)
-        line.append(key, style=p.strong if index == overlay.selected else p.quiet)
-        line.append(note, style=p.quiet)
-        out.append(fit(line, width))
+def _overlay_lines(overlay: Overlay, width: int, p: Palette, capacity: int) -> list[Text]:
+    out = [Text(RULE * width, style=p.warm)]
+    query = Text(": ", style=p.warm_bold)
+    query.append(overlay.query, style=p.strong)
+    query.append(CARET, style=p.warm)
+    out.append(_fit(query, width))
+    if not overlay.items:
+        out.append(Text("  no matching command", style=p.whisper))
+        return out
+    items = overlay.items[: max(1, capacity)]
+    key_width = min(8, max(2, max(cell_len(item.key) for item in items)))
+    selected = max(0, min(overlay.selected, len(items) - 1))
+    start = max(0, selected - capacity + 1) if len(overlay.items) > capacity else 0
+    for index in range(start, min(len(overlay.items), start + capacity)):
+        item = items[index] if index < len(items) else overlay.items[index]
+        chosen = index == selected
+        line = Text("▸ " if chosen else "  ", style=p.warm_bold)
+        line.append(f"{item.key:<{key_width}}", style=p.warm_bold if chosen else p.warm)
+        line.append("  ")
+        title = Text(item.title, style=p.strong if chosen else p.body)
+        if item.note:
+            note = Text(item.note, style=p.quiet)
+            left = Text()
+            left.append_text(line)
+            left.append_text(title)
+            line = _merge(left, note, width)
+        else:
+            line.append_text(title)
+            line = _fit(line, width)
+        out.append(line)
     return out
 
 
 # ---------------------------------------------------------------------------
-# help
+# notice
 # ---------------------------------------------------------------------------
 
 
 def notice(width: int, height: int, p: Palette) -> Text:
     lines = [
+        _blank(),
         Text("helm", style=p.strong),
         Text(f"needs {MIN_WIDTH}×{MIN_HEIGHT} · this is {width}×{height}", style=p.quiet),
         Text("resize the window or press q", style=p.quiet),
     ]
-    return screen(lines, width, height)
-
-
-def screen(lines: list[Text], width: int, height: int) -> Text:
-    content = max(0, width - 2 * PAD)
-    out: list[Text] = [fit(line, content) for line in lines[:height]]
-    while len(out) < height:
-        out.append(blank(content))
-    text = Text()
-    for index, line in enumerate(out):
-        text.append(" " * PAD)
-        text.append_text(line)
-        text.append(" " * PAD)
-        if index < len(out) - 1:
-            text.append("\n")
-    return text
-
-
-def help_screen(view: View, width: int, height: int, p: Palette) -> Text:
-    content = max(0, width - 2 * PAD)
-    lines: list[Text] = [*header(view, content, p), blank(content)]
-    lines.append(label("keys", p))
-    pairs = [
-        ("a", "add a line", "⏎", "edit it", "d", "done"),
-        ("f", "start focus", "space", "pause", "u", "undo"),
-        (":", "commands", "?", "this page", "q", "quit"),
-    ]
-    for left, lname, mid, mname, right, rname in pairs:
-        line = Text()
-        line.append_text(keycap(left, lname, p))
-        line.append("     ", style=p.whisper)
-        line.append_text(keycap(mid, mname, p))
-        line.append("     ", style=p.whisper)
-        line.append_text(keycap(right, rname, p))
-        lines.append(line)
-    lines.append(blank(content))
-    lines.append(label("type like you talk", p))
-    examples = [
-        ("dentist tomorrow 14:00", "Tomorrow 14:00"),
-        ("every mon,wed gym 18:00", "repeats mon,wed"),
-        ("write the spec 45m", "45 min"),
-        ("renew passport 12 dec", "12 Dec"),
-        ("read csapp #study", "a tag"),
-    ]
-    for text, result in examples:
-        line = Text(f"  {text:<26}", style=p.body)
-        line.append("→  ", style=p.whisper)
-        line.append(result, style=p.warm)
-        lines.append(line)
-    lines.append(blank(content))
-    lines.append(label("the receipt", p))
-    lines.append(
-        Text("  every timed block and finished thing lands in the week.", style=p.quiet)
-    )
-    lines.append(blank(content))
-    lines.append(Text("? or any key closes", style=p.whisper))
-    return screen(lines, width, height)
+    return _screen(lines, width, height)
 
 
 # ---------------------------------------------------------------------------
-# layouts
+# layout
 # ---------------------------------------------------------------------------
+
+
+def _footer(
+    width: int,
+    p: Palette,
+    *,
+    flash: str | None,
+    flash_kind: str,
+) -> Text:
+    tiers = [
+        (
+            ("a", "add"),
+            ("⏎", "edit"),
+            ("d", "done"),
+            ("f", "focus"),
+            ("u", "undo"),
+            (":", "cmd"),
+            ("?", "help"),
+            ("q", "quit"),
+        ),
+        (
+            ("a", "add"),
+            ("⏎", "edit"),
+            ("d", "done"),
+            ("f", "focus"),
+            (":", "cmd"),
+            ("?", "help"),
+        ),
+    ]
+    keys = _keycaps(list(tiers[-1]), p)
+    for tier in tiers:
+        candidate = _keycaps(list(tier), p)
+        if candidate.cell_len <= width:
+            keys = candidate
+            break
+    if not flash:
+        return _fit(keys, width)
+    style = p.bad if flash_kind == "bad" else (p.quiet if flash_kind == "quiet" else p.warm)
+    note = Text(flash, style=style)
+    room = width - keys.cell_len - 2
+    if room >= 4:
+        return _merge(keys, _clip(note, room), width)
+    return _fit(keys, width)
+
+
+def _columns(
+    left: list[Text],
+    right: list[Text],
+    left_width: int,
+    right_width: int,
+    height: int,
+    p: Palette,
+) -> list[Text]:
+    out: list[Text] = []
+    last = 0
+    for index in range(max(len(left), len(right))):
+        if index < len(left) and left[index].cell_len:
+            last = index
+        if index < len(right) and right[index].cell_len:
+            last = index
+    for index in range(height):
+        left_line = left[index] if index < len(left) else Text("")
+        right_line = right[index] if index < len(right) else Text("")
+        line = _fit(left_line, left_width)
+        line.append(" ", style=p.whisper)
+        line.append(DIVIDER if index <= last else " ", style=p.whisper)
+        line.append(" ", style=p.whisper)
+        line.append_text(_fit(right_line, right_width))
+        out.append(line)
+    return out
+
+
+def _stacked_bottom(
+    view: View,
+    width: int,
+    p: Palette,
+    *,
+    flash: str | None,
+    flash_kind: str,
+    rule: bool,
+    band_rule: bool,
+) -> list[Text]:
+    out: list[Text] = [_blank()]
+    if band_rule:
+        out.append(Text(RULE * width, style=p.whisper))
+    out.append(_receipt_line(view, width, p))
+    if rule:
+        out.append(Text(RULE * width, style=p.whisper))
+    out.append(_footer(width, p, flash=flash, flash_kind=flash_kind))
+    return out
 
 
 def render_view(
@@ -690,44 +1091,59 @@ def render_view(
     overlay: Overlay | None = None,
     offset: int = 0,
 ) -> Text:
-    if width < MIN_WIDTH or height < MIN_HEIGHT:
-        return notice(width, height, palette)
-    content = width - 2 * PAD
     p = palette
+    if width < MIN_WIDTH or height < MIN_HEIGHT:
+        return notice(width, height, p)
+
+    content = width - 2 * PAD
     wide = content >= 92 and height >= 30
     roomy = height >= 34
+    bottom_rule = height >= 30
 
-    head = header(view, content, p)
+    head = _header(view, content, p)
+    head.append(_blank())
+    head.extend(_hero(view, content, p, timer, roomy=roomy))
+    head.append(_blank())
+
+    footer = _footer(content, p, flash=flash, flash_kind=flash_kind)
+
     if overlay is not None:
-        overlay_lines = overlay_block(overlay, content, p, min(8, height - 6))
-    else:
-        overlay_lines = []
+        budget = max(1, min(6, height - len(head) - 1 - 4 - 2))
+        band = _overlay_lines(overlay, content, p, budget)
+        body_height = max(0, height - len(head) - len(band) - 1)
+        body = _body(view, content, body_height, p, cursor=cursor, edit=edit, wide=wide, roomy=roomy)
+        while len(body) < body_height:
+            body.append(_blank())
+        lines = head + body[:body_height] + band + [footer]
+        return _screen(lines, width, height)
 
     if wide:
-        main = _wide(view, content, height, p, cursor=cursor, edit=edit, timer=timer, roomy=roomy)
-        head_lines = head + [blank(content)] + main
-    else:
-        head_lines = head + [blank(content)] + _stacked(
-            view, content, height, p, cursor=cursor, edit=edit, timer=timer, roomy=roomy
-        )
+        tail = [_blank(), Text(RULE * content, style=p.whisper)] if bottom_rule else []
+        body_height = height - len(head) - len(tail) - 1
+        body = _body(view, content, body_height, p, cursor=cursor, edit=edit, wide=True, roomy=roomy)
+        while len(body) < body_height:
+            body.append(_blank())
+        lines = head + body[:body_height] + tail + [footer]
+        return _screen(lines, width, height)
 
-    footer_rule = [Text(RULE * content, style=p.whisper)] if height >= 30 else []
-    foot = [footer(content, p, flash=flash, flash_kind=flash_kind)]
-    if overlay_lines:
-        body = head_lines[: max(0, height - len(footer_rule) - len(foot) - len(overlay_lines))]
-        body += [blank(content)] * (
-            height - len(body) - len(footer_rule) - len(foot) - len(overlay_lines)
-        )
-        lines = body + overlay_lines + footer_rule + foot
-    else:
-        fixed = len(footer_rule) + len(foot)
-        body = head_lines[: max(0, height - fixed)]
-        body += [blank(content)] * (height - len(body) - fixed)
-        lines = body + footer_rule + foot
-    return screen(lines, width, height)
+    tail = _stacked_bottom(
+        view,
+        content,
+        p,
+        flash=flash,
+        flash_kind=flash_kind,
+        rule=bottom_rule,
+        band_rule=22 <= height < 30,
+    )
+    body_height = height - len(head) - len(tail)
+    body = _body(view, content, body_height, p, cursor=cursor, edit=edit, wide=False, roomy=roomy)
+    while len(body) < body_height:
+        body.append(_blank())
+    lines = head + body[:body_height] + tail
+    return _screen(lines, width, height)
 
 
-def _stacked(
+def _body(
     view: View,
     width: int,
     height: int,
@@ -735,23 +1151,52 @@ def _stacked(
     *,
     cursor: int,
     edit: EditState | None,
-    timer: TimerState | None,
+    wide: bool,
     roomy: bool,
 ) -> list[Text]:
-    hero_lines = hero(view, width, p, timer, roomy=roomy)
-    capacity = max(1, height - len(hero_lines) - 7 - (1 if height >= 30 else 0))
-    lines: list[Text] = [*hero_lines, blank(width)]
-    lines.extend(
-        agenda_entries(
-            view, width, p, cursor=cursor, capacity=capacity, edit=edit
-        )
+    if height <= 0:
+        return []
+    if not wide:
+        return _agenda_window(view, width, height, p, cursor, edit, roomy=roomy)
+
+    gutter = 3
+    left_width = max(30, round(width * 0.57))
+    right_width = width - left_width - gutter
+    if right_width < 28:
+        right_width = 28
+        left_width = width - right_width - gutter
+
+    left = _left_column(
+        view, left_width, height, p, cursor=cursor, edit=edit, roomy=roomy
     )
-    lines.append(blank(width))
-    lines.append(receipt_line(view, width, p))
-    return lines
+
+    right = _receipt_panel(view, right_width, height, p)
+    return _columns(left, right, left_width, right_width, height, p)
 
 
-def _wide(
+def _agenda_window(
+    view: View,
+    width: int,
+    height: int,
+    p: Palette,
+    cursor: int,
+    edit: EditState | None,
+    *,
+    roomy: bool,
+) -> list[Text]:
+    items, cursor_line = _agenda_lines(view, width, p, cursor=cursor, edit=edit, airy=roomy)
+    if len(items) > height and roomy:
+        items, cursor_line = _agenda_lines(view, width, p, cursor=cursor, edit=edit)
+    if len(items) > height and edit is not None and edit.item_id is None:
+        tight, tight_line = _agenda_lines(
+            view, width, p, cursor=cursor, edit=edit, tight=True
+        )
+        if len(tight) <= height:
+            items, cursor_line = tight, tight_line
+    return _window_items(items, cursor_line, height, len(view.rows), p)
+
+
+def _left_column(
     view: View,
     width: int,
     height: int,
@@ -759,50 +1204,22 @@ def _wide(
     *,
     cursor: int,
     edit: EditState | None,
-    timer: TimerState | None,
     roomy: bool,
 ) -> list[Text]:
-    hero_lines = hero(view, width, p, timer, roomy=roomy)
-    main_height = max(6, height - len(hero_lines) - 6)
-    left_width = round(width * 0.56)
-    right_width = max(20, width - left_width - 3)
-    left_width = width - right_width - 3
-
-    left: list[Text] = []
-    left.extend(
-        agenda_entries(
-            view,
-            left_width,
-            p,
-            cursor=cursor,
-            capacity=max(1, main_height),
-            edit=edit,
+    def build(airy: bool, tight: bool = False) -> tuple[list[tuple[Text, str]], int]:
+        items, cursor_line = _agenda_lines(
+            view, width, p, cursor=cursor, edit=edit, airy=airy, tight=tight
         )
-    )
-    right = receipt_panel(view, right_width, p)
-    lines: list[Text] = [*hero_lines, blank(width)]
-    for index in range(main_height):
-        l = left[index] if index < len(left) else blank(left_width)
-        r = right[index] if index < len(right) else blank(right_width)
-        has_left = index < len(left) and left[index].cell_len > 0
-        has_right = index < len(right) and right[index].cell_len > 0
-        connector = Text(DIVIDER, style=p.whisper) if has_left or has_right else blank(1)
-        line = Text()
-        line.append_text(fit(l, left_width))
-        line.append(" ", style=p.whisper)
-        line.append_text(connector)
-        line.append(" ", style=p.whisper)
-        line.append_text(fit(r, right_width))
-        lines.append(line)
-    return lines
+        block = _open_block(view, width, p) if roomy else []
+        if block and len(items) + len(block) + 1 <= height:
+            items = items + [(_blank(), "blank")] + [(line, "note") for line in block]
+        return items, cursor_line
 
-
-# ---------------------------------------------------------------------------
-# public helpers
-# ---------------------------------------------------------------------------
-
-
-def render_help(view: View, width: int, height: int, palette: Palette = DARK) -> Text:
-    if width < MIN_WIDTH or height < MIN_HEIGHT:
-        return notice(width, height, palette)
-    return help_screen(view, width, height, palette)
+    items, cursor_line = build(roomy)
+    if len(items) > height:
+        items, cursor_line = build(False)
+    if len(items) > height and edit is not None and edit.item_id is None:
+        tight, tight_line = build(False, True)
+        if len(tight) <= height:
+            items, cursor_line = tight, tight_line
+    return _window_items(items, cursor_line, height, len(view.rows), p)

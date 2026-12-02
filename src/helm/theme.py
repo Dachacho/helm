@@ -44,6 +44,11 @@ class Palette:
         return self.style(self.text)
 
     @property
+    def heading(self) -> str:
+        """Section labels: uppercase is the only size trick a terminal has."""
+        return self.style(self.muted, bold=True)
+
+    @property
     def quiet(self) -> str:
         return self.style(self.muted)
 
