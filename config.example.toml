@@ -1,0 +1,16 @@
+[weather]
+latitude = 41.7151
+longitude = 44.8271
+label = "Tbilisi"
+
+[day]
+start = "09:00"
+end = "23:00"
+
+[paths]
+tasks = "tasks.md"
+progress = "PROGRESS.md"
+inbox = "inbox"
+
+[refresh]
+seconds = 300

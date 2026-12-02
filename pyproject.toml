@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "helm"
+version = "0.1.0"
+description = "A terminal cockpit for the day."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+authors = [{ name = "Dachi Arevadze" }]
+dependencies = [
+  "textual>=0.89",
+  "httpx>=0.27",
+]
+
+[project.scripts]
+helm = "helm.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/helm"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
