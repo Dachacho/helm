@@ -12,13 +12,13 @@
   TODAY                                                               open day
   — nothing on the agenda
   no rain today
+  add one: helm cal add "Dentist" --at 14:00
 
   SLIPPING
   — nothing stale
 
   MOMENTUM
   — lessons   0 commits this week   0 tasks done   0 days active
-
 
 
   a add   n note   d done   r refresh   ? help   q quit        refreshed 10:04

@@ -334,6 +334,8 @@ def today_block(state: State, width: int, p: Palette, limit: int = 3) -> list[Te
         lines.append(Text("— nothing on the agenda", style=p.whisper))
         if state.weather_detail and weather_ok:
             lines.append(Text(state.weather_detail, style=p.whisper))
+        if width >= 70:
+            lines.append(Text('add one: helm cal add "Dentist" --at 14:00', style=p.whisper))
         return lines
 
     events = state.events
