@@ -147,6 +147,7 @@ class View:
     log: tuple[Move, ...] = ()
     weather: str = "—"
     weather_detail: str = ""
+    weather_age: int | None = None
 
     @property
     def rows(self) -> tuple[Row, ...]:

@@ -54,16 +54,16 @@ At 80×24, real output of `helm --demo --preview 80x24`:
    ○ 11:00  Read CSAPP chapter 3                                           45m
    ○ 14:00  Dentist  #health                                               60m
    ○ 16:00  Ship helm v0.3                                                 90m
+
   TOMORROW
    ○ 10:00  Coffee with Nika                              Tomorrow 10:00 · 60m
-  LATER
-   ○        Renew passport                                              12 Dec
+   ○ 15:00  Draft the README                              Tomorrow 15:00 · 45m
 
+  THIS WEEK
+   ○ 09:00  Review the parser tests                            Sun 09:00 · 30m
+
+  ────────────────────────────────────────────────────────────────────────────
   last 7 days  ▆▂·▅▃█▅  19 moves · 8h55                         today 3 · 1h40
-
-
-
-
   a add  ⏎ edit  d done  f focus  u undo  : cmd  ? help  q quit
 ```
 
@@ -74,39 +74,39 @@ right, week chart, `UP NEXT`:
   helm                                                                                   thu 03 dec · 09:41 · 7° clear
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  ▌ NOW                                                                                                        f focus
   ▌
+  ▌ NOW                                                                                                        f focus
   ▌ Apply to one job
   ▌ 20 min · daily nudge · not done today · Standup at 10:00
   ▌
 
-  TODAY                                                             │ RECEIPT
-  ▌○        Apply to one job                          ↻ daily · 20m │ fri  ███████···  4  1h50
-   ○ 10:00  Standup                                             30m │ sat  ██········  1  25m
-   ○ 11:00  Read CSAPP chapter 3                                45m │ sun  ··········  0  —
-   ○ 14:00  Dentist  #health                                    60m │ mon  ██████····  3  1h30
-   ○ 16:00  Ship helm v0.3                                      90m │ tue  ███·······  2  50m
-  TOMORROW                                                          │ wed  ██████████  6  2h40
-   ○ 10:00  Coffee with Nika                   Tomorrow 10:00 · 60m │ thu  ██████····  3  1h40
-  LATER                                                             │
-   ○        Renew passport                                   12 Dec │ THIS WEEK
-                                                                    │ 19 moves · 8h55
-                                                                    │ best wed · 2h40
-                                                                    │
-                                                                    │                     █
-                                                                    │                     █
-                                                                    │                     █
-                                                                    │ █                   █   █
-                                                                    │ █           █       █   █
-                                                                    │ █           █   █   █   █
-                                                                    │ █   █       █   █   █   █
-                                                                    │ fri sat sun mon tue wed thu
-                                                                    │
-                                                                    │ UP NEXT
-                                                                    │ Standup
-                                                                    │ 10:00 · in 19m
-
-
+  TODAY                                                              │ RECEIPT
+  ▌○        Apply to one job                           ↻ daily · 20m │
+   ○ 10:00  Standup                                              30m │ fri  ████████████░░░░░░                4   1h50
+   ○ 11:00  Read CSAPP chapter 3                                 45m │ sat  ███░░░░░░░░░░░░░░░                1    25m
+   ○ 14:00  Dentist  #health                                     60m │ sun  ░░░░░░░░░░░░░░░░░░                ·      —
+   ○ 16:00  Ship helm v0.3                                       90m │ mon  ██████████░░░░░░░░                3   1h30
+                                                                     │ tue  ██████░░░░░░░░░░░░                2    50m
+  TOMORROW                                                           │ wed  ██████████████████                6   2h40
+   ○ 10:00  Coffee with Nika                    Tomorrow 10:00 · 60m │ thu  ███████████░░░░░░░                3   1h40
+   ○ 15:00  Draft the README                    Tomorrow 15:00 · 45m │
+                                                                     │ THIS WEEK
+  THIS WEEK                                                          │ 19 moves  ·  8h55
+   ○ 09:00  Review the parser tests                  Sun 09:00 · 30m │ best wed  ·  2h40
+                                                                     │
+  LATER                                                              │ MINUTES
+   ○        Renew passport                                    12 Dec │                     ██
+   ○        Book a dentist follow-up                          17 Dec │                     ██
+                                                                     │ ██                  ██
+  SOMEDAY                                                            │ ██          ██      ██  ██
+   ◌        Inbox zero                                          wait │ ██          ██      ██  ██
+   ◌        Read Deep Learning ch. 5                         someday │ ██          ██  ██  ██  ██
+   ◌        Learn vim macros                                 someday │ ██  ██      ██  ██  ██  ██
+                                                                     │ fri sat sun mon tue wed thu
+  OPEN                                                               │
+  10:30 → 14:00                                                 3h30 │ UP NEXT
+  15:00 → 22:00                                                   7h │ 10:00  Standup                           in 19m
+                                                                     │ 14:00  Dentist                          in 4h19
 
 
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -124,7 +124,7 @@ instead.
 |---|---|
 | `a` | New item — an inline editor at the top of the agenda |
 | `⏎` | Edit the selected item; the preview line shows the parse |
-| `d` | Finish it; logs one move at its estimate |
+| `d` | Finish it; logs one move at its estimate (0 if it has none) |
 | `f` | Start the focus timer; again to pause, again to resume |
 | `space` | Pause / resume the timer |
 | `u` | Undo the last change in this session |
@@ -166,14 +166,18 @@ Integer scores, no model, no randomness:
 |---|---:|
 | overdue, soonest first | 90 |
 | prep for an exam/interview/quiz 0–2 days out | 80 |
-| daily apply nudge | 60 |
-| task due today, `NEXT`, or undated | 50 |
+| daily apply nudge, due today | 60 |
+| item due today, time not past | 55 |
+| `NEXT` | 50 |
 | next TinyGPT lesson | 40 |
-| repeating item due today | 30 |
+| open backlog (no due date) | 30 |
 
-Highest wins; ties break by key ascending. The hero prints the winning reason
-(`next in line`, `daily nudge · not done today`, `overdue · 2d overdue`,
-`next lesson`, `↻ mon,wed`), so the decision is always explainable.
+A future item is not a candidate until its day arrives, unless it is marked
+`NEXT`. That is how a finished daily nudge steps aside: its due date advances to
+tomorrow and it leaves the focus list. Highest wins; ties break by key
+ascending. The hero prints the winning reason (`2d overdue`, `daily nudge · not
+done today`, `due 14:00`, `next in line`, `next lesson`, `open`), so the
+decision is always explainable.
 
 ## Receipt
 
@@ -212,8 +216,8 @@ helm edit dentist "tooth doctor 30m"            # keep what you did not retype
 helm rm dentist
 helm log 25 "wrote the parser"                  # time without an item
 helm receipt                                    # last 7 days, totals, best day
-helm now                                        # NOW  dentist · 45m · next in line · Standup at 10:00
-helm focus --for 30                             # FOCUS  dentist · 30 min · next in line
+helm now                                        # NOW  <one move> · 45m · due 14:00 · Standup at 10:00
+helm focus --for 30                             # FOCUS  <one move> · 30 min · <reason>
 helm doctor                                     # config, database, source health
 helm weather                                    # the only network call
 helm init                                       # write a config with absolute paths

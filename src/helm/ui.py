@@ -161,6 +161,8 @@ def _weather(view: View, p: Palette) -> Text:
     out = Text(temp, style=p.warm_bold)
     if condition:
         out.append(f" {condition}", style=p.quiet)
+    if view.weather_age is not None and view.weather_age > 2 * 3600:
+        out.append(f" · {view.weather_age // 3600}h old", style=p.quiet)
     return out
 
 
@@ -348,8 +350,12 @@ def _glyph(entry: Row, p: Palette, *, past: bool) -> tuple[str, str]:
 def _row_meta(entry: Row, now: datetime, p: Palette) -> Text:
     out = Text()
     if entry.overdue and entry.due is not None:
-        days = max(1, (now.date() - entry.due.date()).days)
-        out.append(f"{days}d over", style=p.bad)
+        if entry.due.date() == now.date():
+            late = max(1, int((now - entry.due).total_seconds() // 60))
+            out.append(f"{late}m late" if late < 60 else f"{late // 60}h{late % 60:02d} late", style=p.bad)
+        else:
+            days = max(2, (now.date() - entry.due.date()).days)
+            out.append(f"{days}d over", style=p.bad)
         return out
     if entry.due is None:
         out.append("someday" if entry.state == "TODO" else entry.state.lower(), style=p.quiet)
@@ -505,9 +511,22 @@ def _agenda_lines(
     edit: EditState | None,
     airy: bool = False,
     tight: bool = False,
-) -> tuple[list[tuple[Text, str]], int]:
-    """The list as `(line, kind)` pairs: `label`, `row`, `edit`, `blank`, `note`."""
-    rows = view.rows
+) -> tuple[list[tuple[Text, str]], int, int]:
+    """The list as `(line, kind)` pairs: `label`, `row`, `edit`, `blank`, `note`.
+
+    Only a window of rows around the cursor is turned into Text. A 200-row
+    agenda must not cost 200 styled lines when 14 are visible.
+    """
+    all_rows = view.rows
+    if all_rows and (edit is None or edit.item_id is not None):
+        cursor = max(0, min(cursor, len(all_rows) - 1))
+    offset = 0
+    rows = all_rows
+    if len(all_rows) > 80:
+        low = max(0, cursor - 40)
+        high = min(len(all_rows), cursor + 40)
+        rows = all_rows[low:high]
+        offset = low
     new_item = edit is not None and edit.item_id is None
     items: list[tuple[Text, str]] = []
     cursor_line = 0
@@ -529,23 +548,26 @@ def _agenda_lines(
                 items.append((_blank(), "blank"))
             items.append((_label(current, p), "label"))
             group = current
-        if edit is not None and not new_item and index == cursor:
+        absolute = offset + index
+        if edit is not None and not new_item and absolute == cursor:
             cursor_line = len(items)
             add_edit(_edit_block(edit, view.now, width, p, marker=BAR))
             continue
-        if index == cursor:
+        if absolute == cursor:
             cursor_line = len(items)
-        add(_agenda_line(entry, view.now, width, p, selected=index == cursor), "row")
+        add(_agenda_line(entry, view.now, width, p, selected=absolute == cursor), "row")
     if new_item:
+        block = _edit_block(edit, view.now, width, p, marker=PLUS)
+        prefix = [(line, "edit" if index == 0 else "note") for index, line in enumerate(block)]
         if items:
-            items.append((_blank(), "blank"))
-        cursor_line = len(items)
-        add_edit(_edit_block(edit, view.now, width, p, marker=PLUS))
-    elif not rows:
+            prefix.append((_blank(), "blank"))
+        items = prefix + items
+        cursor_line = 0
+    elif not all_rows:
         items.append((Text("— nothing queued · a adds the first thing", style=p.quiet), "note"))
     while items and items[-1][1] in {"blank", "label"}:
         items.pop()
-    return items, cursor_line
+    return items, cursor_line, offset
 
 
 def _window_items(
@@ -554,6 +576,8 @@ def _window_items(
     capacity: int,
     total_rows: int,
     p: Palette,
+    *,
+    row_offset: int = 0,
 ) -> list[Text]:
     """Show the cursor, start at a group label, and never strand a label or the editor."""
     if capacity <= 0:
@@ -576,12 +600,13 @@ def _window_items(
         window.pop()
     rows_before = sum(1 for _, kind in items[:start] if kind == "row")
     rows_shown = sum(1 for _, kind in window if kind == "row")
-    hidden = max(0, total_rows - rows_before - rows_shown)
+    above = row_offset + rows_before
+    hidden = max(0, total_rows - above - rows_shown)
     out = [line for line, _ in window]
     if hidden and len(out) < capacity:
         out.append(Text(f"↓ {hidden} more", style=p.whisper))
-    if rows_before and len(out) < capacity:
-        out.insert(0, Text(f"↑ {rows_before} above", style=p.whisper))
+    if above and len(out) < capacity:
+        out.insert(0, Text(f"↑ {above} above", style=p.whisper))
     return out
 
 
@@ -1184,16 +1209,25 @@ def _agenda_window(
     *,
     roomy: bool,
 ) -> list[Text]:
-    items, cursor_line = _agenda_lines(view, width, p, cursor=cursor, edit=edit, airy=roomy)
+    items, cursor_line, offset = _agenda_lines(
+        view, width, p, cursor=cursor, edit=edit, airy=roomy
+    )
     if len(items) > height and roomy:
-        items, cursor_line = _agenda_lines(view, width, p, cursor=cursor, edit=edit)
+        items, cursor_line, offset = _agenda_lines(view, width, p, cursor=cursor, edit=edit)
     if len(items) > height and edit is not None and edit.item_id is None:
-        tight, tight_line = _agenda_lines(
+        tight, tight_line, tight_offset = _agenda_lines(
             view, width, p, cursor=cursor, edit=edit, tight=True
         )
         if len(tight) <= height:
-            items, cursor_line = tight, tight_line
-    return _window_items(items, cursor_line, height, len(view.rows), p)
+            items, cursor_line, offset = tight, tight_line, tight_offset
+    out = _window_items(
+        items, cursor_line, height, len(view.rows), p, row_offset=offset
+    )
+    if roomy:
+        block = _open_block(view, width, p)
+        if block and len(out) + len(block) + 1 <= height:
+            out = [*out, _blank(), *block]
+    return out
 
 
 def _left_column(
@@ -1206,20 +1240,22 @@ def _left_column(
     edit: EditState | None,
     roomy: bool,
 ) -> list[Text]:
-    def build(airy: bool, tight: bool = False) -> tuple[list[tuple[Text, str]], int]:
-        items, cursor_line = _agenda_lines(
+    def build(airy: bool, tight: bool = False) -> tuple[list[tuple[Text, str]], int, int]:
+        items, cursor_line, offset = _agenda_lines(
             view, width, p, cursor=cursor, edit=edit, airy=airy, tight=tight
         )
         block = _open_block(view, width, p) if roomy else []
         if block and len(items) + len(block) + 1 <= height:
             items = items + [(_blank(), "blank")] + [(line, "note") for line in block]
-        return items, cursor_line
+        return items, cursor_line, offset
 
-    items, cursor_line = build(roomy)
+    items, cursor_line, offset = build(roomy)
     if len(items) > height:
-        items, cursor_line = build(False)
+        items, cursor_line, offset = build(False)
     if len(items) > height and edit is not None and edit.item_id is None:
-        tight, tight_line = build(False, True)
+        tight, tight_line, tight_offset = build(False, True)
         if len(tight) <= height:
-            items, cursor_line = tight, tight_line
-    return _window_items(items, cursor_line, height, len(view.rows), p)
+            items, cursor_line, offset = tight, tight_line, tight_offset
+    return _window_items(
+        items, cursor_line, height, len(view.rows), p, row_offset=offset
+    )

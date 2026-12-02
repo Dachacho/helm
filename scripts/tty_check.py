@@ -8,6 +8,7 @@ screen emulator are enough. Raw output and snapshots land in `lab/runs/tty/`.
 
 from __future__ import annotations
 
+import codecs
 import fcntl
 import os
 import pty
@@ -32,6 +33,8 @@ class Screen:
         self.col = 0
         self.saved = (0, 0)
         self.pending = ""
+        self.wrap = False
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
 
     def clear(self) -> None:
         self.grid = [[" "] * self.width for _ in range(self.height)]
@@ -42,17 +45,20 @@ class Screen:
         )
         if width == 0:
             return
-        if self.col >= self.width:
+        if self.wrap:
+            self.wrap = False
             self.col = 0
-            self.row += 1
-        if self.row >= self.height:
-            self.grid.pop(0)
-            self.grid.append([" "] * self.width)
-            self.row = self.height - 1
+            self._linefeed()
+        if self.col + width > self.width:
+            self.col = 0
+            self._linefeed()
         self.grid[self.row][self.col] = char
         if width == 2 and self.col + 1 < self.width:
             self.grid[self.row][self.col + 1] = ""
         self.col += width
+        if self.col >= self.width:
+            self.col = self.width - 1
+            self.wrap = True
 
     def _linefeed(self) -> None:
         self.row += 1
@@ -76,8 +82,10 @@ class Screen:
                 continue
             if char == "\r":
                 self.col = 0
+                self.wrap = False
             elif char == "\n":
                 self._linefeed()
+                self.wrap = False
             elif char == "\b":
                 self.col = max(0, self.col - 1)
             elif char == "\t":
@@ -201,7 +209,7 @@ class Screen:
         return "\n".join("".join(row).rstrip() for row in self.grid)
 
 
-def wait_quiet(fd: int, screen: Screen, idle: float = 0.25, limit: float = 6.0) -> None:
+def wait_quiet(fd: int, screen: Screen, idle: float = 0.5, limit: float = 8.0) -> None:
     deadline = time.time() + limit
     last = time.time()
     started = False
@@ -214,7 +222,7 @@ def wait_quiet(fd: int, screen: Screen, idle: float = 0.25, limit: float = 6.0) 
                 return
             if not data:
                 return
-            screen.feed(data.decode("utf-8", "replace"))
+            screen.feed(screen.decoder.decode(data))
             started = True
             last = time.time()
         elif started and time.time() - last > idle:
@@ -275,12 +283,19 @@ def run(width: int, height: int) -> int:
     send(fd, "u")
     snap("undo")
     send(fd, "q")
-    time.sleep(0.4)
-    try:
-        os.kill(pid, 15)
-    except ProcessLookupError:
-        pass
-    _, status = os.waitpid(pid, 0)
+    deadline = time.time() + 3.0
+    status = None
+    while time.time() < deadline:
+        done, status = os.waitpid(pid, os.WNOHANG)
+        if done:
+            break
+        time.sleep(0.05)
+    else:
+        try:
+            os.kill(pid, 15)
+        except ProcessLookupError:
+            pass
+        _, status = os.waitpid(pid, 0)
     raw = "\n\n".join(f"===== {name} =====\n{text}" for name, text in captures.items())
     (OUT / f"all-{width}x{height}.txt").write_text(raw + "\n", encoding="utf-8")
     print(raw)

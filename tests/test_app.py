@@ -6,7 +6,7 @@ Each test gets a fresh Store and Agenda; the app closes the store on unmount.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -176,14 +176,7 @@ async def test_focus_timer_logs_elapsed_minutes(tmp_path: Path) -> None:
         await press(pilot, "f")
         assert app.timer is not None
         assert "in focus" in painted(app).plain or "▶" in (app.flash or "")
-        app.timer = app.timer.__class__(
-            title=app.timer.title,
-            total=app.timer.total,
-            remaining=app.timer.total - 120,
-            kind=app.timer.kind,
-            item_id=app.timer.item_id,
-            running=True,
-        )
+        app._deadline = datetime.now() + timedelta(seconds=app.timer.remaining - 120)
         await press(pilot, "d")
         moves = app.store.moves_since(datetime.now().date())
         assert moves and moves[-1].minutes == 2
@@ -330,3 +323,18 @@ async def test_empty_add_is_a_noop(tmp_path: Path) -> None:
         await press(pilot, "enter")
         assert app.agenda.open_count() == before
         assert app.mode == "normal"
+
+
+async def test_timer_fires_from_the_wall_clock_not_the_tick_count(tmp_path: Path) -> None:
+    app = make_app(tmp_path, ("Write the parser 25m",))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        select(app, "Write the parser")
+        await press(pilot, "f")
+        assert app.timer is not None
+        app._deadline = datetime.now() - timedelta(seconds=1)
+        app._tick()
+        await pilot.pause()
+        moves = app.store.moves_since(datetime.now().date())
+        assert moves and moves[-1].minutes == 25
+        assert app.timer is None

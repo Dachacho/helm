@@ -164,7 +164,7 @@ def test_80x24_has_the_whole_story() -> None:
     text = plain(ui.render_view(demo_view(), 80, 24), 80, 24)
     assert "helm" in text
     assert "NOW" in text
-    assert "TODAY" in text and "TOMORROW" in text and "LATER" in text
+    assert "TODAY" in text and "TOMORROW" in text
     assert "last 7 days" in text
     assert "a add" in text and "q quit" in text
 
@@ -229,13 +229,13 @@ def test_edit_mode_shows_buffer_preview_and_hint() -> None:
     assert "10:00  Standup" not in text
 
 
-def test_new_item_edit_renders_at_the_end_with_a_plus() -> None:
+def test_new_item_edit_renders_at_the_top_with_a_plus() -> None:
     view = demo_view()
     edit = EditState(item_id=None, buffer="write the spec 45m", cursor=len("write the spec 45m"))
     text = plain(ui.render_view(view, 80, 24, cursor=len(view.rows), edit=edit), 80, 24)
     assert "+ write the spec 45m" in text
     assert "→ 45m" in text
-    assert text.index("Renew passport") < text.index("+ write the spec")
+    assert text.index("+ write the spec") < text.index("TODAY")
 
 
 def test_edit_preview_without_a_date_says_so() -> None:
@@ -405,3 +405,21 @@ def test_done_and_overdue_have_a_glyph_not_just_a_colour() -> None:
     assert "Overdue thing" in body and "Finished thing" in body
     assert "!" in body and "✓" in body
     assert "2d over" in body
+
+
+def test_a_task_late_today_says_minutes_not_one_day() -> None:
+    from dataclasses import replace
+
+
+    view = demo_view()
+    late = replace(
+        view.agenda[0],
+        title="Send the invoice",
+        due=view.now - __import__("datetime").timedelta(minutes=41),
+        all_day=False,
+        overdue=True,
+    )
+    view = replace(view, agenda=(late,), open_rows=())
+    text = plain(ui.render_view(view, 80, 24), 80, 24)
+    assert "41m late" in text
+    assert "1d over" not in text

@@ -50,14 +50,16 @@ def row_for(item: Item, now: datetime, section: str) -> Row:
     )
 
 
-def agenda_rows(items: list[Item], now: datetime, days: int = 30) -> tuple[Row, ...]:
-    cutoff = now + timedelta(days=days)
+def agenda_rows(
+    items: list[Item], now: datetime, days: int | None = None
+) -> tuple[Row, ...]:
+    cutoff = now + timedelta(days=days) if days is not None else None
     keep = [
         item
         for item in items
         if item.due is not None
         and item.state != "DONE"
-        and item.due <= cutoff
+        and (cutoff is None or item.due <= cutoff)
         and not (item.kind == "event" and item.due.date() < now.date())
     ]
     keep.sort(key=lambda item: (item.due or now, item.title.lower()))

@@ -14,10 +14,10 @@
 
   TOMORROW
    ○ 10:00  Coffee with Nika                              Tomorrow 10:00 · 60m
+   ○ 15:00  Draft the README                              Tomorrow 15:00 · 45m
 
-  LATER
-   ○        Renew passport                                              12 Dec
-
+  THIS WEEK
+   ○ 09:00  Review the parser tests                            Sun 09:00 · 30m
 
   ────────────────────────────────────────────────────────────────────────────
   last 7 days  ▆▂·▅▃█▅  19 moves · 8h55                         today 3 · 1h40

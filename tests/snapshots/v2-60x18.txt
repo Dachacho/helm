@@ -11,7 +11,7 @@
    ○ 11:00  Read CSAPP chapter 3                       45m
    ○ 14:00  Dentist  #health                           60m
    ○ 16:00  Ship helm v0.3                             90m
-  ↓ 2 more
+  ↓ 8 more
 
 
   last 7 days  ▆▂·▅▃█▅  19 moves · 8h55     today 3 · 1h40

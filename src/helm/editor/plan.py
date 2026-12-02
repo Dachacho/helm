@@ -42,6 +42,7 @@ def build_view(
     focus_index: int = 0,
     weather: str = "—",
     weather_detail: str = "",
+    weather_age: int | None = None,
 ) -> View:
     candidates = focus_candidates(items, lessons, now)
     focus = candidates[focus_index % len(candidates)] if candidates else None
@@ -66,6 +67,7 @@ def build_view(
         ),
         weather=weather,
         weather_detail=weather_detail,
+        weather_age=weather_age,
     )
 
 
@@ -171,8 +173,14 @@ def ensure_seeded(store: Store, cfg: Config, now: datetime | None = None) -> Non
     if store.cache_get("items_seeded"):
         return
     now = now or datetime.now()
+    existing = store.list_items(include_done=True)
+    seen = {(item.title.strip().lower(), item.due) for item in existing}
+    titles = {item.title.strip().lower() for item in existing}
     for event in store.all_events():
         if event.start.date() < now.date():
+            continue
+        key = (event.title.strip().lower(), event.start)
+        if key in seen:
             continue
         store.add_item(
             event.title,
@@ -181,10 +189,16 @@ def ensure_seeded(store: Store, cfg: Config, now: datetime | None = None) -> Non
             minutes=event.duration_min,
             all_day=False,
         )
+        seen.add(key)
     for task in parse_tasks(cfg.tasks_path):
-        if not task.done:
-            store.add_item(task.title)
-    has_apply = any("apply" in item.title.lower() for item in store.list_items())
+        if task.done:
+            continue
+        title = task.title.strip().lower()
+        if title in titles:
+            continue
+        store.add_item(task.title)
+        titles.add(title)
+    has_apply = any("apply" in item.title.lower() for item in existing)
     if not has_apply:
         store.add_item(
             "Apply to one job",

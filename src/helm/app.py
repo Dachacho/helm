@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from textual import events
 from textual.app import App, ComposeResult
@@ -36,7 +36,6 @@ from .editor.focus import (
     pause_timer,
     resume_timer,
     start_timer,
-    tick_timer,
 )
 from .editor.model import EditState, Focus, Row, TimerState, View
 from .editor.service import Agenda
@@ -86,6 +85,7 @@ class HelmApp(App):
         self.edit_buffer = Cursor()
         self.new_edit = False
         self.timer: TimerState | None = None
+        self._deadline: datetime | None = None
         self.flash: str | None = None
         self.flash_kind = "ok"
         self._flash_handle = None
@@ -162,7 +162,7 @@ class HelmApp(App):
 
     def _tick(self) -> None:
         if self.timer is not None and self.timer.running:
-            self.timer = tick_timer(self.timer, 1)
+            self.timer = self._timer_now()
             if self.timer.done:
                 self._finish_timer()
                 return
@@ -241,7 +241,7 @@ class HelmApp(App):
             return
         self.store.cache_set("weather.current", current)
         self.store.cache_set("weather.detail", detail)
-        self.view = replace(self.view, weather=current, weather_detail=detail)
+        self.view = replace(self.view, weather=current, weather_detail=detail, weather_age=0)
         self._paint()
 
     # ------------------------------------------------------------------ selection
@@ -281,27 +281,48 @@ class HelmApp(App):
             self._set_flash("nothing to focus on", "quiet")
             return
         self.timer = start_timer(focus, minutes)
+        self._deadline = datetime.now() + timedelta(seconds=self.timer.remaining)
         self._set_flash(f"▶ {self.timer.remaining // 60}m · {focus.title}")
+
+    def _timer_now(self) -> TimerState:
+        assert self.timer is not None
+        if self._deadline is None:
+            return self.timer
+        remaining = max(0, int((self._deadline - datetime.now()).total_seconds()))
+        return replace(
+            self.timer,
+            remaining=remaining,
+            running=remaining > 0,
+            done=remaining == 0,
+        )
 
     def _toggle_pause(self) -> None:
         if self.timer is None:
             return
         if self.timer.done:
             self.timer = None
+            self._deadline = None
             self._paint()
             return
-        self.timer = pause_timer(self.timer) if self.timer.running else resume_timer(self.timer)
+        if self.timer.running:
+            self.timer = pause_timer(self._timer_now())
+            self._deadline = None
+        else:
+            self.timer = resume_timer(self.timer)
+            self._deadline = datetime.now() + timedelta(seconds=self.timer.remaining)
         self._set_flash("paused" if not self.timer.running else "running")
 
     def _cancel_timer(self) -> None:
         if self.timer is None:
             return
         self.timer = None
+        self._deadline = None
         self._set_flash("timer cancelled", "quiet")
 
     def _finish_timer(self) -> None:
         timer = self.timer
         self.timer = None
+        self._deadline = None
         if timer is None:
             return
         minutes = max(1, round(timer.total / 60))
@@ -419,8 +440,10 @@ class HelmApp(App):
             return
         minutes = row.minutes or 0
         if self.timer is not None and self.timer.item_id == row.item_id:
+            self.timer = self._timer_now()
             minutes = elapsed_minutes(self.timer)
             self.timer = None
+            self._deadline = None
         try:
             if row.kind == "event":
                 # A meeting is attended, not a "move" in the receipt.

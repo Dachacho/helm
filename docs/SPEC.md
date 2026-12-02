@@ -33,16 +33,16 @@ the trailing padding is trimmed here):
    ○ 11:00  Read CSAPP chapter 3                                           45m
    ○ 14:00  Dentist  #health                                               60m
    ○ 16:00  Ship helm v0.3                                                 90m
+
   TOMORROW
    ○ 10:00  Coffee with Nika                              Tomorrow 10:00 · 60m
-  LATER
-   ○        Renew passport                                              12 Dec
+   ○ 15:00  Draft the README                              Tomorrow 15:00 · 45m
 
+  THIS WEEK
+   ○ 09:00  Review the parser tests                            Sun 09:00 · 30m
+
+  ────────────────────────────────────────────────────────────────────────────
   last 7 days  ▆▂·▅▃█▅  19 moves · 8h55                         today 3 · 1h40
-
-
-
-
   a add  ⏎ edit  d done  f focus  u undo  : cmd  ? help  q quit
 ```
 
@@ -62,9 +62,9 @@ yours`. At 34+ rows the hero gains a blank line at the top and bottom.
 
 If nothing is queued: `Nothing queued`, then `a add something · : commands`.
 
-If a timer exists, the hero shows the timer's title, `mm:ss` right-aligned, a
-`▓▓▓░░` progress bar, and `in focus` / `paused` / `time is up` with
-`· 25m block`.
+If a timer exists, the hero becomes `FOCUS` and shows the timer's title,
+`mm:ss` right-aligned, a `▓▓▓░░` progress bar, and `in focus` / `paused` with
+`· 25m block`. At zero it logs the block and the hero returns to `NOW`.
 
 **Agenda.** One row per item, grouped by due date and labelled in uppercase
 muted: `OVERDUE`, `TODAY`, `TOMORROW`, `THIS WEEK`, `LATER`, `SOMEDAY`.
@@ -102,7 +102,9 @@ panel on the right. The panel is, in order: `RECEIPT`, seven day rows
 `best wed · 2h40`, a blank, a seven-column minutes chart with day labels, a
 blank, and `UP NEXT` with the next event and `10:00 · in 19m`.
 
-Below that width the same content stacks: hero, agenda, receipt line.
+Below that width the same content stacks: hero, agenda, receipt line. At 34+
+rows, if there is room under the agenda, a compact `OPEN` block lists today's
+free windows (`10:30 → 14:00   3h30`).
 
 ### Editing
 

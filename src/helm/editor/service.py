@@ -83,6 +83,7 @@ class Agenda:
             focus_index=focus_index,
             weather=current if weather is None else weather,
             weather_detail=detail if weather_detail is None else weather_detail,
+            weather_age=self.store.cache_age_seconds("weather.current"),
         )
 
     def receipt(self, now: datetime | None = None):
@@ -181,6 +182,10 @@ class Agenda:
         if item is None:
             return None
         if item.state == "DONE" and not item.repeat:
+            return None
+        if item.repeat and any(
+            move.item_id == item.id for move in self.store.moves_for_day(now.date())
+        ):
             return None
         spent = item.minutes if minutes is None else minutes
         completion = complete_item(self.store, item, max(0, spent or 0), now)

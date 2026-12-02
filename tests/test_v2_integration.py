@@ -400,3 +400,12 @@ def test_items_survive_a_round_trip_unchanged(rig: Rig) -> None:
     assert reread.repeat == "mon,wed"
     assert reread.tags == ("health",)
     assert reread.minutes == 60
+
+
+def test_a_far_future_item_is_still_on_the_agenda(rig: Rig) -> None:
+    far = NOW + timedelta(days=60)
+    item = rig.agenda.add("Renew the passport", now=NOW)
+    assert item is not None
+    rig.store.update_item(item.id, due=far, all_day=True)
+    view = rig.agenda.view(now=NOW)
+    assert any(row.item_id == item.id for row in view.agenda)

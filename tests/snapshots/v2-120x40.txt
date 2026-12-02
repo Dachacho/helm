@@ -9,30 +9,30 @@
 
   TODAY                                                              │ RECEIPT
   ▌○        Apply to one job                           ↻ daily · 20m │
-                                                                     │ fri  ████████████░░░░░░                4   1h50
-   ○ 10:00  Standup                                              30m │ sat  ███░░░░░░░░░░░░░░░                1    25m
-                                                                     │ sun  ░░░░░░░░░░░░░░░░░░                ·      —
-   ○ 11:00  Read CSAPP chapter 3                                 45m │ mon  ██████████░░░░░░░░                3   1h30
+   ○ 10:00  Standup                                              30m │ fri  ████████████░░░░░░                4   1h50
+   ○ 11:00  Read CSAPP chapter 3                                 45m │ sat  ███░░░░░░░░░░░░░░░                1    25m
+   ○ 14:00  Dentist  #health                                     60m │ sun  ░░░░░░░░░░░░░░░░░░                ·      —
+   ○ 16:00  Ship helm v0.3                                       90m │ mon  ██████████░░░░░░░░                3   1h30
                                                                      │ tue  ██████░░░░░░░░░░░░                2    50m
-   ○ 14:00  Dentist  #health                                     60m │ wed  ██████████████████                6   2h40
-                                                                     │ thu  ███████████░░░░░░░                3   1h40
-   ○ 16:00  Ship helm v0.3                                       90m │
+  TOMORROW                                                           │ wed  ██████████████████                6   2h40
+   ○ 10:00  Coffee with Nika                    Tomorrow 10:00 · 60m │ thu  ███████████░░░░░░░                3   1h40
+   ○ 15:00  Draft the README                    Tomorrow 15:00 · 45m │
                                                                      │ THIS WEEK
-                                                                     │ 19 moves  ·  8h55
-  TOMORROW                                                           │ best wed  ·  2h40
-   ○ 10:00  Coffee with Nika                    Tomorrow 10:00 · 60m │
-                                                                     │ MINUTES
-                                                                     │                     ██
-  LATER                                                              │                     ██
-   ○        Renew passport                                    12 Dec │ ██                  ██
-                                                                     │ ██          ██      ██  ██
-  OPEN                                                               │ ██          ██      ██  ██
-  10:30 → 14:00                                                 3h30 │ ██          ██  ██  ██  ██
-  15:00 → 22:00                                                   7h │ ██  ██      ██  ██  ██  ██
-                                                                     │ fri sat sun mon tue wed thu
+  THIS WEEK                                                          │ 19 moves  ·  8h55
+   ○ 09:00  Review the parser tests                  Sun 09:00 · 30m │ best wed  ·  2h40
                                                                      │
-                                                                     │ UP NEXT
-                                                                     │ 10:00  Standup                           in 19m
+  LATER                                                              │ MINUTES
+   ○        Renew passport                                    12 Dec │                     ██
+   ○        Book a dentist follow-up                          17 Dec │                     ██
+                                                                     │ ██                  ██
+  SOMEDAY                                                            │ ██          ██      ██  ██
+   ◌        Inbox zero                                          wait │ ██          ██      ██  ██
+   ◌        Read Deep Learning ch. 5                         someday │ ██          ██  ██  ██  ██
+   ◌        Learn vim macros                                 someday │ ██  ██      ██  ██  ██  ██
+                                                                     │ fri sat sun mon tue wed thu
+  OPEN                                                               │
+  10:30 → 14:00                                                 3h30 │ UP NEXT
+  15:00 → 22:00                                                   7h │ 10:00  Standup                           in 19m
                                                                      │ 14:00  Dentist                          in 4h19
 
 
