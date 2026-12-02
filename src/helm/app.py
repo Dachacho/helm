@@ -217,6 +217,7 @@ class HelmApp(App):
 
         now = time.monotonic()
         if now - self._last_done_at < 1.0:
+            self._set_flash("one at a time", "quiet")
             return
         self._done_times = [stamp for stamp in self._done_times if now - stamp < 10]
         if len(self._done_times) >= 4:
