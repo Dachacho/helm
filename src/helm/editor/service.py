@@ -166,6 +166,14 @@ class Agenda:
         self.store.update_item(item_id, due=None, all_day=True, repeat=None)
         return True
 
+    def schedule(self, item_id: str, due: datetime, *, all_day: bool = True) -> bool:
+        item = self.store.get_item(item_id)
+        if item is None:
+            return False
+        self.undo_stack.append(UndoRecord(f"scheduled {item.title}", "state", item=item))
+        self.store.update_item(item_id, due=due, all_day=all_day)
+        return True
+
     def delete(self, item_id: str) -> bool:
         item = self.store.get_item(item_id)
         if item is None:

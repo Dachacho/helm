@@ -491,7 +491,11 @@ class HelmApp(App):
         if word == "clear":
             self.agenda.clear_due(row.item_id)
         else:
-            self.agenda.update(row.item_id, f"{row.title} {word}")
+            day = self.view.now.date() + (
+                timedelta(days=1) if word == "tomorrow" else timedelta()
+            )
+            due = datetime.combine(day, datetime.min.time())
+            self.agenda.schedule(row.item_id, due)
         self._selected_id = row.item_id
         self._set_flash(f"→ {word}")
         self.run_worker(self._refresh(), name="schedule", exclusive=True)

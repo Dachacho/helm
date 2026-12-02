@@ -18,6 +18,33 @@ Method: `pytest` (310 pass), `ruff check` (2 errors), a fuzz harness over
 `60..140 × 16..60` with 8 view shapes, 6 timers, 8 edit states, 5 overlays, both
 palettes (61,692 frames), plus direct `Agenda`/`Store` scripts. Invariant 1 held in
 every frame: exactly `height` lines, no line over `width` cells, no exception.
+
+## Post-integration addendum
+
+The merged tree (`a19b007` + the scheduling fix) fixes every P0 above:
+
+| P0 | Now |
+|---|---|
+| no entry point | `helm` runs `HelmApp`; `--preview`, `--dump-view`, TTY check all exercised |
+| empty save wrote `Untitled` | `merge_edit`/`update` keep the old title |
+| ISO date eaten as a time | parser extracts the date first; `taxes 2027-03-01` test passes |
+| `1d over` for 41 minutes | same-day lateness reads `41m late` |
+| undo of add/edit did nothing | distinct `add`/`edit`/`delete` records restore or remove |
+| >30-day items invisible | `agenda_rows` has no cutoff |
+
+P1 fixes: capture line at the top, palette renders title and note, cursor is
+clamped, footer drops whole keycaps and keeps the flash inside its room, the
+edit hint fits, the receipt is pinned in a band, the wide rail keeps `UP NEXT`,
+past events are dim, weather shows its age, seeding is idempotent, a second
+complete on a repeating item is ignored, and the timer uses a wall-clock
+deadline. The 200-row stress frame is now 2.5/6.5 ms p95 at 80×24/120×40
+(`scripts/bench.py`), inside the 8 ms budget.
+
+Still open: a window that starts mid-group loses that group's label (the `↑ N
+above` marker only appears when there is a spare row); the rail can end with
+two blank rows at 40 rows tall; `done_at` is only set on state changes, not on
+every completion path. None are truth bugs. Re-score against the merged tree
+before quoting the 31/50.
 That is the good news. The bad news is below, worst first.
 
 **Verdict, as pinned: 31 / 50.** The frame is honest and fast. The product around
