@@ -1,249 +1,269 @@
 # helm
 
-helm is a terminal cockpit for the day. One screen answers three questions — **what's today?** (agenda, time until the next commitment, weather), **what now?** (one action, the reason it won, two queued behind it), and **what's slipping?** (stalled learning, a stale inbox, too many open tasks) — plus four momentum numbers: lessons done, commits this week, tasks done, days active.
+helm is a terminal agenda that picks one move for right now, runs a timer for
+it, logs what you finish, and shows the last seven days. One screen, keyboard
+only, one warm accent, no boxes.
 
-It reads the files you already keep (`tasks.md`, `PROGRESS.md`, `inbox/`), a local SQLite agenda, and your git log. There is no second system to maintain: no accounts, no sync, no AI, no job tracker. One screen, keyboard only.
-
-## Use it in 10 seconds
-
-1. Read **DO THIS NOW**. That is the one thing, with the reason it won.
-2. Press **d** when it is done. The next thing moves up.
-3. Press **a** to add a task, **n** to write a note, **u** to undo the last completion.
-4. Press **?** for the full guide. Press **q** to quit.
-
-The first launch shows a one-page welcome with those same five steps.
-
-## What it looks like
-
-At 80×24 — single column, two events, the six main keys:
-
-```text
-  helm                                         Wed 2 Dec · 10:04 · 3° overcast
-  ────────────────────────────────────────────────────────────────────────────
-
-  ▌ DO THIS NOW                                                    d mark done
-  ▌ Check jobs — LinkedIn, jobs.ge
-  ▌ 15 min · daily nudge · not done today
-  ▌ 3h56 free before Dentist at 14:00
-
-  UP NEXT
-  ○ Lesson 0.2 — matmul & broadcasting                                     40m
-  ○ Wire the weather pane
-
-  TODAY                                                             next 14:00
-    09:00  Standup                                                         30m
-  ▸ 14:00  Dentist                                                         60m
-  no rain today
-
-  ATTENTION
-  ! tinygpt idle 4d · 1 inbox item > 7 days
-
-  PROGRESS
-  8/32 lessons   14 commits this week   6 tasks done   12 days active
-
-  a add   n note   d mark done   u undo   ? guide   q quit     refreshed 10:04
-```
-
-At 120×40 — two columns, up to five events, a day strip, and the free windows:
-
-```text
-  helm                                                                                 Wed 2 Dec · 10:04 · 3° overcast
-  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-  ▌ DO THIS NOW                                                                                            d mark done
-  ▌
-  ▌ Check jobs — LinkedIn, jobs.ge
-  ▌ 15 min · daily nudge · not done today
-  ▌ 3h56 free before Dentist at 14:00
-  ▌
-
-
-  UP NEXT                                                       TODAY                                       next 14:00
-  ○ Lesson 0.2 — matmul & broadcasting                   40m      09:00  Standup                                   30m
-  ○ Wire the weather pane                                       ▸ 14:00  Dentist                                   60m
-                                                                  19:00  Deep work block                           90m
-                                                                no rain today
-
-
-  08:00 ───────▓▓▓▓────│────────────────────────────▓▓▓▓▓▓▓──────────────────────────────▓▓▓▓▓▓▓▓▓▓▓─────────── 22:00
-
-
-  OPEN TIME                                                                                                until 22:00
-    10:04 → 14:00                                                                                                 3h56
-    15:00 → 19:00                                                                                                 4h00
-    20:30 → 22:00                                                                                                 1h30
-
-
-  ATTENTION
-  ! tinygpt idle 4d · 1 inbox item > 7 days
-
-
-  PROGRESS
-  8/32 lessons   14 commits this week   6 tasks done   12 days active
-
-
-
-
-
-  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  a add   n note   d mark done   u undo   r refresh   ? guide   q quit                                 refreshed 10:04
-```
-
-Both are real output from `helm --demo --preview 80x24` and `helm --demo --preview 120x40`, not mockups.
-
-## Requirements
-
-- Python 3.12 or newer.
-- A UTF-8 terminal that can draw `─ ▌ ▸ ○ ▓ │ ·`. No ASCII fallback yet.
-- At least **60×18** cells. **80×24** is the recommended size; 96×34 and up adds the two-column layout and day strip, and 80×40 or 96×34 adds free windows. Below 60×18 helm prints a "needs 60×18" screen instead of a broken layout.
-- Keyboard-first. There is no mouse support and no mouse fallback.
+It exists because the plan is never the problem — the decision is. Calendars,
+notes and task lists store state; helm makes the call, in the ten seconds before
+you open something else.
 
 ## Install
 
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -e .
+.venv/bin/helm init      # write ~/.config/helm/config.toml
 .venv/bin/helm
 ```
 
-To run helm from any directory, write a config with absolute paths:
+Python 3.12+. The only dependencies are `textual` and `httpx`. `helm init` writes
+absolute paths derived from the directory you run it in; `--force` overwrites.
 
-```bash
-cd ~/notes          # the directory holding tasks.md, PROGRESS.md, inbox/
-/path/to/helm/.venv/bin/helm init
+## Ten seconds
+
+1. **Type like you talk.** Press `a`, type `dentist tomorrow 14:00 #health`,
+   press `⏎`. helm lifts out the date, tag and estimate; the title is what is
+   left.
+2. **Read `NOW`.** One item, its estimate, the reason it won, and what is next
+   on the calendar.
+3. **Press `f`.** A timer starts for that block. `space` pauses, `f` resumes.
+4. **Press `d`.** It is done, one move is logged with its minutes.
+5. **The receipt grows.** `last 7 days ▆▂·▅▃█▅ 19 moves · 8h55` — no streaks, no
+   targets, no guilt.
+6. `:` is the escape hatch, `?` is the guide, `q` quits.
+
+The daily nudge — `Apply to one job`, 20 minutes — is seeded on first run so
+the first morning has something real in it.
+
+## What it looks like
+
+At 80×24, real output of `helm --demo --preview 80x24`:
+
+```text
+  helm                                           thu 03 dec · 09:41 · 7° clear
+  ────────────────────────────────────────────────────────────────────────────
+
+  ▌ NOW                                                                f focus
+  ▌ Apply to one job
+  ▌ 20 min · daily nudge · not done today · Standup at 10:00
+
+  TODAY
+  ▌○        Apply to one job                                     ↻ daily · 20m
+   ○ 10:00  Standup                                                        30m
+   ○ 11:00  Read CSAPP chapter 3                                           45m
+   ○ 14:00  Dentist  #health                                               60m
+   ○ 16:00  Ship helm v0.3                                                 90m
+  TOMORROW
+   ○ 10:00  Coffee with Nika                              Tomorrow 10:00 · 60m
+  LATER
+   ○        Renew passport                                              12 Dec
+
+  last 7 days  ▆▂·▅▃█▅  19 moves · 8h55                         today 3 · 1h40
+
+
+
+
+  a add  ⏎ edit  d done  f focus  u undo  : cmd  ? help  q quit
 ```
 
-`helm init` writes `~/.config/helm/config.toml` with absolute paths for `tasks.md`, `PROGRESS.md`, `inbox/`, and the SQLite database. Without a config, relative paths resolve from the current working directory. `helm init --force` overwrites an existing config.
+At 120×40, real output of `helm --demo --preview 120x40` — agenda left, receipt
+right, week chart, `UP NEXT`:
 
-## Quick start
+```text
+  helm                                                                                   thu 03 dec · 09:41 · 7° clear
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-helm reads plain files. Create the three it looks for:
+  ▌ NOW                                                                                                        f focus
+  ▌
+  ▌ Apply to one job
+  ▌ 20 min · daily nudge · not done today · Standup at 10:00
+  ▌
 
-| File | Format | Used for |
-|---|---|---|
-| `tasks.md` | `- [ ] title` / `- [x] title` | the task queue and tasks-done count |
-| `PROGRESS.md` | table rows: `\| [x] \| 0.2 \| Lesson title \| ... \|` | lessons done / total, and the next unchecked lesson |
-| `inbox/` | any files | inbox count and the age of the oldest item; `n` writes `YYYY-MM-DD-HHMMSS.md` |
+  TODAY                                                             │ RECEIPT
+  ▌○        Apply to one job                          ↻ daily · 20m │ fri  ███████···  4  1h50
+   ○ 10:00  Standup                                             30m │ sat  ██········  1  25m
+   ○ 11:00  Read CSAPP chapter 3                                45m │ sun  ··········  0  —
+   ○ 14:00  Dentist  #health                                    60m │ mon  ██████····  3  1h30
+   ○ 16:00  Ship helm v0.3                                      90m │ tue  ███·······  2  50m
+  TOMORROW                                                          │ wed  ██████████  6  2h40
+   ○ 10:00  Coffee with Nika                   Tomorrow 10:00 · 60m │ thu  ██████····  3  1h40
+  LATER                                                             │
+   ○        Renew passport                                   12 Dec │ THIS WEEK
+                                                                    │ 19 moves · 8h55
+                                                                    │ best wed · 2h40
+                                                                    │
+                                                                    │                     █
+                                                                    │                     █
+                                                                    │                     █
+                                                                    │ █                   █   █
+                                                                    │ █           █       █   █
+                                                                    │ █           █   █   █   █
+                                                                    │ █   █       █   █   █   █
+                                                                    │ fri sat sun mon tue wed thu
+                                                                    │
+                                                                    │ UP NEXT
+                                                                    │ Standup
+                                                                    │ 10:00 · in 19m
 
-Events live in SQLite (`~/.local/share/helm/helm.db`) and are added with `helm cal add`. Commits are counted with `git log --since=7.days` in the directory that holds `tasks.md`; outside a git repo the metric shows `—` rather than a fake zero.
 
-**The daily job nudge.** helm injects one built-in action, "Check jobs — LinkedIn, jobs.ge". It is worth 60 points, so it leads until you press `d`. That marks it done for today only; it comes back at midnight. It is a nudge, not a tracker — no links, no feed, no application log.
 
-**Weather.** `helm weather` fetches current conditions from Open-Meteo and caches them in the SQLite database. The TUI also fetches in the background when the cache is missing or older than 30 minutes, so first paint never waits on the network. A cache older than two hours is labelled (`3h old`); a failed fetch shows `weather unavailable` and leaves the rest of the screen alone.
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  a add  ⏎ edit  d done  f focus  u undo  : cmd  ? help  q quit
+```
+
+Both are generated from the same `View` and renderer the app paints, not
+mockups. At 60×18 the screen still has the header, the hero, a shorter agenda,
+the receipt line and a shorter footer; below 60×18 it prints a resize notice
+instead.
 
 ## Keys
 
-| Key | Action |
+| Key | What it does |
 |---|---|
-| `a` | Add a task: opens an inline prompt, appends `- [ ] …` to `tasks.md` |
-| `n` | Note: opens an inline prompt, writes a timestamped file to `inbox/` |
-| `d` | Mark the current item done — job nudge, task, or lesson |
-| `u` | Undo the last completion and put it back in the queue |
-| `r` | Re-read every source and rebuild the screen |
-| `?` | Guide: keys, screen legend, and each source with its real age |
+| `a` | New item — an inline editor at the top of the agenda |
+| `⏎` | Edit the selected item; the preview line shows the parse |
+| `d` | Finish it; logs one move at its estimate |
+| `f` | Start the focus timer; again to pause, again to resume |
+| `space` | Pause / resume the timer |
+| `u` | Undo the last change in this session |
+| `↑ ↓ j k` | Select |
+| `g G` | Top / bottom |
+| `:` | Command palette |
+| `?` | Help: keys, parse examples, receipt |
+| `r` | Rebuild from the database |
 | `q` | Quit |
-| `enter` | Save the inline `a` / `n` prompt |
-| `esc` | Cancel the inline prompt |
+| `esc` | Cancel the editor, palette or timer |
 
-`d` acts only on the DO THIS NOW item. For a job nudge it records today's completion. For a task it ticks `[x]` on that exact line in `tasks.md` (line index first, title as fallback, so a moved line still completes). For a lesson it ticks the matching row in `PROGRESS.md`. The screen then rebuilds, the next item moves into DO THIS NOW, and the footer says `✓ done`. `u` reverses the last completion, one step at a time.
+While editing, only `enter` (save), `esc` (cancel) and text keys work. While the
+palette is open, only typing, arrows, `enter` and `esc` work.
 
-Two safety rails: `d` ignores a second press within one second, and it pauses after four completions in ten seconds (`paused · u undo`). That prevents a held key from clearing the queue.
+## Type like you talk
 
-The screen refreshes itself every 15 seconds for the clock and free window, and does a full source rebuild every `refresh.seconds` (default 300, never less than 60). Resizing repaints; no state is lost.
+| You type | helm lifts out |
+|---|---|
+| `dentist tomorrow 14:00` | tomorrow 14:00 |
+| `standup today 9am` | today 09:00 |
+| `read csapp mon` | next Monday, all day |
+| `renew passport 12 dec` | 12 December, all day |
+| `taxes 2027-03-01` | 1 March 2027 |
+| `gym every mon,wed 18:00` | repeats Monday and Wednesday |
+| `water plants weekly` | repeats weekly |
+| `write the spec 45m` | 45-minute estimate |
+| `deep work 1h30` | 90-minute estimate |
+| `dentist tomorrow 14:00 #health` | tagged `health` |
+
+No syntax to learn: a bare number is only a time when a date word is present,
+so `Lesson 3.3` stays a title. Repeating items never vanish — finishing one
+advances its due date.
+
+## How the focus is chosen
+
+Integer scores, no model, no randomness:
+
+| Candidate | Score |
+|---|---:|
+| overdue, soonest first | 90 |
+| prep for an exam/interview/quiz 0–2 days out | 80 |
+| daily apply nudge | 60 |
+| task due today, `NEXT`, or undated | 50 |
+| next TinyGPT lesson | 40 |
+| repeating item due today | 30 |
+
+Highest wins; ties break by key ascending. The hero prints the winning reason
+(`next in line`, `daily nudge · not done today`, `overdue · 2d overdue`,
+`next lesson`, `↻ mon,wed`), so the decision is always explainable.
+
+## Receipt
+
+Every finished item and every timed block is one move with a title and minutes.
+The last seven days show as a sparkline on the 80×24 screen and as a seven-day
+bar chart plus totals at 120×40. `helm receipt` prints the same numbers without
+a terminal. Nothing is a streak; a day with nothing is a `·`.
+
+## Where the data lives
+
+| What | Where |
+|---|---|
+| Config | `~/.config/helm/config.toml` (paths, coordinates, day start/end, refresh) |
+| Agenda + receipt | `~/.local/share/helm/helm.db` (SQLite, WAL) — `items` and `moves` |
+| Weather | the same database, cached for 30 minutes |
+| Notes | `inbox/YYYY-MM-DD-HHMMSS.md` via `helm note` or the palette |
+| Tasks | `tasks.md` is imported into the agenda once; after that the database is the source of truth |
+| Learning | `PROGRESS.md` is still read for the next lesson and ticked when you finish a lesson focus |
+
+All paths are configurable. Relative paths resolve from the current working
+directory; `helm init` writes absolute ones. `helm --demo` uses an in-memory
+database and never touches the real files.
 
 ## CLI
 
-| Command | What it does |
-|---|---|
-| `helm` | The TUI. In a non-TTY (without `--demo`) it prints the one-line brief instead |
-| `helm now` | One line: current action, minutes, reason, current event |
-| `helm --brief` | Same one-liner (for shell prompts) |
-| `helm --dump-state` | Print the whole `State` as JSON |
-| `helm --preview 80x24` | Render the screen at a fixed size and exit (below 60×18 it prints the size notice) |
-| `helm --demo` | Use the built-in sample state instead of real sources |
-| `helm --no-color` | Switch the TUI and `--preview` to the mono palette (also `NO_COLOR=1`) |
-| `helm cal add "Dentist" --at "14:00" --for 60` | Add an event today, or pass `"YYYY-MM-DD HH:MM"` |
-| `helm cal list` | List today's events with IDs |
-| `helm cal rm <id>` | Delete an event |
-| `helm task add "Ship the weather pane"` | Append a task to `tasks.md` |
-| `helm task list` | Print tasks as `[ ]` / `[x]` |
-| `helm note "an idea"` | Write a timestamped note to `inbox/` |
-| `helm weather` | Fetch and cache current conditions |
-| `helm doctor` | Show the config path, every source path, source health, and the current decision |
-| `helm init [--force]` | Write `~/.config/helm/config.toml` with absolute paths |
-| `helm --version` | Print the version |
+The same product without the screen. Every write goes through the same `Agenda`
+the TUI uses.
 
-## How it decides
+```bash
+helm add "dentist tomorrow 14:00 #health 45m"   # added 3f9a1c2b: dentist · Tomorrow 14:00 · 45m
+helm list                                       # id  box  due  title  #tags  minutes
+helm list --all                                 # include finished
+helm done dentist                               # id prefix, exact title, or unique substring
+helm done 3f9a -m 55                            # override the logged minutes
+helm edit dentist "tooth doctor 30m"            # keep what you did not retype
+helm rm dentist
+helm log 25 "wrote the parser"                  # time without an item
+helm receipt                                    # last 7 days, totals, best day
+helm now                                        # NOW  dentist · 45m · next in line · Standup at 10:00
+helm focus --for 30                             # FOCUS  dentist · 30 min · next in line
+helm doctor                                     # config, database, source health
+helm weather                                    # the only network call
+helm init                                       # write a config with absolute paths
+helm --demo --preview 80x24                     # a fixed frame, no terminal
+helm --dump-view                                # the whole View as JSON
+```
 
-Deterministic, integer scores. No model, no randomness, no hidden weights.
+`helm cal add "Dentist" --at "14:00" --for 60`, `helm cal list`, `helm cal rm`,
+`helm task add` and `helm task list` are aliases onto the agenda. `helm` with no
+arguments outside a terminal prints the `now` line plus a hint instead of
+launching the TUI.
 
-| Candidate | Score | Reason string |
-|---|---:|---|
-| daily job nudge, not done today | **60** | `daily nudge · not done today` |
-| task, open position *n* (0-based) | **50 − 5 × min(n, 5)** → 50, 45, 40, 35, 30, 25, then 25 | `next in line` |
-| next unchecked lesson | **40** | `next TinyGPT lesson` |
-| next lesson, when at least 40 free minutes remain before the next event | **60** (40 + 20) | `next TinyGPT lesson · fits before 14:00` |
+## Design notes
 
-- **DO THIS NOW** is the highest score. **UP NEXT** is the following two actions — one below 24 terminal rows.
-- Ties break by action ID, ascending (`job`, `lesson:0.2`, `task:7`). So a boosted lesson at 60 loses to the job nudge at 60.
-- The free window runs from now — or from the end of the current event — to the start of the next event. No next event means no bonus.
-- Task position counts only open tasks, in file order. The floor is 25 from the sixth open task onward.
-- The reason string names the winning signal. The line under the hero (`3h56 free before Dentist at 14:00`) is day context, not a score.
-
-What each reason means:
-
-| Reason | Meaning |
-|---|---|
-| `daily nudge · not done today` | The built-in job check has not been completed today |
-| `next in line` | First open task in `tasks.md`; its position sets the score |
-| `next TinyGPT lesson` | First unchecked row in `PROGRESS.md`, with less than 40 free minutes before the next event (or no next event) |
-| `next TinyGPT lesson · fits before 14:00` | Same lesson, and at least 40 minutes remain before the 14:00 event |
-
-**Slipping** is computed separately and capped at three lines:
-
-| Signal | Threshold | Text |
-|---|---|---|
-| learning idle | `PROGRESS.md` untouched for 3+ days | `tinygpt idle 4d` |
-| stale inbox | oldest item 7+ days old | `1 inbox item > 7 days` |
-| task pile-up | 8+ open tasks | `11 open tasks` |
-
-## Sources and freshness
-
-Every source carries its own age. Nothing is presented as fresher than it is.
-
-| Source | Where it comes from | Age shown |
-|---|---|---|
-| agenda | SQLite `events` table | always `fresh` (read live) |
-| tasks | `tasks.md` modification time | `fresh` / `12m old` / `3h old` / `2d old` |
-| learning | `PROGRESS.md` modification time | same |
-| inbox | oldest file in `inbox/` | same |
-| commits | `git log` (last 7 days) | `fresh`, or `unavailable` outside a git repo |
-| weather | SQLite `cache` table | cache age; `3h old` past two hours |
-
-`?` lists every source with its age, or the error that made it unavailable. A missing or unreadable source is contained per source: the pane keeps its shape, the rest of the screen renders, `--dump-state` still prints JSON, and the app stays open. Missing `tasks.md` or `PROGRESS.md` simply means no tasks or no lesson.
-
-Relative paths in `~/.config/helm/config.toml` resolve from the current working directory. `helm init` writes absolute paths so this stops mattering.
+- Near-black background (`#0B0C0E`), one warm accent (`#E5B567`), five grays,
+  nothing else. `danger` and `success` exist for errors and completions.
+- No boxes inside boxes. Thin `─` rules, one `▌` bar for the selected move, one
+  `│` divider at wide sizes.
+- Metadata is muted; content is bright; rules are faint. Uppercase only for
+  section labels.
+- Every empty state is written: `— nothing queued`, `nothing logged yet — f
+  starts a timer`, `weather —`, `no commitments left · the day is yours`.
+- No animations and no spinners. Data swaps in place.
+- `NO_COLOR=1` or `helm --no-color` uses the mono palette; the layout is
+  identical.
+- UTF-8 glyphs are assumed (`─ ▌ ⏎ ○ ◐ ◌ ✓ ▓ ░ ▁▂▃▄▅▆▇█`). There is no ASCII
+  fallback yet.
 
 ## Development
 
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -e . pytest ruff
-PYTHONPATH=src .venv/bin/python -m pytest -q      # 301 tests
-.venv/bin/ruff check src tests scripts
-.venv/bin/ruff format src tests scripts
+PYTHONPATH=src .venv/bin/python -m pytest -q
 PYTHONPATH=src .venv/bin/helm --demo --preview 80x24
+.venv/bin/ruff check src tests scripts
 ```
 
-`flow.py` holds the sources and the ranker; `render.py` is a pure `State + size -> Rich Text` layer; `app.py` is the Textual shell — keys, painting, timers, and workers. Initial paint is built before the app starts; `r` and the 300s timer rebuild in a worker thread with its own SQLite connection, so the UI thread never waits on files, git, or weather. The git call is capped at 2 seconds. `docs/SPEC.md` is the authoritative behaviour spec.
+`editor/model.py` holds the frozen dataclasses; `editor/parse.py` is the
+plain-language parser; `editor/focus.py` scores the move, builds the receipt and
+runs the timer; `editor/service.py` is the only writer (`Agenda`); `ui.py` is
+pure `View + size -> Rich Text`; `app.py` owns time, keys and the terminal;
+`__main__.py` is the CLI. `docs/SPEC.md` is the authoritative behaviour spec.
 
-## Limitations
+## Limits
 
-- No recurrence, invites, attendees, time zones, or month/week views. No ICS import or export.
-- No accounts, sync, telemetry, plugins, or AI. The ranker is the whole intelligence.
-- UTF-8 glyphs are assumed; there is no ASCII mode.
-- No mouse, no tabs, no settings screen. One screen by design.
-- Weather is current conditions plus the first hour with 50%+ rain probability. Nothing more.
-- `d` only completes the DO THIS NOW item. To finish something further down, complete your way to it or edit the file.
-- `helm --no-color` and `NO_COLOR=1` switch the screen to the mono palette.
-- `--demo` uses in-memory storage and sample data; `d` / `a` / `n` never touch your real files.
+- No recurrence beyond daily/weekly/monthly/weekday lists, no invites,
+  attendees, time zones, or month/week views.
+- No accounts, sync, telemetry, plugins, or AI.
+- No mouse support.
+- Weather is current temperature and condition only.
+- `helm --dump-state` is the legacy v0 JSON kept for older scripts; new
+  integrations should use `--dump-view`.
