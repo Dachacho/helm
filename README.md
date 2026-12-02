@@ -1,31 +1,37 @@
 # helm
 
-A terminal cockpit for the day: what's today, what to do now, what's rotting — and four momentum numbers.
+A terminal cockpit for the day: what's today, what to do now, what's slipping — and four momentum numbers.
 
 ```text
- helm                                     Wed 2 Dec · 10:04 · fresh
+ helm                                    Wed 02 Dec · 10:04 · 3° overcast
  ──────────────────────────────────────────────────────────────────────
- TODAY                                CONDITIONS
- 09:00  Standup · 30m                 12° clear · rain 16:00
- 14:00  Dentist                       open until 14:00 · 2h
- ──────────────────────────────────────────────────────────────────────
- DO NOW
- ● Check jobs — LinkedIn, jobs.ge
-   15 min · you apply daily · not done today
+ ● NOW                                             15 min
+   Check jobs — LinkedIn, jobs.ge
+   you apply daily · not done today
 
- THEN
- ○ Lesson 3.3 — scaled dot-product attention · 40m
- ○ Wire the weather pane (helm)
- ──────────────────────────────────────────────────────────────────────
- ROTTING   tinygpt idle 4d · 3 inbox items > 9 days
- MOMENTUM  lessons 8/32 · commits 14/wk · tasks 6 · 12 days active
- ──────────────────────────────────────────────────────────────────────
- a add   d done   n note   r refresh   R regenerate   : command   ? help
+ ● NEXT
+   ○ TinyGPT lesson 3.3
+   ○ Wire the weather pane
+
+ ● TODAY
+   09:00  Standup                        30m
+   18:30  Dentist                        60m
+   no rain today · open until 18:30 · 1h48
+
+ ● SLIPPING
+   ! 1 inbox item > 7 days
+
+ ● MOMENTUM
+   2/5 lessons      2 commits      0 tasks      1 day
+
+ d done   r refresh   q quit
 ```
 
 ## Status
 
-v0 scaffold: the screen renders from a fake `State`. Real adapters come next.
+v0 flow: the screen renders a real `State` built from your local agenda, `tasks.md`, a learning tracker, `inbox/`, the git log, and cached weather. The ranker is deterministic.
+
+No AI yet. No job tracker. No note editor. One screen.
 
 ## Run
 
@@ -35,13 +41,30 @@ python3 -m venv .venv
 .venv/bin/helm
 ```
 
+## Commands
+
+```bash
+helm                         # the TUI
+helm --dump-state            # print the real State as JSON
+helm cal add "Dentist" --at "14:00" --for 60
+helm cal list
+helm cal rm <id>
+helm weather                 # fetch Open-Meteo and cache it
+helm task add "Ship the weather pane"
+helm note "an idea"
+```
+
+Keys: `d` complete the current action · `r` refresh · `q` quit.
+
 ## Config
 
-Copy `config.example.toml` to `~/.config/helm/config.toml`.
+Copy `config.example.toml` to `~/.config/helm/config.toml` and point the paths at your files.
 
 ## Principles
 
-- The UI never waits on the network. Paint from cache, fetch in the background.
+- The UI never waits on the network. It renders a `State`; sources are read before it opens.
 - One screen, one decision: do this now, here's why, ignore the rest.
 - No job tracker, no note editor, no habit streaks.
 - Every source shows its age. Never fake freshness.
+
+See `AGENTS.md` for the architecture and rules.

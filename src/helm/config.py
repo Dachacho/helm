@@ -7,15 +7,16 @@ from pathlib import Path
 
 @dataclass
 class Config:
-    latitude: float = 0.0
-    longitude: float = 0.0
-    weather_label: str = "Home"
+    latitude: float = 41.7151
+    longitude: float = 44.8271
+    weather_label: str = "Tbilisi"
     day_start: str = "09:00"
     day_end: str = "23:00"
     refresh_seconds: int = 300
     tasks_path: Path = Path("tasks.md")
     progress_path: Path = Path("PROGRESS.md")
     inbox_path: Path = Path("inbox")
+    db_path: Path = Path.home() / ".local" / "share" / "helm" / "helm.db"
 
 
 def load_config(path: Path | None = None) -> Config:
@@ -38,6 +39,7 @@ def load_config(path: Path | None = None) -> Config:
     cfg.tasks_path = Path(paths.get("tasks", cfg.tasks_path))
     cfg.progress_path = Path(paths.get("progress", cfg.progress_path))
     cfg.inbox_path = Path(paths.get("inbox", cfg.inbox_path))
+    cfg.db_path = Path(paths.get("db", cfg.db_path))
 
     cfg.refresh_seconds = data.get("refresh", {}).get("seconds", cfg.refresh_seconds)
     return cfg

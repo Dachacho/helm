@@ -7,7 +7,10 @@ from textual.app import App, ComposeResult
 from textual.containers import Vertical
 from textual.widgets import Static
 
+from .config import Config
+from .flow import build_state, complete_task
 from .state import State, fake_state
+from .store import Store
 
 BG = "#0B0C0E"
 HEADER = "#111317"
@@ -112,7 +115,7 @@ def momentum_block(state: State) -> Group:
         (f"{momentum.lessons_done}/{momentum.lessons_total}", "lessons"),
         (str(momentum.commits_week), "commits"),
         (str(momentum.tasks_done), "tasks"),
-        (str(momentum.days_active), "days"),
+        (str(momentum.days_active), "day" if momentum.days_active == 1 else "days"),
     ]
     grid.add_column(width=2)
     for _ in cols:
@@ -130,13 +133,9 @@ def momentum_block(state: State) -> Group:
 def footer() -> Text:
     text = Text()
     keys = [
-        ("a", "add"),
         ("d", "done"),
-        ("n", "note"),
         ("r", "refresh"),
-        ("R", "regenerate"),
-        (":", "command"),
-        ("?", "help"),
+        ("q", "quit"),
     ]
     for index, (key, name) in enumerate(keys):
         if index:
@@ -181,14 +180,52 @@ class HelmApp(App):
     }
     """
 
-    BINDINGS = [("q", "quit", "Quit")]
+    BINDINGS = [
+        ("q", "quit", "Quit"),
+        ("r", "refresh", "Refresh"),
+        ("d", "done", "Done"),
+    ]
 
-    def __init__(self, state: State | None = None) -> None:
+    def __init__(
+        self,
+        state: State | None = None,
+        cfg: Config | None = None,
+        store: Store | None = None,
+    ) -> None:
         super().__init__()
         self.state = state or fake_state()
+        self.cfg = cfg
+        self.store = store
 
     def on_mount(self) -> None:
         self.title = "helm"
+
+    async def action_refresh(self) -> None:
+        if self.cfg is None or self.store is None:
+            self.notify("no live sources in demo mode")
+            return
+        self.state = build_state(self.cfg, self.store)
+        await self.recompose()
+
+    async def action_done(self) -> None:
+        action = self.state.do_now
+        if action is None or self.cfg is None or self.store is None:
+            self.notify("nothing to mark done")
+            return
+
+        if action.kind == "job":
+            self.store.mark_done(self.state.now.date(), "job")
+            self.notify("jobs checked for today")
+        elif action.kind == "task":
+            if complete_task(self.cfg.tasks_path, action.title):
+                self.notify("task done")
+            else:
+                self.notify("task not found")
+        else:
+            self.notify("complete it in the source file")
+            return
+
+        await self.action_refresh()
 
     def compose(self) -> ComposeResult:
         yield Static(header(self.state), id="header")
