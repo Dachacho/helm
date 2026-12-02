@@ -1,21 +1,29 @@
-"""Measure helm's two hot paths against the v0 performance budgets.
+"""Measure helm v2's hot paths against budgets that are measured, not guessed.
 
     PYTHONPATH=src python scripts/bench.py
     PYTHONPATH=src python scripts/bench.py --profile
 
-Not a test: `tests/test_perf.py` asserts CI-safe numbers, this prints the real
-ones so a regression is visible before it starts failing the test.
+Not a test: `tests/test_perf_v2.py` asserts the same paths with CI headroom;
+this prints the real numbers so a regression is visible before it fails.
 
-Budgets (`docs/SPEC.md` -> Performance): first paint target < 150 ms, so the
-pure renderer gets 5 ms at p95 and one full `build_state` (files + SQLite +
-`git log`) gets 150 ms at p95.
+The frame budget follows the 150 ms first-paint target in `docs/SPEC.md`:
+one `render_view` at 120x40 must stay far under a frame, `Agenda.view` is the
+one rebuild that can cost real time, `parse_quick_add` runs on every keystroke,
+and the receipt line is built with every view.
+
+| path | budget |
+|---|---|
+| `render_view` p95 at 60x18, 80x24, 120x40 (demo and stress) | < 8 ms |
+| `Agenda.view(1000)` p95 on a real SQLite agenda | < 250 ms |
+| `Agenda.view(200)` p95 | < 100 ms |
+| `parse_quick_add` | < 200 µs/call |
+| `build_receipt` + `sparkline` (7 days x 100 moves) | < 1 ms |
 """
 
 from __future__ import annotations
 
 import argparse
 import cProfile
-import os
 import platform
 import pstats
 import sys
@@ -27,67 +35,144 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from helm.config import Config
-from helm.flow import build_state
-from helm.render import render_help, render_screen
-from helm.state import fake_state
+from helm.editor.demo import demo_view
+from helm.editor.focus import build_receipt, sparkline
+from helm.editor.model import Move, View
+from helm.editor.parse import parse_quick_add
+from helm.editor.service import Agenda
 from helm.store import Store
+from helm.ui import render_view
 
-WARMUP = 20
 ITERATIONS = 200
-RENDER_BUDGET_MS = 5.0
-BUILD_BUDGET_MS = 150.0
+WARMUP = 20
+VIEW_ITERATIONS = 50
+VIEW_WARMUP = 3
+PARSE_CALLS = 10_000
 
-NOW = datetime(2026, 12, 2, 10, 4, 0)
+RENDER_BUDGET_MS = 8.0
+VIEW_BUDGET_MS = 250.0
+VIEW_SMALL_BUDGET_MS = 100.0
+PARSE_BUDGET_US = 200.0
+RECEIPT_BUDGET_MS = 1.0
 
-# Fixture sizes. Roughly "a busy week", not a stress test.
-TASKS = 30
-LESSONS = 40
-EVENTS = 10
-NOTES = 20
+NOW = datetime(2026, 12, 3, 9, 41)
+
+STRESS_ROWS = 200
+STRESS_TAGS = 30
+RECEIPT_DAYS = 7
+RECEIPT_MOVES_PER_DAY = 100
+
+PARSE_SAMPLES = (
+    "dentist tomorrow 14:00",
+    "every mon,wed gym 18:00",
+    "write the spec 45m",
+    "renew passport 12 dec #admin",
+    "read csapp #study",
+    "apply to one job #job",
+)
 
 
 # ---------------------------------------------------------------------------
-# fixture
+# fixtures
 # ---------------------------------------------------------------------------
 
 
-def build_fixture(root: Path) -> tuple[Config, Store]:
-    """A temp Config/Store with every source populated. No network."""
+def stress_tags(index: int, pool: tuple[str, ...]) -> tuple[str, ...]:
+    """One tag each, two on every third row, so all 30 distinct tags appear."""
+    first = pool[index % len(pool)]
+    if index % 3:
+        return (first,)
+    return (first, pool[(index + 7) % len(pool)])
+
+
+def stress_due(index: int, now: datetime) -> datetime | None:
+    """120 dated rows across every group the renderer draws, 80 undated."""
+    if index >= 120:
+        return None
+    if index < 12:
+        return (now - timedelta(days=1 + index % 5)).replace(hour=9, minute=0)
+    if index < 52:
+        return now.replace(hour=8, minute=0) + timedelta(minutes=15 * index)
+    if index < 72:
+        return (now + timedelta(days=1)).replace(hour=9, minute=0)
+    if index < 102:
+        return (now + timedelta(days=2 + index % 5)).replace(hour=9, minute=0)
+    return (now + timedelta(days=12 + index % 15)).replace(hour=9, minute=0)
+
+
+def build_agenda(
+    root: Path,
+    count: int,
+    now: datetime = NOW,
+    tag_count: int = STRESS_TAGS,
+) -> tuple[Agenda, Store]:
+    """A temp agenda with `count` items. Built once; only `view()` is measured."""
     cfg = Config(
         tasks_path=root / "tasks.md",
         progress_path=root / "PROGRESS.md",
         inbox_path=root / "inbox",
         db_path=root / "helm.db",
-        day_end="23:00",
     )
-
-    lines = ["# Tasks", ""]
-    for index in range(TASKS):
-        mark = "x" if index % 5 == 4 else " "
-        lines.append(f"- [{mark}] Task {index} skim the changelog")
-    cfg.tasks_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-    rows = ["| Status | # | Lesson |", "|:---:|---|---|"]
-    for index in range(LESSONS):
-        mark = "x" if index < 12 else " "
-        rows.append(f"| [{mark}] | 3.{index} | Lesson topic number {index} |")
-    cfg.progress_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
-
-    cfg.inbox_path.mkdir(parents=True)
-    for index in range(NOTES):
-        note = cfg.inbox_path / f"note-{index:02d}.md"
-        note.write_text(f"note {index}\n", encoding="utf-8")
-        age_days = 12 - index * 0.5
-        stamp = time.time() - age_days * 86_400
-        os.utime(note, (stamp, stamp))
-
     store = Store(cfg.db_path)
-    for index in range(EVENTS):
-        start = NOW.replace(hour=9, minute=0) + timedelta(minutes=75 * index)
-        store.add_event(f"Commitment {index}", start, 45)
-    store.cache_set("weather.current", "3° overcast")
-    store.cache_set("weather.detail", "no rain today")
-    return cfg, store
+    store.cache_set("items_seeded", "1")  # a fixture, not a first launch
+    agenda = Agenda(store, cfg)
+    pool = tuple(f"tag{index:02d}" for index in range(tag_count))
+    for index in range(count):
+        due = stress_due(index, now)
+        store.add_item(
+            f"Stress item {index:03d} that needs truncating before its tags",
+            kind="event" if index % 5 == 0 else "task",
+            due=due,
+            minutes=25 if index % 3 else None,
+            tags=",".join(stress_tags(index, pool)),
+            repeat="daily" if index % 11 == 3 else None,
+        )
+    # One logged move per day so the receipt panel draws its real shape.
+    for offset in range(7):
+        store.add_move(
+            item_id=None,
+            kind="task",
+            title=f"logged move {offset}",
+            minutes=25 + 10 * (offset % 3),
+            at=(now - timedelta(days=offset)).replace(hour=10, minute=0),
+        )
+    return agenda, store
+
+
+def stress_view(now: datetime = NOW, rows: int = STRESS_ROWS, tag_count: int = STRESS_TAGS) -> View:
+    """A bad week in one view: 200 rows, 30 tags, every due band, a full receipt."""
+    with tempfile.TemporaryDirectory(prefix="helm-stress-") as tmp:
+        agenda, store = build_agenda(Path(tmp), rows, now, tag_count=tag_count)
+        try:
+            return agenda.view(now=now, weather="7° clear", weather_detail="no rain today")
+        finally:
+            store.close()
+
+
+def receipt_moves(
+    now: datetime = NOW,
+    days: int = RECEIPT_DAYS,
+    per_day: int = RECEIPT_MOVES_PER_DAY,
+) -> list[Move]:
+    """7 days x 100 moves: the receipt at its heaviest."""
+    moves: list[Move] = []
+    move_id = 0
+    for offset in range(days):
+        day = (now - timedelta(days=offset)).replace(hour=10, minute=0, second=0, microsecond=0)
+        for index in range(per_day):
+            move_id += 1
+            moves.append(
+                Move(
+                    id=move_id,
+                    item_id=None,
+                    day=day.date().isoformat(),
+                    kind="task",
+                    title=f"move {index}",
+                    minutes=5 + index % 20,
+                    at=day + timedelta(minutes=index),
+                )
+            )
+    return moves
 
 
 # ---------------------------------------------------------------------------
@@ -96,6 +181,7 @@ def build_fixture(root: Path) -> tuple[Config, Store]:
 
 
 def measure(fn: Callable[[], object], iterations: int, warmup: int) -> list[float]:
+    """Wall-clock milliseconds per call, one sample per call, after a warmup."""
     for _ in range(warmup):
         fn()
     samples: list[float] = []
@@ -115,12 +201,11 @@ def percentile(samples: list[float], fraction: float) -> float:
 class Bench:
     name: str
     fn: Callable[[], object]
-    budget_ms: float
-
-
-def rendered_chars(result: object) -> str:
-    plain = getattr(result, "plain", None)
-    return "—" if plain is None else str(len(plain))
+    budget: float
+    unit: str = "ms"
+    scale: float = 1.0  # milliseconds per call -> display unit
+    iterations: int = ITERATIONS
+    warmup: int = WARMUP
 
 
 # ---------------------------------------------------------------------------
@@ -128,37 +213,40 @@ def rendered_chars(result: object) -> str:
 # ---------------------------------------------------------------------------
 
 
-def run(benches: list[Bench], iterations: int, warmup: int) -> bool:
+def run(benches: list[Bench], note: str = "") -> bool:
     header = (
-        f"{'benchmark':<22}{'median':>9}{'p95':>9}{'max':>9}{'chars':>8}  {'budget':>10}  verdict"
+        f"{'benchmark':<30}{'mean':>9}{'p95':>9}{'max':>9}  {'unit':<4}{'budget':>9}  verdict"
     )
-    print(
-        f"helm perf · python {platform.python_version()} · {sys.platform}"
-        f" · {iterations} iters (warmup {warmup})"
-    )
+    print(f"helm v2 perf · python {platform.python_version()} · {sys.platform}")
+    if note:
+        print(note)
     print("-" * len(header))
     print(header)
     print("-" * len(header))
 
-    ok = True
+    failures: list[str] = []
     for bench in benches:
-        samples = measure(bench.fn, iterations, warmup)
-        median = percentile(samples, 0.50)
-        tail = percentile(samples, 0.95)
-        peak = max(samples)
-        passed = tail < bench.budget_ms
-        ok = ok and passed
+        samples = measure(bench.fn, bench.iterations, bench.warmup)
+        values = [sample * bench.scale for sample in samples]
+        mean = sum(values) / len(values)
+        tail = percentile(values, 0.95)
+        peak = max(values)
+        passed = tail < bench.budget
+        if not passed:
+            failures.append(bench.name)
         print(
-            f"{bench.name:<22}{median:>8.2f} {tail:>8.2f} {peak:>8.2f}"
-            f"{rendered_chars(bench.fn()):>8}  {f'<{bench.budget_ms:g}ms':>10}"
-            f"  {'PASS' if passed else 'FAIL'}"
+            f"{bench.name:<30}{mean:>9.3f}{tail:>9.3f}{peak:>9.3f}  {bench.unit:<4}"
+            f"{f'<{bench.budget:g}{bench.unit}':>9}  {'PASS' if passed else 'FAIL'}"
         )
     print("-" * len(header))
-    print("PASS" if ok else "FAIL: one or more budgets exceeded")
-    return ok
+    if failures:
+        print(f"FAIL — {len(failures)} of {len(benches)} budgets exceeded: {', '.join(failures)}")
+    else:
+        print(f"PASS — {len(benches)} of {len(benches)} budgets under limit")
+    return not failures
 
 
-def profile_top(label: str, fn: Callable[[], object], limit: int = 5) -> None:
+def profile_top(label: str, fn: Callable[[], object], limit: int = 6) -> None:
     profiler = cProfile.Profile()
     profiler.runcall(fn)
     rows = sorted(pstats.Stats(profiler).stats.items(), key=lambda item: item[1][3], reverse=True)
@@ -177,45 +265,83 @@ def profile_top(label: str, fn: Callable[[], object], limit: int = 5) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Benchmark helm's render and build_state paths.")
-    parser.add_argument("--iterations", type=int, default=ITERATIONS)
-    parser.add_argument("--warmup", type=int, default=WARMUP)
-    parser.add_argument(
-        "--profile",
-        action="store_true",
-        help="also print cProfile top 5 cumulative for one build_state and one 120x40 render",
+    parser = argparse.ArgumentParser(
+        description="Benchmark helm v2's render, view, parse and receipt."
     )
+    parser.add_argument("--profile", action="store_true", help="also profile the two slowest paths")
     args = parser.parse_args(argv)
 
-    with tempfile.TemporaryDirectory(prefix="helm-bench-") as tmp:
-        cfg, store = build_fixture(Path(tmp))
-        state = fake_state()
+    demo = demo_view(NOW)
+    stress = stress_view(NOW)
+    moves = receipt_moves(NOW)
 
-        def build() -> object:
-            return build_state(cfg, store, now=NOW)
+    with tempfile.TemporaryDirectory(prefix="helm-bench-") as tmp:
+        root = Path(tmp)
+        small, small_store = build_agenda(root / "small", 200)
+        large, large_store = build_agenda(root / "large", 1000)
 
         benches = [
-            Bench("render_screen 80x24", lambda: render_screen(state, 80, 24), RENDER_BUDGET_MS),
-            Bench("render_screen 120x40", lambda: render_screen(state, 120, 40), RENDER_BUDGET_MS),
-            Bench("render_help 80x24", lambda: render_help(state, 80, 24), RENDER_BUDGET_MS),
-            Bench("build_state", build, BUILD_BUDGET_MS),
+            Bench("render demo 80x24", lambda: render_view(demo, 80, 24), RENDER_BUDGET_MS),
+            Bench("render demo 120x40", lambda: render_view(demo, 120, 40), RENDER_BUDGET_MS),
+            Bench("render demo 60x18", lambda: render_view(demo, 60, 18), RENDER_BUDGET_MS),
+            Bench("render stress 80x24", lambda: render_view(stress, 80, 24), RENDER_BUDGET_MS),
+            Bench("render stress 120x40", lambda: render_view(stress, 120, 40), RENDER_BUDGET_MS),
+            Bench("render stress 60x18", lambda: render_view(stress, 60, 18), RENDER_BUDGET_MS),
+            Bench(
+                "Agenda.view 200 items",
+                lambda: small.view(now=NOW),
+                VIEW_SMALL_BUDGET_MS,
+                iterations=VIEW_ITERATIONS,
+                warmup=VIEW_WARMUP,
+            ),
+            Bench(
+                "Agenda.view 1000 items",
+                lambda: large.view(now=NOW),
+                VIEW_BUDGET_MS,
+                iterations=VIEW_ITERATIONS,
+                warmup=VIEW_WARMUP,
+            ),
+            Bench(
+                "parse_quick_add",
+                _parse_sampler(),
+                PARSE_BUDGET_US,
+                unit="µs",
+                scale=1000.0,
+                iterations=PARSE_CALLS,
+                warmup=200,
+            ),
+            Bench(
+                "receipt+sparkline 7dx100",
+                lambda: sparkline(build_receipt(moves, NOW)),
+                RECEIPT_BUDGET_MS,
+            ),
         ]
 
-        print(
-            f"fixture · {TASKS} tasks · {LESSONS} progress rows · {EVENTS} events"
-            f" · {NOTES} inbox files · weather cached"
+        note = (
+            f"fixtures · demo {len(demo.rows)} rows · stress {len(stress.rows)} rows"
+            f" / {len({tag for row in stress.rows for tag in row.tags})} tags"
+            f" · agenda 200 & 1000 items · receipt {RECEIPT_DAYS}d x {RECEIPT_MOVES_PER_DAY}"
         )
-        ok = run(benches, args.iterations, args.warmup)
+        ok = run(benches, note)
 
         if args.profile:
-            profile_top("build_state", build)
-            profile_top(
-                "render_screen 120x40",
-                lambda: render_screen(state, 120, 40),
-            )
+            profile_top("Agenda.view 1000 items", lambda: large.view(now=NOW))
+            profile_top("render_view stress 120x40", lambda: render_view(stress, 120, 40))
 
-        store.close()
+        small_store.close()
+        large_store.close()
     return 0 if ok else 1
+
+
+def _parse_sampler() -> Callable[[], object]:
+    """Cycle the examples so the parser never sees one cached case."""
+    counter = [0]
+
+    def sample() -> object:
+        counter[0] += 1
+        return parse_quick_add(PARSE_SAMPLES[counter[0] % len(PARSE_SAMPLES)], NOW)
+
+    return sample
 
 
 if __name__ == "__main__":
