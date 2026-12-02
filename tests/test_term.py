@@ -305,18 +305,18 @@ def test_safe_size_leaves_real_terminal_alone(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_min_constants() -> None:
-    assert (MIN_WIDTH, MIN_HEIGHT) == (80, 24)
+    assert (MIN_WIDTH, MIN_HEIGHT) == (60, 18)
 
 
 @pytest.mark.parametrize(
     ("width", "height", "expected"),
     [
-        (79, 24, True),
-        (80, 23, True),
-        (80, 24, False),
-        (79, 23, True),
-        (81, 24, False),
-        (80, 25, False),
+        (59, 18, True),
+        (60, 17, True),
+        (60, 18, False),
+        (59, 17, True),
+        (61, 18, False),
+        (60, 19, False),
         (120, 40, False),
         (20, 10, True),
     ],

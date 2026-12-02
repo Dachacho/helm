@@ -1,0 +1,24 @@
+  helm                                            Wed 2 Dec · 10:04 · 7° clear
+  ────────────────────────────────────────────────────────────────────────────
+
+  ▌ NOW
+  ▌ — nothing pending
+  ▌ press a to add a task · n to leave a note
+  ▌ no more commitments today · the day is yours
+
+  NEXT
+  — nothing queued
+
+  TODAY                                                               open day
+  — nothing on the agenda
+  no rain today
+
+  SLIPPING
+  — nothing stale
+
+  MOMENTUM
+  — lessons   0 commits this week   0 tasks done   0 days active
+
+
+
+  a add   n note   d done   r refresh   ? help   q quit        refreshed 10:04

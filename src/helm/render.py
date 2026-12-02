@@ -151,7 +151,7 @@ def clip(line: Text, width: int) -> Text:
 
 def age_text(seconds: int | None, p: Palette) -> Text:
     if seconds is None:
-        return Text("fresh", style=p.whisper)
+        return Text("absent", style=p.whisper)
     if seconds < 60:
         return Text("fresh", style=p.whisper)
     if seconds < 3600:
@@ -169,9 +169,12 @@ def span_text(minutes: int) -> str:
 def weather_text(state: State, p: Palette) -> Text:
     source = state.sources.get("weather", Source("weather"))
     if not source.ok or state.weather in {"—", "weather unavailable", ""}:
+        if not source.ok and source.age_seconds is None and not source.error:
+            return Text("weather —", style=p.whisper)
         return Text("weather unavailable", style=p.bad)
     temp, _, condition = state.weather.partition(" ")
-    out = Text(temp, style=p.warm_bold)
+    out = Text()
+    out.append(temp, style=p.warm_bold)
     if condition:
         out.append(f" {condition}", style=p.quiet)
     stale = source.age_seconds
@@ -192,7 +195,8 @@ def section_label(name: str, width: int, p: Palette, right: Text | None = None) 
 
 
 def keycap(key: str, label: str, p: Palette) -> Text:
-    out = Text(key, style=p.warm_bold)
+    out = Text()
+    out.append(key, style=p.warm_bold)
     out.append(f" {label}", style=p.quiet)
     return out
 
@@ -276,11 +280,11 @@ def hero_block(
     out: list[Text] = []
     for line in lines:
         body = fit_text(line, inner)
-        full = Text(BAR, style=p.warm_bold)
-        full.append(" ", style=p.style(bg=p.panel))
+        full = Text()
+        full.append(BAR, style=p.warm_bold)
+        full.append(" ", style=p.on_panel)
         full.append_text(body)
         full.stylize(p.on_panel)
-        full.stylize(p.warm_bold, 0, 1)
         out.append(full)
     return out
 
@@ -291,7 +295,7 @@ def next_block(state: State, width: int, p: Palette, limit: int = 2) -> list[Tex
         return []
     lines = [section_label("next", width, p)]
     for action in actions:
-        marker = Text("○ ", style=p.whisper)
+        marker = Text("○ ", style=p.quiet)
         title = Text(action.title, style=p.body)
         left = Text()
         left.append_text(marker)
@@ -305,7 +309,7 @@ def event_time(event: Event, state: State, p: Palette) -> Text:
     upcoming = state.next_event is not None and event.id == state.next_event.id
     past = event.end <= state.now
     if past:
-        return Text(f"{event.start:%H:%M}", style=p.style(p.faint))
+        return Text(f"{event.start:%H:%M}", style=p.quiet)
     return Text(f"{event.start:%H:%M}", style=p.warm if upcoming else p.body)
 
 
@@ -321,6 +325,10 @@ def today_block(state: State, width: int, p: Palette, limit: int = 3) -> list[Te
         right = Text("open day", style=p.whisper)
     lines = [section_label("today", width, p, right=right)]
     weather_ok = state.sources.get("weather", Source("weather")).ok
+    agenda = state.sources.get("agenda")
+    if agenda is not None and not agenda.ok:
+        lines.append(Text("agenda unavailable", style=p.bad))
+        return lines
 
     if not state.events:
         lines.append(Text("— nothing on the agenda", style=p.whisper))
@@ -328,15 +336,30 @@ def today_block(state: State, width: int, p: Palette, limit: int = 3) -> list[Te
             lines.append(Text(state.weather_detail, style=p.whisper))
         return lines
 
-    for event in state.events[:limit]:
+    events = state.events
+    if len(events) <= limit:
+        shown = events
+    else:
+        upcoming = next(
+            (index for index, event in enumerate(events) if event.end > state.now),
+            len(events),
+        )
+        if upcoming == len(events):
+            shown = events[-limit:]
+        else:
+            start = max(0, upcoming - 1) if limit > 1 else upcoming
+            shown = events[start : start + limit]
+
+    for event in shown:
         past = event.end <= state.now
         upcoming = state.next_event is not None and event.id == state.next_event.id
         marker = "▸ " if upcoming else "  "
-        left = Text(marker, style=p.warm_bold if upcoming else p.whisper)
+        left = Text()
+        left.append(marker, style=p.warm_bold if upcoming else p.whisper)
         left.append_text(event_time(event, state, p))
         left.append("  ", style=p.whisper)
-        left.append(event.title, style=p.style(p.faint) if past else p.body)
-        right = Text(f"{event.duration_min}m", style=p.whisper)
+        left.append(event.title, style=p.quiet if past else p.body)
+        right = Text(f"{event.duration_min}m", style=p.quiet)
         lines.append(row(left, right, width))
 
     summary = Text()
@@ -351,7 +374,7 @@ def today_block(state: State, width: int, p: Palette, limit: int = 3) -> list[Te
         summary.append("the rest of the day is open", style=p.whisper)
     if state.weather_detail and weather_ok and not state.weather_detail.startswith("run "):
         summary.append(" · ", style=p.whisper)
-        summary.append(state.weather_detail, style=p.whisper)
+        summary.append(state.weather_detail, style=p.quiet)
     lines.append(fit_text(summary, width))
     return lines
 
@@ -370,7 +393,8 @@ def day_strip(state: State, width: int, p: Palette) -> list[Text]:
     track = max(10, width - labels)
     total = (end_hour - start_hour) * 60
 
-    line = Text(f"{start_hour:02d}:00 ", style=p.whisper)
+    line = Text()
+    line.append(f"{start_hour:02d}:00 ", style=p.quiet)
     cells: list[tuple[str, str]] = []
     for index in range(track):
         minute = start_hour * 60 + (index + 0.5) * total / track
@@ -394,11 +418,12 @@ def day_strip(state: State, width: int, p: Palette) -> list[Text]:
     now_minute = state.now.hour * 60 + state.now.minute
     if start_hour * 60 <= now_minute <= end_hour * 60:
         now_cell = min(track - 1, max(0, int((now_minute - start_hour * 60) / total * track)))
-        cells[now_cell] = ("│", p.warm)
+        if cells[now_cell][0] == "─":
+            cells[now_cell] = ("│", p.strong)
 
     for char, style in cells:
         line.append(char, style=style)
-    line.append(f" {end_hour:02d}:00", style=p.whisper)
+    line.append(f" {end_hour:02d}:00", style=p.quiet)
     return [fit_text(line, width)]
 
 
@@ -417,9 +442,21 @@ def free_block(state: State, width: int, p: Palette, limit: int = 3) -> list[Tex
 
 
 def compact_slipping(state: State, width: int, p: Palette) -> Text:
-    if not state.rotting:
-        return fit_text(Text("· nothing stale", style=p.whisper), width)
-    line = Text("! ", style=p.warm_bold)
+    labels = {"tasks": "tasks", "learning": "progress", "inbox": "inbox"}
+    problems = [
+        labels[name] for name, source in state.sources.items() if not source.ok and name in labels
+    ]
+    head = Text()
+    head.append("SLIPPING  ", style=p.style(p.muted, bold=True))
+    if not state.rotting and not problems:
+        head.append("— nothing stale", style=p.whisper)
+        return fit_text(head, width)
+    line = head
+    line.append("! ", style=p.warm_bold)
+    if problems:
+        line.append(" · ".join(problems) + " unavailable", style=p.bad)
+        if state.rotting:
+            line.append("  ·  ", style=p.whisper)
     line.append(" · ".join(state.rotting), style=p.quiet)
     return fit_text(line, width)
 
@@ -429,42 +466,63 @@ def compact_momentum(state: State, width: int, p: Palette) -> Text:
     lessons = (
         (f"{m.lessons_done}/{m.lessons_total}", "lessons") if m.lessons_total else ("—", "lessons")
     )
+    day_label = "day" if m.days_active == 1 else "days"
     parts = [
         lessons,
         (str(m.commits_week), "commits"),
         (str(m.tasks_done), "tasks"),
-        (str(m.days_active), "days"),
+        (str(m.days_active), day_label),
     ]
-    line = Text("· ", style=p.whisper)
+    line = Text()
+    line.append("MOMENTUM  ", style=p.style(p.muted, bold=True))
     line.append_text(items_text(parts, p, sep="  "))
     return fit_text(line, width)
 
 
 def slipping_block(state: State, width: int, p: Palette) -> list[Text]:
     lines = [section_label("slipping", width, p)]
-    if not state.rotting:
+    labels = {
+        "tasks": "tasks",
+        "learning": "progress",
+        "inbox": "inbox",
+    }
+    problems = [
+        labels[name] for name, source in state.sources.items() if not source.ok and name in labels
+    ]
+    items = state.rotting
+    if not problems and not items:
         lines.append(Text("— nothing stale", style=p.whisper))
         return lines
-    line = Text("! ", style=p.warm_bold)
-    line.append(" · ".join(state.rotting), style=p.quiet)
+    line = Text()
+    line.append("! ", style=p.warm_bold)
+    if problems:
+        line.append(" · ".join(problems) + " unavailable", style=p.bad)
+        if items:
+            line.append("  ·  ", style=p.whisper)
+    line.append(" · ".join(items), style=p.quiet)
     lines.append(fit_text(line, width))
     return lines
 
 
 def momentum_block(state: State, width: int, p: Palette) -> list[Text]:
     m = state.momentum
-    if m.lessons_total:
+    learning_ok = state.sources.get("learning", Source("learning")).ok
+    commits_ok = state.sources.get("commits", Source("commits")).ok
+    tasks_ok = state.sources.get("tasks", Source("tasks")).ok
+    if m.lessons_total and learning_ok:
         lessons = (f"{m.lessons_done}/{m.lessons_total}", "lessons")
     else:
         lessons = ("—", "lessons")
-    day_label = "day active" if m.days_active == 1 else "days active"
+    compact = width < 72
+    day_label = "day" if compact else ("day active" if m.days_active == 1 else "days active")
     parts = [
         lessons,
-        (str(m.commits_week), "commits this week"),
-        (str(m.tasks_done), "tasks done"),
+        (str(m.commits_week) if commits_ok else "—", "commits" if compact else "commits this week"),
+        (str(m.tasks_done) if tasks_ok else "—", "tasks" if compact else "tasks done"),
         (str(m.days_active), day_label),
     ]
-    return [section_label("momentum", width, p), fit_text(items_text(parts, p), width)]
+    sep = "  " if compact else "   "
+    return [section_label("momentum", width, p), fit_text(items_text(parts, p, sep=sep), width)]
 
 
 def footer_block(
@@ -488,25 +546,30 @@ def footer_block(
     if hint:
         right = Text(hint, style=p.whisper)
     elif flash:
-        style = p.good if flash_kind == "ok" else p.bad
+        style = p.good if flash_kind == "ok" else (p.bad if flash_kind == "bad" else p.quiet)
         right = Text(flash, style=style)
     else:
         stamp = f"refreshed {refreshed_at:%H:%M}" if refreshed_at else ""
-        right = Text(stamp, style=p.whisper)
+        style = p.quiet
+        if refreshed_at and state.age != "fresh":
+            stamp = f"partial · {refreshed_at:%H:%M}"
+            style = p.bad
+        right = Text(stamp, style=style)
 
-    if width < 52:
+    if width < 44:
         keys = [("a", "add"), ("d", "done"), ("r", "refresh"), ("q", "quit")]
-        right = Text("")
+    left = Text()
+    for index, (key, name) in enumerate(keys):
+        if index:
+            left.append("   ", style=p.whisper)
+        left.append_text(keycap(key, name, p))
 
-    for sep in ("   ", "  "):
-        left = Text()
-        for index, (key, name) in enumerate(keys):
-            if index:
-                left.append(sep, style=p.whisper)
-            left.append_text(keycap(key, name, p))
-        if left.cell_len + 1 + right.cell_len <= width:
-            return row(left, right, width)
-    return row(left, Text(""), width)
+    budget = width - left.cell_len - 1
+    if budget >= 7:
+        return row(left, truncate_text(right, budget), width)
+    if left.cell_len <= width:
+        return row(left, Text(""), width)
+    return row(truncate_text(left, width), Text(""), width)
 
 
 # ---------------------------------------------------------------------------
@@ -529,10 +592,10 @@ def render_screen(
     height = max(1, height)
     content = max(1, width - PAD_X * 2)
 
-    if width < 52 or height < 16:
+    if width < 60 or height < 18:
         lines = [
             Text("helm", style=p.strong),
-            Text(f"needs 52×16 · this is {width}×{height}", style=p.quiet),
+            Text(f"needs 60×18 · this is {width}×{height}", style=p.quiet),
             Text("resize the window or press q", style=p.whisper),
         ]
     else:
@@ -545,7 +608,7 @@ def render_screen(
 
         lines = header_block(state, content, p)
         lines.append(blank(content))
-        lines.extend(hero_block(state, content, p, roomy, compact=tight))
+        lines.extend(hero_block(state, content, p, roomy))
         lines.extend([blank(content)] * gap)
 
         if wide:
@@ -568,21 +631,30 @@ def render_screen(
             lines.extend([blank(content)] * gap)
         else:
             next_lines = next_block(state, content, p, limit=next_limit)
+            if not next_lines and not tight:
+                empty_next = "— nothing after this" if state.do_now else "— nothing queued"
+                next_lines = [
+                    section_label("next", content, p),
+                    Text(empty_next, style=p.whisper),
+                ]
             if next_lines:
                 lines.extend(next_lines)
-                lines.append(blank(content))
+                if not tight:
+                    lines.append(blank(content))
             lines.extend(today_block(state, content, p, limit=event_limit))
             lines.extend([blank(content)] * gap)
 
         if roomy:
-            strip = day_strip(state, content, p)
-            if strip:
-                lines.extend(strip)
-                lines.extend([blank(content)] * gap)
-            open_windows = free_block(state, content, p)
-            if open_windows:
-                lines.extend(open_windows)
-                lines.extend([blank(content)] * gap)
+            if wide:
+                strip = day_strip(state, content, p)
+                if strip:
+                    lines.extend(strip)
+                    lines.extend([blank(content)] * gap)
+            if wide or height >= 40:
+                open_windows = free_block(state, content, p)
+                if open_windows:
+                    lines.extend(open_windows)
+                    lines.extend([blank(content)] * gap)
 
         if tight:
             lines.append(compact_slipping(state, content, p))

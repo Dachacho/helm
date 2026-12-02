@@ -91,20 +91,19 @@ def fake_state() -> State:
         do_now=Action(
             "job",
             "Check jobs — LinkedIn, jobs.ge",
-            "you apply daily · not done today",
+            "daily nudge · not done today",
             "job",
             15,
         ),
         then=[
             Action(
-                "lesson",
+                "lesson:0.2",
                 "Lesson 0.2 — matmul & broadcasting",
-                "next TinyGPT lesson",
+                "next TinyGPT lesson · fits before 14:00",
                 "lesson",
                 40,
             ),
-            Action("task:2", "Wire the weather pane", "task · next in line", "task", line=2),
-            Action("task:3", "Write the README demo", "task · next in line", "task", line=3),
+            Action("task:2", "Wire the weather pane", "next in line", "task", line=2),
         ],
         rotting=["tinygpt idle 4d", "1 inbox item > 7 days"],
         momentum=Momentum(

@@ -6,7 +6,7 @@ A terminal cockpit that answers three questions every morning:
 
 1. **What's today?** Events, time until the next commitment, weather.
 2. **What now?** One action, a reason, two next.
-3. **What's slipping?** Stalled learning, idle project, stale inbox.
+3. **What's slipping?** Stalled learning, stale inbox, too many open tasks.
 
 Plus four momentum numbers. One screen. No navigation.
 
@@ -16,29 +16,97 @@ Not a calendar app, job tracker, note editor, habit tracker, or metrics dashboar
 
 ## The screen
 
+Real output of `helm --demo --preview 80x24`:
+
 ```text
- helm                                    Wed 02 Dec · 10:04 · 3° overcast
- ──────────────────────────────────────────────────────────────────────
- ● NOW                                             15 min
-   Check jobs
-   you apply daily · not done today
+  helm                                         Wed 2 Dec · 10:04 · 3° overcast
+  ────────────────────────────────────────────────────────────────────────────
 
- ● NEXT
-   ○ TinyGPT lesson 3.3
-   ○ Wire the weather pane
+  ▌ NOW                                                                 d done
+  ▌ Check jobs — LinkedIn, jobs.ge
+  ▌ 15 min · daily nudge · not done today
+  ▌ 3h56 free before Dentist at 14:00
 
- ● TODAY
-   09:00  Standup                        30m
-   18:30  Dentist                        60m
-   no rain today · open until 18:30 · 1h48
+  NEXT
+  ○ Lesson 0.2 — matmul & broadcasting                                     40m
+  ○ Wire the weather pane
 
- ● SLIPPING
-   ! 1 inbox item > 7 days
+  TODAY                                                             next 14:00
+    09:00  Standup                                                         30m
+  ▸ 14:00  Dentist                                                         60m
+  3h56 free · until 14:00 · no rain today
 
- ● MOMENTUM
-   2/5 lessons      2 commits      0 tasks      1 day
+  SLIPPING
+  ! tinygpt idle 4d · 1 inbox item > 7 days
 
- d done   r refresh   q quit
+  MOMENTUM
+  8/32 lessons   14 commits this week   6 tasks done   12 days active
+
+  a add   n note   d done   r refresh   ? help   q quit        refreshed 10:04
+```
+
+### Sections
+
+**Header.** `helm` bold left. `Wed 2 Dec · 10:04` muted right, then ` · ` and the
+weather (`3° overcast`, temperature in accent, condition muted). A full-width
+`─` rule underneath. Weather older than two hours appends `· 3h old`.
+
+**NOW.** The only hero. One full-width row with an accent `▌` in the first
+column and a dim panel background, containing:
+
+- `NOW` in accent bold, with `d done` right-aligned when an action exists.
+- The action title, bold.
+- `15 min · you apply daily · not done today` — minutes in accent, reason muted.
+- A day-context line in muted: `3h56 free before Dentist at 14:00`, or
+  `Standup until 09:30`, or `no more commitments today · the day is yours`.
+
+Empty state: `— nothing pending` and `press a to add a task · n to leave a note`.
+
+**NEXT.** Up to two actions after NOW (`○ title` with trailing minutes), which
+is what `build_state` supplies. The renderer accepts up to three rows (the
+`--demo` fixture fills two) and one row below 24 terminal rows. When empty it
+shows `— nothing queued` (nothing to do) or `— nothing after this` (the current
+item is the last one), unless the layout is too tight to spare the rows.
+
+**TODAY.** A window around the next commitment, not the first N of the day: `1` event below 24 rows, `2` at 80×24, `5` at 34+ rows. Format:
+`HH:MM  Title` with duration right-aligned. The next event is prefixed `▸` and
+its time is accent; past events are muted. The right side of the label is
+`next 14:00`, `● Standup until 09:30` for an ongoing event, or `open day`.
+A summary line follows: free time, the next start, and the rain detail when
+weather is available. Empty state: `— nothing on the agenda`.
+
+**SLIPPING.** `!` in accent, then up to three strings joined by ` · `. Empty
+state: `— nothing stale`.
+
+**MOMENTUM.** Four `value label` pairs, three spaces apart:
+`8/32 lessons   14 commits this week   6 tasks done   12 days active`.
+`lessons` shows `—` when `PROGRESS.md` has no rows. `day active` is singular
+at one.
+
+**Day strip** (34+ rows and 96+ cols). A one-line map from 08:00 to 22:00,
+widened to cover any event outside that range. `▓` accent for upcoming/ongoing
+events, `▓` faint for finished ones, `│` bright for now (only on a free cell,
+so it never hides an event), `─` faint elsewhere. Hidden when there are no
+events.
+
+**FREE** (34+ rows, and either 96+ cols or 40+ rows). Open windows of at least
+15 minutes from now until `day.end` (default 23:00), events removed. Max three
+rows:
+`10:04 → 14:00` left, span right in accent. Header right shows the last end
+time.
+
+**Footer.** `a add   n note   d done   r refresh   ? help   q quit`, key letters
+in accent bold, labels muted. Right side is `refreshed HH:MM`, `partial · HH:MM`
+when any source is unavailable, a flash message, or a hint. When the terminal is
+34+ rows tall, a second `─` rule separates the footer from the body.
+
+**Too small.** Below 60×18 the layout is abandoned for a short notice. It starts
+with:
+
+```text
+  helm
+  needs 60×18 · this is 50×16
+  resize the window or press q
 ```
 
 ---
@@ -46,45 +114,138 @@ Not a calendar app, job tracker, note editor, habit tracker, or metrics dashboar
 ## Data flow
 
 ```text
-sources → flow.build_state() → State → app.py
+sources → flow.build_state() → State → render.render_screen() → app.py
 ```
 
-The UI never reads files, runs git, or touches the network. `app.py` renders a `State` and handles `d` / `r` / `q`.
+- `flow.py` reads the sources, scores candidates, and returns a `State`. Each
+  source is parsed by a small function that takes a path and returns data
+  (`parse_tasks`, `parse_progress`, `inbox_stats`, `git_commits`).
+- `render.py` is pure: `State + (width, height) → Rich Text`. No file reads, no
+  network, no widgets. `render_help()` draws the `?` screen the same way.
+  Tests render it headlessly at fixed sizes.
+- `app.py` is the Textual shell. It paints `render_screen` / `render_help`,
+  handles keys and the inline prompt, and owns the refresh timers. The initial
+  `State` is built before the app starts, so first paint is immediate.
+- `store.py` owns SQLite: `events`, `completions`, `opens`, `cache`.
+
+The weather fetch is the only network call. It runs in a worker thread
+(`asyncio.to_thread`) when the cache is missing or older than 30 minutes, then
+patches the `State` and repaints. Refreshes also rebuild the `State` off the UI
+thread with their own SQLite connection. The UI thread never waits on I/O.
 
 ---
 
 ## Sources
 
-| Source | Path / origin | Notes |
+| Source | Path / origin | Age |
 |---|---|---|
-| Events | SQLite `events` (`store.py`) | local agenda |
-| Tasks | `tasks.md` | `- [ ]` lines |
-| Learning | `PROGRESS.md` | next unchecked lesson |
-| Inbox | `inbox/` | file count + oldest age |
-| Commits | `git log --since=7.days` | repo containing `tasks.md` |
-| Weather | Open-Meteo, cached | `helm weather` |
-| Days active | SQLite `opens` | one row per day |
+| Events | SQLite `events` (`store.py`) | always fresh |
+| Tasks | `tasks.md`, `- [ ]` / `- [x]` lines | file mtime |
+| Learning | `PROGRESS.md`, `\| [x] \| 0.2 \| title \|` rows | file mtime |
+| Inbox | `inbox/`, recursive file count + oldest mtime | oldest file age |
+| Commits | `git log --since=7.days` in `tasks.md`'s directory | read now, `unavailable` outside a repo |
+| Weather | Open-Meteo, cached in SQLite | cache age |
+| Days active | SQLite `opens`, one row per day | — |
 
-All paths are configurable in `~/.config/helm/config.toml`. Absolute paths make `helm` work from any directory.
+Age formatting: `< 60s` → `fresh`, then `Nm old`, `Nh old`, `Nd old`.
+
+Every source is wrapped in its own `try` in `build_state`. A failure marks that
+source `ok=False` (with an error string when an exception was caught), contributes
+empty data, and never raises. `?` lists each source with its age or its error;
+`helm doctor` prints the same health without opening the TUI.
+
+All paths are configurable in `~/.config/helm/config.toml`. Relative paths
+resolve from the current working directory; `helm init` writes absolute paths
+derived from the directory it was run in.
 
 ---
 
 ## Ranker (deterministic, v0)
 
-| Signal | Points |
+| Candidate | Score |
 |---|---:|
 | daily job nudge, not done today | +60 |
-| task, first in line | +50, −5 per position |
+| task at open position *n* | 50 − 5 × min(*n*, 5) |
 | next learning lesson | +40 |
-| task age > 7 days | +10 |
+| next lesson, ≥ 40 free minutes before the next event | +20 |
 
+- Task scores are therefore `50, 45, 40, 35, 30, 25`, then `25` for every later
+  open task. Only open tasks take a position; done tasks are skipped.
+- The free window runs from now — or from the end of the current event — to the
+  next event's start. No next event means no bonus.
 - **Do now** = highest score.
-- **Next** = the following two.
-- **Slipping** = learning tracker idle > 3 days, inbox items > 7 days, > 8 open tasks.
-- Ties break by action ID.
-- The reason string must name the winning signal.
+- **Next** = the following two actions in rank order.
+- Ties break by action ID, ascending (`job` < `lesson:0.2` < `task:7`). A
+  boosted lesson at 60 therefore loses to the job nudge at 60.
+- Reason strings are fixed per kind: `daily nudge · not done today`,
+  `next in line`, `next TinyGPT lesson`, and
+  `next TinyGPT lesson · fits before 14:00` for the bonus case.
+
+**Slipping** is separate from the score:
+
+| Signal | Threshold | Text |
+|---|---|---|
+| learning idle | `PROGRESS.md` untouched ≥ 3 days | `tinygpt idle 4d` |
+| stale inbox | oldest item ≥ 7 days | `1 inbox item > 7 days` |
+| task pile-up | ≥ 8 open tasks | `11 open tasks` |
+
+Capped at three entries.
 
 No LLM in v0. If the decision can't be explained, the ranker is wrong.
+
+---
+
+## Interaction
+
+Single keys, no chords, no mouse.
+
+| Key | Behaviour |
+|---|---|
+| `a` | Open the inline prompt, labelled `+ task`; `enter` appends `- [ ] …` to `tasks.md` |
+| `n` | Open the inline prompt, labelled `+ note`; `enter` writes `inbox/YYYY-MM-DD-HHMMSS.md` |
+| `d` | Complete the NOW action (see below) |
+| `r` | Rebuild the `State` from every source |
+| `?` | Toggle help; any key closes it |
+| `q` | Quit |
+| `esc` | Cancel the inline prompt |
+
+The prompt is a row at the bottom of the screen with a label, an `Input`, and
+the hint `enter saves · esc cancels`. Empty input is a no-op. While the prompt
+is open, the global keys are suspended; only `enter` and `esc` are handled.
+
+`d` acts on NOW only:
+
+- **job** → writes a `completions` row for today; the nudge returns tomorrow.
+- **task** → ticks `[x]` on that exact line of `tasks.md`, falling back to a
+  title match if the line moved.
+- **lesson** → ticks the matching row in `PROGRESS.md` by lesson number.
+
+After any completion the app rebuilds the `State`, so the next item moves into
+NOW, and shows a footer confirmation for four seconds (`✓ task done`,
+`✓ jobs checked`, `✓ lesson done`). A failure shows `not found` in danger
+colour.
+
+Timers: the clock and free window update every 15 seconds; a full source
+rebuild runs every `refresh.seconds` (default 300, clamped to at least 60). A
+date change during the tick triggers a rebuild. Resize repaints at the new size.
+
+---
+
+## Layout and resize
+
+- Outer padding: 2 columns. Content width is `width − 4`.
+- Minimum drawable canvas: **60×18**. Below it, the replacement screen is drawn.
+- **80×24** is the reference size: one column, two NEXT rows, two events,
+  full footer.
+- **120×40** is the reference large size: two columns, two NEXT rows, up to
+  five events, day strip, free windows, framed footer.
+- Two columns when content width is ≥ 92 (terminal ≥ 96): NEXT on the left
+  (~52%), TODAY on the right, gutter 4. Otherwise stacked, NEXT above TODAY.
+- Roomy at 34+ rows: blank line inside the hero, day strip and FREE when there
+  is width, bottom rule. Gap between blocks becomes 2 rows at 38+.
+- Tight below 24 rows: one NEXT row, one event, no gap between NEXT and TODAY,
+  and SLIPPING / MOMENTUM collapse to one line each with their labels inline.
+- No horizontal scrolling. Text truncates with an ellipsis.
 
 ---
 
@@ -92,9 +253,9 @@ No LLM in v0. If the decision can't be explained, the ranker is wrong.
 
 An agenda, not a calendar app.
 
-- Event: title, date, start, duration, optional note.
-- Today: next events + time until the next commitment.
-- Add / delete via CLI and TUI.
+- Event: title, date, start, duration.
+- Today: next events, the current event, free time until the next commitment.
+- Add / delete via CLI (`helm cal add/list/rm`).
 - No recurrence, invites, attendees, time zones, month/week views.
 
 Storage: one SQLite table, local time ISO strings. See `store.py`.
@@ -104,6 +265,9 @@ helm cal add "Dentist" --at "14:00" --for 60
 helm cal list
 helm cal rm <id>
 ```
+
+`--at` accepts `HH:MM` (today) or `YYYY-MM-DD HH:MM`. `--for` defaults to 30.
+`cal list` shows today only, with the ID needed for `rm`.
 
 Sync later, not now: `helm export --ics` (v1), read-only ICS import (v1.1).
 
@@ -115,10 +279,10 @@ Four positive numbers, no streaks, no guilt:
 
 | Metric | Source |
 |---|---|
-| lessons done | `PROGRESS.md` |
-| commits this week | `git log` |
-| tasks done | `tasks.md` |
-| days active | SQLite `opens` |
+| lessons done / total | `PROGRESS.md` row count |
+| commits this week | `git log --since=7.days` |
+| tasks done | `- [x]` lines in `tasks.md` |
+| days active | count of rows in SQLite `opens` |
 
 If a metric starts feeling like guilt, delete it.
 
@@ -139,11 +303,13 @@ The model may have an opinion. It may not have facts you didn't give it.
 
 ## Performance
 
-- Cache-first: paint from local data, fetch nothing on the UI thread.
+- Cache-first: the `State` is built before the TUI starts, so first paint does
+  not wait on a source. Weather is served from SQLite and refreshed in the
+  background.
 - First paint target < 150 ms.
-- Per-module timeout; one failing source never crashes the app.
-- Idle ~0% CPU, < 80 MB RAM.
-- On-demand process, not a daemon.
+- One failing source never crashes the app; each is contained.
+- Git is read with a 2-second timeout; HTTP with a 5-second timeout.
+- Idle ~0% CPU, < 80 MB RAM. On-demand process, not a daemon.
 
 ---
 
@@ -152,23 +318,32 @@ The model may have an opinion. It may not have facts you didn't give it.
 - Near-black background, one warm accent, everything else grayscale.
 - No boxes inside boxes. Thin rules and whitespace.
 - Align columns. Dim metadata, bold content.
-- Design every empty state (`— nothing today`).
+- Design every empty state (`— nothing today`, `— nothing stale`).
 - No animations, no spinners. Data swaps in place.
-- Keyboard-first: `d` done, `r` refresh, `q` quit.
+- Keyboard-first: `a` add, `n` note, `d` done, `r` refresh, `?` help, `q` quit.
 
-Palette: bg `#0B0C0E`, panel `#14171C`, text `#E8E8E3`, muted `#A7ACB5`, faint `#4A4F57`, accent `#E5B567`.
+Palette: bg `#0B0C0E`, panel `#14171C`, text `#E8E8E3`, muted `#9A9FA8`,
+faint `#4A4F57`, accent `#E5B567`, danger `#E06C75`, success `#8FBF7F`.
+`NO_COLOR` (or a non-colour terminal) switches to a mono palette with the same
+layout. Live metadata uses `muted`; `faint` is reserved for rules and decoration.
 
 ---
 
 ## Scope
 
-**v0:** the screen above, real sources, ranker, `d`/`r`, local agenda, weather cache.
+**v0 (shipped):** the screen above, real sources, deterministic ranker, `a`/`n`/`d`/`r`/`?`/`q`,
+inline prompt, local agenda, weather cache + background refresh, day strip and
+free windows at large sizes, `helm now` / `--brief`, `--preview`, `--demo`,
+`--no-color`, `--dump-state`, `helm doctor`, `helm init`, tests for `flow.py`.
 
-**v1:** evening review, `helm now`, 10:00 `launchd` notification, command palette, AI synthesizer via OpenCode CLI, optional phone brief, ICS export.
+**v1:** evening review, 10:00 `launchd` notification, command palette, AI
+synthesizer via OpenCode CLI, optional phone brief, ICS export.
 
-**Never:** note editor, planner with projects/tags/priorities, habit streaks, 20-metric dashboard, accounts, sync, plugins, native/web/mobile app.
+**Never:** note editor, planner with projects/tags/priorities, habit streaks,
+20-metric dashboard, accounts, sync, plugins, native/web/mobile app.
 
-Every feature must pass: *does this help me decide what to do next, this morning, in under 10 seconds?*
+Every feature must pass: *does this help me decide what to do next, this
+morning, in under 10 seconds?*
 
 ---
 
@@ -176,6 +351,10 @@ Every feature must pass: *does this help me decide what to do next, this morning
 
 - `helm --dump-state` prints valid JSON.
 - `helm` renders at 80×24 and 120×40.
-- `q` quits, `r` refreshes, `d` completes the current action.
-- No blocking I/O in `app.py`.
-- The "do now" decision is explainable.
+- `helm --demo --preview 60x18` shows a complete screen, not a broken one.
+- `q` quits, `r` refreshes, `d` completes the current action and the queue
+  moves up.
+- `a` and `n` write to the right files; `enter` saves, `esc` cancels.
+- `?` shows every source with a real age or error.
+- No blocking network I/O in `app.py`.
+- The "do now" decision is explainable from the score table.

@@ -1,0 +1,20 @@
+  helm                     Wed 2 Dec · 10:04 · 3° overcast
+  ────────────────────────────────────────────────────────
+
+  ▌ NOW                                             d done
+  ▌ Check jobs — LinkedIn, jobs.ge
+  ▌ 15 min · daily nudge · not done today
+  ▌ 3h56 free before Dentist at 14:00
+
+  NEXT
+  ○ Lesson 0.2 — matmul & broadcasting                 40m
+  TODAY                                         next 14:00
+  ▸ 14:00  Dentist                                     60m
+  3h56 free · until 14:00 · no rain today
+
+  SLIPPING  ! tinygpt idle 4d · 1 inbox item > 7 days
+  MOMENTUM  8/32 lessons  14 commits  6 tasks  12 days
+
+
+
+  a add   n note   d done   r refresh   ? help   q quit

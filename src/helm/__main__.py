@@ -8,13 +8,12 @@ from pathlib import Path
 
 from rich.console import Console
 
-from .app import HelmApp
 from .config import Config, load_config
 from .flow import build_state, fetch_weather
-from .render import DARK, MONO, render_screen
 from .state import State, fake_state
 from .store import Store
 from .term import color_mode, is_tty
+from .textutil import humanize_age
 
 
 def parse_when(value: str) -> datetime:
@@ -42,46 +41,78 @@ def parse_size(value: str) -> tuple[int, int]:
         raise SystemExit(f"bad size: {value!r} (use WxH, e.g. 80x24)")
 
 
+#: Flags that describe the run, not the command. Accepted before or after a subcommand,
+#: so `helm now --demo` and `helm --demo now` mean the same thing.
+GLOBAL_FLAGS: tuple[tuple[str, dict[str, object]], ...] = (
+    (
+        "--dump-state",
+        {"action": "store_true", "dest": "dump_state", "help": "print State as JSON"},
+    ),
+    ("--demo", {"action": "store_true", "dest": "demo", "help": "run with sample data"}),
+    (
+        "--preview",
+        {"metavar": "WxH", "dest": "preview", "help": "print the screen at a fixed size"},
+    ),
+    (
+        "--no-color",
+        {"action": "store_true", "dest": "no_color", "help": "plain text, no accent colour"},
+    ),
+    ("--brief", {"action": "store_true", "dest": "brief", "help": "one line for the shell prompt"}),
+)
+
+
+def _add_global_flags(parser: argparse.ArgumentParser, *, inherit: bool = False) -> None:
+    """Add the run flags. Subparsers use SUPPRESS so they never clobber the outer value."""
+    for flags, kwargs in GLOBAL_FLAGS:
+        extra = {"default": argparse.SUPPRESS} if inherit else {}
+        parser.add_argument(flags, **{**kwargs, **extra})
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="helm",
         description="A terminal cockpit for the day: now, next, today.",
     )
     parser.add_argument("--version", action="version", version="helm 0.2.0")
-    parser.add_argument("--dump-state", action="store_true", help="print State as JSON")
-    parser.add_argument("--demo", action="store_true", help="run with sample data")
-    parser.add_argument("--preview", metavar="WxH", help="print the screen at a fixed size")
-    parser.add_argument("--no-color", action="store_true", help="plain text, no accent colour")
-    parser.add_argument("--brief", action="store_true", help="one line for the shell prompt")
+    _add_global_flags(parser)
     sub = parser.add_subparsers(dest="cmd")
 
-    sub.add_parser("now", help="one-line answer for mid-day")
+    trailing = argparse.ArgumentParser(add_help=False)
+    _add_global_flags(trailing, inherit=True)
 
-    cal = sub.add_parser("cal", help="local agenda")
+    def command(
+        container: argparse._SubParsersAction, name: str, **kwargs: object
+    ) -> argparse.ArgumentParser:
+        return container.add_parser(name, parents=[trailing], **kwargs)
+
+    command(sub, "now", help="one-line answer for mid-day")
+
+    cal = command(sub, "cal", help="local agenda")
     cal_sub = cal.add_subparsers(dest="cal_cmd")
-    add = cal_sub.add_parser("add")
+    add = command(cal_sub, "add")
     add.add_argument("title")
     add.add_argument("--at", required=True)
     add.add_argument("--for", dest="duration", type=int, default=30)
-    cal_sub.add_parser("list")
-    rm = cal_sub.add_parser("rm")
+    list_parser = command(cal_sub, "list")
+    list_parser.add_argument("--today", action="store_true", help="today only (the default)")
+    rm = command(cal_sub, "rm")
     rm.add_argument("id")
 
-    sub.add_parser("weather", help="fetch and cache the weather")
+    command(sub, "weather", help="fetch and cache the weather")
 
-    task = sub.add_parser("task", help="tasks.md")
+    task = command(sub, "task", help="tasks.md")
     task_sub = task.add_subparsers(dest="task_cmd")
-    task_add = task_sub.add_parser("add")
+    task_add = command(task_sub, "add")
     task_add.add_argument("title")
-    task_sub.add_parser("list")
+    command(task_sub, "list")
 
-    note = sub.add_parser("note", help="write to the inbox")
-    note.add_argument("text")
+    note = command(sub, "note", help="write to the inbox")
+    note.add_argument("note", metavar="text", help="the note to write")
 
-    init = sub.add_parser("init", help="write a config with absolute paths")
+    init = command(sub, "init", help="write a config with absolute paths")
     init.add_argument("--force", action="store_true", help="overwrite an existing config")
 
-    sub.add_parser("doctor", help="show where every source comes from")
+    command(sub, "doctor", help="show where every source comes from")
 
     return parser
 
@@ -89,7 +120,8 @@ def build_parser() -> argparse.ArgumentParser:
 def _open(argv: list[str] | None) -> tuple[argparse.Namespace, Config, Store]:
     args = build_parser().parse_args(argv)
     cfg = load_config()
-    store = Store(cfg.db_path)
+    # Demo mode must never touch the real database or source files.
+    store = Store(Path(":memory:")) if args.demo else Store(cfg.db_path)
     return args, cfg, store
 
 
@@ -161,7 +193,15 @@ def main(argv: list[str] | None = None) -> None:
         store.close()
         return
 
-    tui = HelmApp(get_state(), cfg, store)
+    from .app import HelmApp
+    from .render import MONO
+
+    if args.demo:
+        tui = HelmApp(get_state(), None, None)
+    else:
+        tui = HelmApp(get_state(), cfg, store)
+    if args.no_color:
+        tui.palette = MONO
     tui.run()
 
 
@@ -179,6 +219,8 @@ def _brief_line(state: State) -> str:
 
 
 def _preview(args: argparse.Namespace, state: State) -> None:
+    from .render import DARK, MONO, render_screen
+
     width, height = parse_size(args.preview)
     palette = MONO if args.no_color or color_mode().value == "none" else DARK
     console = Console(width=width, height=height, color_system=None if palette is MONO else "auto")
@@ -261,7 +303,7 @@ def _doctor(cfg: Config, state: State) -> None:
             print(f"{name:<10} unknown")
             continue
         if source.ok:
-            age = "fresh" if source.age_seconds in (None, 0) else f"{source.age_seconds}s old"
+            age = "fresh" if source.age_seconds in (None, 0) else humanize_age(source.age_seconds)
             print(f"{name:<10} ok · {age}")
         else:
             print(f"{name:<10} unavailable · {source.error or 'error'}")

@@ -10,26 +10,37 @@ Project instructions for coding agents working on **helm** — a terminal cockpi
 python3 -m venv .venv
 .venv/bin/pip install -e .
 .venv/bin/helm                  # run the TUI
+.venv/bin/helm now              # one-line answer, script-friendly
 .venv/bin/helm --dump-state     # print the real State as JSON
+.venv/bin/helm --demo --preview 80x24   # render a frame without a terminal
+.venv/bin/helm doctor           # where every source comes from
 .venv/bin/helm cal list --today
 .venv/bin/helm weather
 ```
 
-No test suite yet. Add `pytest` tests for `flow.py` before changing ranking logic.
+Tests: `PYTHONPATH=src .venv/bin/python -m pytest -q`. Dev tools are `pytest` and `ruff`
+(not runtime dependencies). Add or update tests for `flow.py` before changing ranking logic.
 
 ## Architecture
 
 ```text
 src/helm/
-├── __main__.py   CLI: run, dump-state, cal, task, note, weather
-├── app.py        Textual UI. Renders State. No I/O.
+├── __main__.py   CLI: run, dump-state, now, cal, task, note, weather, init, doctor
+├── app.py        Textual shell: keys, inline prompt, timers, workers
+├── render.py     pure State + (width, height) -> Rich Text
+├── theme.tcss    screen, prompt row, palette
 ├── config.py     ~/.config/helm/config.toml
 ├── flow.py       sources + deterministic ranker -> State
-├── state.py      dataclasses: Event, Action, Momentum, State
-└── store.py      SQLite: events, completions, opens, cache
+├── state.py      dataclasses: Event, Action, Momentum, Source, State
+├── store.py      SQLite: events, completions, opens, cache
+├── term.py       TTY/colour/unicode/size detection
+├── textutil.py   display-width safe truncate/pad/age helpers
+└── modules/      a tiny Module protocol reserved for future sources
 ```
 
-Data flow: **sources → `flow.build_state()` → `State` → `app.py`**. The UI must never read files or the network directly.
+Data flow: **sources → `flow.build_state()` → `State` → `render.render_screen()` → `app.py`**.
+The UI must never read files or the network directly. Initial state is built before the
+app starts; `r` and the 300s timer rebuild it in a worker thread.
 
 ## Research context
 
@@ -50,17 +61,18 @@ It is **private**. Never copy it into the repo or publish it. If `research/` is 
 1. Read `docs/SPEC.md` and the research above if present.
 2. Pick one unchecked item from `docs/ROADMAP.md`.
 3. State the hypothesis and the files you will touch.
-4. Make the smallest change. Run `helm --dump-state` and the TUI at 80×24.
+4. Make the smallest change. Run `helm --dump-state`, the TUI at 80×24, and
+   `helm --demo --preview 120x40`; run `pytest` and `ruff check`.
 5. Commit one behaviour per commit. Update `SPEC.md` and `ROADMAP.md` if behaviour changes.
 
 Do not start more than one roadmap item per session. If a change needs a new dependency, stop and ask.
 
 ## Rules
 
-1. **The UI never blocks.** `app.py` only renders a `State`. No file reads, no HTTP, no subprocess in the UI thread.
+1. **The UI never blocks.** `app.py` renders a `State` and never reads files, HTTP, or subprocesses. Refreshes and weather run in worker threads with their own SQLite connection.
 2. **No new dependencies** unless the stdlib can't do it. Current: `textual`, `httpx`.
 3. **One screen.** Do not add tabs, pages, navigation, or settings screens.
-4. **Deterministic ranker.** No LLM in v0. Scores must be explainable from the data.
+4. **Deterministic ranker.** No LLM in v0. Job +60, tasks 50 − 5 × position, lesson +40, +20 when a 40m lesson fits before the next event. Ties by action id. Scores must be explainable from the data.
 5. **Every source shows age.** Never fake freshness. If a source fails, show it as unavailable and keep the app alive.
 6. **No job tracker, note editor, habit streaks, or 20-metric dashboards.**
 7. **Plain text is the interface.** Tasks and notes live in markdown files, not a proprietary DB. Events are the only SQLite-owned data.
@@ -80,7 +92,8 @@ Do not start more than one roadmap item per session. If a change needs a new dep
 A change is done when:
 
 - `.venv/bin/helm --dump-state` prints valid JSON
-- `.venv/bin/helm` renders at 80×24 and 120×40
+- `.venv/bin/helm` renders at 80×24 and 120×40; nothing overflows at 60×18
+- `helm --demo --preview 60x18` is complete, not a truncated frame
 - `q` quits, `r` refreshes, `d` completes the current action
 - No blocking I/O in `app.py`
 - The decision ("do now") is still explainable

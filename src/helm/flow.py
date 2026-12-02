@@ -7,8 +7,6 @@ from datetime import date, datetime
 from datetime import time as dtime
 from pathlib import Path
 
-import httpx
-
 from .config import Config
 from .state import Action, Event, Momentum, Source, State
 from .store import Store
@@ -65,6 +63,7 @@ class InboxStats:
     count: int
     oldest_days: int
     newest_age_seconds: int | None
+    oldest_age_seconds: int | None = None
 
 
 @dataclass
@@ -85,7 +84,9 @@ def parse_tasks(path: Path) -> list[Task]:
     for index, line in enumerate(path.read_text(encoding="utf-8").splitlines()):
         match = TASK_RE.match(line)
         if match:
-            tasks.append(Task(index, match.group(2).strip(), match.group(1).lower() == "x"))
+            title = match.group(2).strip()
+            if title:
+                tasks.append(Task(index, title, match.group(1).lower() == "x"))
     return tasks
 
 
@@ -173,7 +174,11 @@ def parse_progress(path: Path) -> Progress:
 def inbox_stats(path: Path) -> InboxStats:
     if not path.exists():
         return InboxStats(0, 0, None)
-    files = [item for item in path.rglob("*") if item.is_file() and not item.name.startswith(".")]
+    files = [
+        item
+        for item in path.rglob("*")
+        if item.is_file() and not any(part.startswith(".") for part in item.relative_to(path).parts)
+    ]
     if not files:
         return InboxStats(0, 0, None)
     now = datetime.now()
@@ -182,10 +187,12 @@ def inbox_stats(path: Path) -> InboxStats:
         count=len(files),
         oldest_days=int(max(ages) // 86_400),
         newest_age_seconds=int(min(ages)),
+        oldest_age_seconds=int(max(ages)),
     )
 
 
-def git_commits(path: Path, days: int = 7) -> int:
+def git_commits(path: Path, days: int = 7) -> int | None:
+    """Commits in the window, or None when this is not a readable git repo."""
     try:
         result = subprocess.run(
             ["git", "-C", str(path), "log", f"--since={days}.days", "--oneline"],
@@ -195,12 +202,16 @@ def git_commits(path: Path, days: int = 7) -> int:
             check=False,
         )
     except Exception:  # noqa: BLE001
-        return 0
+        return None
+    if result.returncode != 0:
+        return None
     return len([line for line in result.stdout.splitlines() if line.strip()])
 
 
 def fetch_weather(cfg: Config) -> tuple[str, str]:
     """Fetch current conditions. Never raises; returns a usable failure string."""
+    import httpx
+
     params = {
         "latitude": cfg.latitude,
         "longitude": cfg.longitude,
@@ -284,6 +295,8 @@ def free_blocks(
     for event in sorted(events, key=lambda item: item.start):
         if event.end <= now:
             continue
+        if event.start > day_end:
+            break
         start = max(event.start, now)
         if start > cursor:
             minutes = int((start - cursor).total_seconds() // 60)
@@ -311,6 +324,10 @@ def build_state(cfg: Config, store: Store, now: datetime | None = None) -> State
     try:
         events = store.events_for_day(today)
         sources["agenda"] = Source("agenda", age_seconds=0)
+        try:
+            store.record_open(today)
+        except Exception:  # noqa: BLE001, S110 - an unrecorded open must not break the screen
+            pass
     except Exception as exc:  # noqa: BLE001  # pragma: no cover - defensive
         events = []
         failures.append("agenda")
@@ -319,7 +336,7 @@ def build_state(cfg: Config, store: Store, now: datetime | None = None) -> State
     try:
         tasks = parse_tasks(cfg.tasks_path)
         age = _age_seconds(cfg.tasks_path)
-        sources["tasks"] = Source("tasks", age_seconds=age, ok=cfg.tasks_path.exists())
+        sources["tasks"] = Source("tasks", age_seconds=age)
     except Exception as exc:  # noqa: BLE001  # pragma: no cover - defensive
         tasks = []
         failures.append("tasks")
@@ -328,9 +345,7 @@ def build_state(cfg: Config, store: Store, now: datetime | None = None) -> State
     try:
         progress = parse_progress(cfg.progress_path)
         progress_age = _age_seconds(cfg.progress_path)
-        sources["learning"] = Source(
-            "learning", age_seconds=progress_age, ok=cfg.progress_path.exists()
-        )
+        sources["learning"] = Source("learning", age_seconds=progress_age)
     except Exception as exc:  # noqa: BLE001  # pragma: no cover - defensive
         progress = Progress(0, 0, None, None, None)
         failures.append("learning")
@@ -338,14 +353,20 @@ def build_state(cfg: Config, store: Store, now: datetime | None = None) -> State
 
     try:
         inbox = inbox_stats(cfg.inbox_path)
-        sources["inbox"] = Source("inbox", age_seconds=inbox.newest_age_seconds)
+        sources["inbox"] = Source("inbox", age_seconds=inbox.oldest_age_seconds)
     except Exception as exc:  # noqa: BLE001  # pragma: no cover - defensive
         inbox = InboxStats(0, 0, None)
         sources["inbox"] = Source("inbox", ok=False, error=str(exc))
 
     try:
-        commits = git_commits(cfg.tasks_path.parent)
-        sources["commits"] = Source("commits", age_seconds=0)
+        raw_commits = git_commits(cfg.tasks_path.parent)
+        commits = raw_commits or 0
+        sources["commits"] = Source(
+            "commits",
+            ok=raw_commits is not None,
+            age_seconds=0 if raw_commits is not None else None,
+            error=None if raw_commits is not None else "not a git repo",
+        )
     except Exception as exc:  # noqa: BLE001  # pragma: no cover - defensive
         commits = 0
         sources["commits"] = Source("commits", ok=False, error=str(exc))
@@ -436,11 +457,6 @@ def build_state(cfg: Config, store: Store, now: datetime | None = None) -> State
         error=None if weather != "weather unavailable" else "weather unavailable",
     )
 
-    try:
-        store.record_open(today)
-    except Exception:  # noqa: BLE001, S110  # pragma: no cover - defensive
-        pass
-
     return State(
         now=now,
         events=events,
@@ -450,7 +466,9 @@ def build_state(cfg: Config, store: Store, now: datetime | None = None) -> State
         momentum=momentum,
         weather=weather,
         weather_detail=weather_detail,
-        age="fresh" if not failures else "partial",
+        age="fresh"
+        if not failures and all(source.ok for source in sources.values())
+        else "partial",
         sources=sources,
         free_minutes=free,
         current_event=current,

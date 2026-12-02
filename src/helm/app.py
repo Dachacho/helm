@@ -48,6 +48,7 @@ class HelmApp(App):
         self.flash_kind = "ok"
         self.last_refresh: datetime = self.state.now
         self._flash_timer = None
+        self._closing = False
 
     # ------------------------------------------------------------------ lifecycle
     def compose(self) -> ComposeResult:
@@ -64,6 +65,7 @@ class HelmApp(App):
         self._maybe_fetch_weather()
 
     def on_unmount(self) -> None:
+        self._closing = True
         if self.store is not None:
             self.store.close()
 
@@ -72,10 +74,16 @@ class HelmApp(App):
 
     # ------------------------------------------------------------------ painting
     def _paint(self, width: int | None = None, height: int | None = None) -> None:
+        if not self.is_mounted:
+            return
         size = self.screen.size
         width = width or size.width
         height = height or size.height
         if width <= 0 or height <= 0:
+            return
+        try:
+            screen = self.query_one("#screen", Static)
+        except Exception:  # noqa: BLE001 - the widget tree is not ready yet
             return
         if self.show_help:
             art = render_help(
@@ -94,7 +102,7 @@ class HelmApp(App):
                 flash_kind=self.flash_kind,
                 refreshed_at=self.last_refresh,
             )
-        self.query_one("#screen", Static).update(art)
+        screen.update(art)
 
     def _set_flash(self, text: str, kind: str = "ok") -> None:
         self.flash = text
@@ -114,7 +122,7 @@ class HelmApp(App):
     def _tick(self) -> None:
         now = datetime.now()
         if now.date() != self.state.now.date():
-            self.run_worker(self.action_refresh())
+            self.run_worker(self.action_refresh(), name="rollover", exclusive=True)
             return
         self.state.now = now
         current, nxt, free = free_window(self.state.events, now)
@@ -127,18 +135,33 @@ class HelmApp(App):
         self._paint()
 
     # ------------------------------------------------------------------ data
-    async def action_refresh(self) -> None:
+    def _build_off_thread(self) -> State:
+        """A fresh connection in a worker thread. The UI thread never reads files."""
+        assert self.cfg is not None
+        worker = Store(self.cfg.db_path)
+        try:
+            return build_state(self.cfg, worker)
+        finally:
+            worker.close()
+
+    async def action_refresh(self, announce: bool = False) -> None:
         if self.cfg is None or self.store is None:
             self._set_flash("demo mode")
             return
-        self.state = build_state(self.cfg, self.store)
+        try:
+            self.state = await asyncio.to_thread(self._build_off_thread)
+        except Exception:  # noqa: BLE001 - a broken source must not take the screen down
+            self._set_flash("refresh failed · sources unchanged", "bad")
+            return
         self.last_refresh = self.state.now
         self.flash = None
         self._paint()
         self._maybe_fetch_weather()
+        if announce:
+            self._set_flash(f"refreshed {self.last_refresh:%H:%M}")
 
     def _auto_refresh(self) -> None:
-        self.run_worker(self.action_refresh())
+        self.run_worker(self.action_refresh(), name="refresh", exclusive=True)
 
     def _maybe_fetch_weather(self) -> None:
         if self.cfg is None or self.store is None:
@@ -152,20 +175,23 @@ class HelmApp(App):
         if self.cfg is None or self.store is None:
             return
         current, detail = await asyncio.to_thread(fetch_weather, self.cfg)
-        if current == "—":
+        if self._closing or current == "—":
             return
         self.store.cache_set("weather.current", current)
         self.store.cache_set("weather.detail", detail)
         self.state.weather = current
         self.state.weather_detail = detail
         self.state.sources["weather"] = Source("weather", age_seconds=0)
+        self.state.age = (
+            "fresh" if all(source.ok for source in self.state.sources.values()) else "partial"
+        )
         self._paint()
 
     # ------------------------------------------------------------------ actions
     async def action_done(self) -> None:
         action = self.state.do_now
         if action is None:
-            self._set_flash("nothing pending")
+            self._set_flash("nothing pending", "quiet")
             return
         if self.cfg is None or self.store is None:
             self._set_flash("demo mode")
@@ -188,9 +214,15 @@ class HelmApp(App):
         self._set_flash(message, "ok" if message.startswith("✓") else "bad")
 
     async def action_add(self) -> None:
+        if self.cfg is None:
+            self._set_flash("demo mode · add tasks in the real app")
+            return
         self._begin_prompt("task")
 
     async def action_note(self) -> None:
+        if self.cfg is None:
+            self._set_flash("demo mode · notes go to the real inbox")
+            return
         self._begin_prompt("note")
 
     def action_help(self) -> None:
@@ -229,14 +261,18 @@ class HelmApp(App):
         self._end_prompt()
         if not value or self.cfg is None:
             return
-        if kind == "task":
-            add_task(self.cfg.tasks_path, value)
-            await self.action_refresh()
-            self._set_flash(f"✓ added · {self.state.open_tasks} open")
-        elif kind == "note":
-            path = add_note(self.cfg.inbox_path, value)
-            await self.action_refresh()
-            self._set_flash(f"✓ noted · {path.name}")
+        try:
+            if kind == "task":
+                add_task(self.cfg.tasks_path, value)
+                await self.action_refresh()
+                self._set_flash(f"✓ added · {self.state.open_tasks} open")
+            elif kind == "note":
+                add_note(self.cfg.inbox_path, value)
+                await self.action_refresh()
+                noun = "item" if self.state.inbox_count == 1 else "items"
+                self._set_flash(f"✓ noted · {self.state.inbox_count} {noun} in inbox")
+        except OSError:
+            self._set_flash("could not write the file", "bad")
 
     # ------------------------------------------------------------------ keys
     async def on_key(self, event: events.Key) -> None:
@@ -256,7 +292,7 @@ class HelmApp(App):
         if key == "q":
             self.exit()
         elif key == "r":
-            await self.action_refresh()
+            await self.action_refresh(announce=True)
         elif key == "d":
             await self.action_done()
         elif key == "a":

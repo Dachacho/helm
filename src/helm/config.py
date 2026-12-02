@@ -36,10 +36,10 @@ def load_config(path: Path | None = None) -> Config:
     cfg.day_end = day.get("end", cfg.day_end)
 
     paths = data.get("paths", {})
-    cfg.tasks_path = Path(paths.get("tasks", cfg.tasks_path))
-    cfg.progress_path = Path(paths.get("progress", cfg.progress_path))
-    cfg.inbox_path = Path(paths.get("inbox", cfg.inbox_path))
-    cfg.db_path = Path(paths.get("db", cfg.db_path))
+    cfg.tasks_path = Path(paths.get("tasks", cfg.tasks_path)).expanduser()
+    cfg.progress_path = Path(paths.get("progress", cfg.progress_path)).expanduser()
+    cfg.inbox_path = Path(paths.get("inbox", cfg.inbox_path)).expanduser()
+    cfg.db_path = Path(paths.get("db", cfg.db_path)).expanduser()
 
     cfg.refresh_seconds = data.get("refresh", {}).get("seconds", cfg.refresh_seconds)
     return cfg

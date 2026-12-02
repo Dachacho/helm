@@ -17,9 +17,13 @@ from collections.abc import Mapping
 from enum import StrEnum
 from typing import TextIO
 
-#: Smallest canvas helm is designed for (see docs/SPEC.md).
-MIN_WIDTH = 80
-MIN_HEIGHT = 24
+#: Smallest canvas helm renders (see docs/SPEC.md).
+MIN_WIDTH = 60
+MIN_HEIGHT = 18
+
+#: The size the screen is designed and tuned for.
+RECOMMENDED_WIDTH = 80
+RECOMMENDED_HEIGHT = 24
 
 #: Below this a terminal is not usable at all; sizes are clamped up to it.
 MIN_SAFE_WIDTH = 20

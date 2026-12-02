@@ -4,14 +4,14 @@ Pick **one** item. One commit per behaviour. Update `docs/SPEC.md` when behaviou
 
 ## v0 — finish the flow
 
-- [ ] In-TUI `a` add task (modal input) → appends `- [ ] ...` to `tasks.md`
-- [ ] In-TUI `n` note (modal input) → writes to `inbox/`
-- [ ] Tests for `flow.py`: task parsing, progress parsing, ranking, inbox age
-- [ ] `helm now` — one-line answer for mid-day
-- [ ] Background weather refresh on launch (non-blocking), fall back to cache
-- [ ] `helm init` — write a config with absolute paths
-- [ ] Snapshot tests at 80×24 and 120×40
-- [ ] Design polish: spacing, empty states, error states
+- [x] In-TUI `a` add task (inline prompt) → appends `- [ ] ...` to `tasks.md`
+- [x] In-TUI `n` note (inline prompt) → writes to `inbox/`
+- [x] Tests for `flow.py`: task parsing, progress parsing, ranking, inbox age
+- [x] `helm now` — one-line answer for mid-day
+- [x] Background weather refresh on launch (non-blocking), fall back to cache
+- [x] `helm init` — write a config with absolute paths
+- [x] Snapshot tests at 80×24 and 120×40 (`tests/test_render.py`)
+- [x] Design polish: spacing, empty states, error states
 
 ## v1 — after five real mornings
 

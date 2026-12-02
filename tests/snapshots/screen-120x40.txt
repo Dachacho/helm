@@ -1,0 +1,40 @@
+  helm                                                                                 Wed 2 Dec · 10:04 · 3° overcast
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ▌ NOW                                                                                                         d done
+  ▌
+  ▌ Check jobs — LinkedIn, jobs.ge
+  ▌ 15 min · daily nudge · not done today
+  ▌ 3h56 free before Dentist at 14:00
+  ▌
+
+
+  NEXT                                                          TODAY                                       next 14:00
+  ○ Lesson 0.2 — matmul & broadcasting                   40m      09:00  Standup                                   30m
+  ○ Wire the weather pane                                       ▸ 14:00  Dentist                                   60m
+                                                                  19:00  Deep work block                           90m
+                                                                3h56 free · until 14:00 · no rain today
+
+
+  08:00 ───────▓▓▓▓────│────────────────────────────▓▓▓▓▓▓▓──────────────────────────────▓▓▓▓▓▓▓▓▓▓▓─────────── 22:00
+
+
+  FREE                                                                                                     until 22:00
+    10:04 → 14:00                                                                                                 3h56
+    15:00 → 19:00                                                                                                 4h00
+    20:30 → 22:00                                                                                                 1h30
+
+
+  SLIPPING
+  ! tinygpt idle 4d · 1 inbox item > 7 days
+
+
+  MOMENTUM
+  8/32 lessons   14 commits this week   6 tasks done   12 days active
+
+
+
+
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  a add   n note   d done   r refresh   ? help   q quit                                                refreshed 10:04
