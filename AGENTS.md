@@ -2,6 +2,8 @@
 
 Project instructions for coding agents working on **helm** — a terminal cockpit for the day.
 
+**Read `docs/SPEC.md` before changing product behavior.** It is the authoritative product and data-flow spec. This file covers commands, architecture, and rules.
+
 ## Commands
 
 ```bash
