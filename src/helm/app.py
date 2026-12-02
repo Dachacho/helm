@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+import time
+from datetime import date, datetime
 
 from textual import events
 from textual.app import App, ComposeResult
@@ -17,9 +18,11 @@ from .flow import (
     complete_task,
     fetch_weather,
     free_window,
+    uncomplete_lesson,
+    uncomplete_task,
 )
-from .render import DARK, MONO, Palette, render_help, render_screen
-from .state import Source, State, fake_state
+from .render import DARK, MONO, Palette, render_help, render_screen, render_welcome
+from .state import Action, Source, State, fake_state
 from .store import Store
 from .term import ColorMode, color_mode
 
@@ -36,6 +39,7 @@ class HelmApp(App):
         state: State | None = None,
         cfg: Config | None = None,
         store: Store | None = None,
+        welcome: bool | None = None,
     ) -> None:
         super().__init__()
         self.state = state or fake_state()
@@ -49,6 +53,12 @@ class HelmApp(App):
         self.last_refresh: datetime = self.state.now
         self._flash_timer = None
         self._closing = False
+        self._last_done_at = 0.0
+        self._done_times: list[float] = []
+        self.undo_stack: list[tuple[Action, date]] = []
+        if welcome is None:
+            welcome = bool(store is not None and store.cache_get("seen_welcome") is None)
+        self.show_welcome = welcome
 
     # ------------------------------------------------------------------ lifecycle
     def compose(self) -> ComposeResult:
@@ -85,7 +95,9 @@ class HelmApp(App):
             screen = self.query_one("#screen", Static)
         except Exception:  # noqa: BLE001 - the widget tree is not ready yet
             return
-        if self.show_help:
+        if self.show_welcome:
+            art = render_welcome(self.state, width, height, palette=self.palette)
+        elif self.show_help:
             art = render_help(
                 self.state,
                 width,
@@ -114,6 +126,12 @@ class HelmApp(App):
 
     def _clear_flash(self) -> None:
         self.flash = None
+        self._paint()
+
+    def _dismiss_welcome(self) -> None:
+        self.show_welcome = False
+        if self.store is not None:
+            self.store.cache_set("seen_welcome", "1")
         self._paint()
 
     def on_resize(self, event: events.Resize) -> None:
@@ -151,7 +169,7 @@ class HelmApp(App):
         try:
             self.state = await asyncio.to_thread(self._build_off_thread)
         except Exception:  # noqa: BLE001 - a broken source must not take the screen down
-            self._set_flash("refresh failed · sources unchanged", "bad")
+            self._set_flash("refresh failed", "bad")
             return
         self.last_refresh = self.state.now
         self.flash = None
@@ -191,10 +209,18 @@ class HelmApp(App):
     async def action_done(self) -> None:
         action = self.state.do_now
         if action is None:
-            self._set_flash("nothing pending", "quiet")
+            self._set_flash("nothing queued", "quiet")
             return
         if self.cfg is None or self.store is None:
             self._set_flash("demo mode")
+            return
+
+        now = time.monotonic()
+        if now - self._last_done_at < 1.0:
+            return
+        self._done_times = [stamp for stamp in self._done_times if now - stamp < 10]
+        if len(self._done_times) >= 4:
+            self._set_flash("paused · u undo", "quiet")
             return
 
         message = "not found"
@@ -210,18 +236,49 @@ class HelmApp(App):
                 message = "✓ lesson done"
         else:
             message = "complete it in the source"
+        completed_day = self.state.now.date()
+        if message.startswith("✓"):
+            self._last_done_at = now
+            self._done_times.append(now)
+            self.undo_stack.append((action, completed_day))
         await self.action_refresh()
-        self._set_flash(message, "ok" if message.startswith("✓") else "bad")
+        if message.startswith("✓"):
+            self._set_flash("✓ done · u undoes")
+        else:
+            self._set_flash(message, "bad")
+
+    async def action_undo(self) -> None:
+        if not self.undo_stack:
+            self._set_flash("nothing to undo", "quiet")
+            return
+        if self.cfg is None or self.store is None:
+            self._set_flash("demo mode")
+            return
+        action, day = self.undo_stack.pop()
+        ok = False
+        if action.kind == "job":
+            self.store.unmark_done(day, "job")
+            ok = True
+        elif action.kind == "task":
+            ok = uncomplete_task(self.cfg.tasks_path, action.title, action.line)
+        elif action.kind == "lesson":
+            lesson_id = action.id.split(":", 1)[1] if ":" in action.id else ""
+            ok = uncomplete_lesson(self.cfg.progress_path, lesson_id)
+        if not ok:
+            self._set_flash("could not undo", "bad")
+            return
+        await self.action_refresh()
+        self._set_flash("↶ undone · back")
 
     async def action_add(self) -> None:
         if self.cfg is None:
-            self._set_flash("demo mode · add tasks in the real app")
+            self._set_flash("demo mode")
             return
         self._begin_prompt("task")
 
     async def action_note(self) -> None:
         if self.cfg is None:
-            self._set_flash("demo mode · notes go to the real inbox")
+            self._set_flash("demo mode")
             return
         self._begin_prompt("note")
 
@@ -269,13 +326,22 @@ class HelmApp(App):
             elif kind == "note":
                 add_note(self.cfg.inbox_path, value)
                 await self.action_refresh()
-                noun = "item" if self.state.inbox_count == 1 else "items"
-                self._set_flash(f"✓ noted · {self.state.inbox_count} {noun} in inbox")
+                self._set_flash(f"✓ noted · inbox {self.state.inbox_count}")
         except OSError:
             self._set_flash("could not write the file", "bad")
 
     # ------------------------------------------------------------------ keys
     async def on_key(self, event: events.Key) -> None:
+        if self.show_welcome:
+            if event.key in {"question_mark", "?"}:
+                self._dismiss_welcome()
+                self.show_help = True
+                self._paint()
+            else:
+                self._dismiss_welcome()
+            event.stop()
+            return
+
         if self.show_help:
             self.show_help = False
             self._paint()
@@ -295,6 +361,8 @@ class HelmApp(App):
             await self.action_refresh(announce=True)
         elif key == "d":
             await self.action_done()
+        elif key == "u":
+            await self.action_undo()
         elif key == "a":
             await self.action_add()
         elif key == "n":

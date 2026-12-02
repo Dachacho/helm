@@ -99,6 +99,13 @@ class Store:
         )
         self.conn.commit()
 
+    def unmark_done(self, day: date, key: str) -> None:
+        self.conn.execute(
+            "DELETE FROM completions WHERE day = ? AND key = ?",
+            (day.isoformat(), key),
+        )
+        self.conn.commit()
+
     def is_done(self, day: date, key: str) -> bool:
         row = self.conn.execute(
             "SELECT 1 FROM completions WHERE day = ? AND key = ?",

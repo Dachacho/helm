@@ -12,6 +12,9 @@ Pick **one** item. One commit per behaviour. Update `docs/SPEC.md` when behaviou
 - [x] `helm init` — write a config with absolute paths
 - [x] Snapshot tests at 80×24 and 120×40 (`tests/test_render.py`)
 - [x] Design polish: spacing, empty states, error states
+- [x] Plain-language labels (`DO THIS NOW`, `ATTENTION`, `PROGRESS`)
+- [x] First-run welcome; `?` guide explains the screen
+- [x] `u` undo and a held-key guard on `d`
 
 ## v1 — after five real mornings
 

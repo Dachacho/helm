@@ -73,7 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="helm",
         description="A terminal cockpit for the day: now, next, today.",
     )
-    parser.add_argument("--version", action="version", version="helm 0.2.0")
+    parser.add_argument("--version", action="version", version="helm 0.2.1")
     _add_global_flags(parser)
     sub = parser.add_subparsers(dest="cmd")
 

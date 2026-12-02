@@ -107,6 +107,23 @@ def complete_task(path: Path, title: str, line: int | None = None) -> bool:
     return False
 
 
+def uncomplete_task(path: Path, title: str, line: int | None = None) -> bool:
+    """Put one completed task back in the queue."""
+    if not path.exists():
+        return False
+    lines = path.read_text(encoding="utf-8").splitlines()
+    candidates = range(len(lines))
+    if line is not None and 0 <= line < len(lines):
+        candidates = [line, *[i for i in range(len(lines)) if i != line]]
+    for index in candidates:
+        match = TASK_RE.match(lines[index])
+        if match and match.group(1).lower() == "x" and match.group(2).strip() == title.strip():
+            lines[index] = re.sub(r"\[[xX]\]", "[ ]", lines[index], count=1)
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            return True
+    return False
+
+
 def add_task(path: Path, title: str) -> None:
     title = title.strip()
     if not title:
@@ -138,6 +155,20 @@ def complete_lesson(path: Path, lesson_id: str) -> bool:
         match = PROGRESS_RE.match(line)
         if match and match.group(1) == " " and match.group(2).strip() == lesson_id:
             lines[index] = line.replace("[ ]", "[x]", 1)
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            return True
+    return False
+
+
+def uncomplete_lesson(path: Path, lesson_id: str) -> bool:
+    """Put one completed lesson back in the queue."""
+    if not path.exists():
+        return False
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for index, line in enumerate(lines):
+        match = PROGRESS_RE.match(line)
+        if match and match.group(1).lower() == "x" and match.group(2).strip() == lesson_id:
+            lines[index] = re.sub(r"\[[xX]\]", "[ ]", line, count=1)
             path.write_text("\n".join(lines) + "\n", encoding="utf-8")
             return True
     return False

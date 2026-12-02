@@ -4,20 +4,29 @@ helm is a terminal cockpit for the day. One screen answers three questions — *
 
 It reads the files you already keep (`tasks.md`, `PROGRESS.md`, `inbox/`), a local SQLite agenda, and your git log. There is no second system to maintain: no accounts, no sync, no AI, no job tracker. One screen, keyboard only.
 
+## Use it in 10 seconds
+
+1. Read **DO THIS NOW**. That is the one thing, with the reason it won.
+2. Press **d** when it is done. The next thing moves up.
+3. Press **a** to add a task, **n** to write a note, **u** to undo the last completion.
+4. Press **?** for the full guide. Press **q** to quit.
+
+The first launch shows a one-page welcome with those same five steps.
+
 ## What it looks like
 
-At 80×24 — single column, two events, all six keys:
+At 80×24 — single column, two events, the six main keys:
 
 ```text
   helm                                         Wed 2 Dec · 10:04 · 3° overcast
   ────────────────────────────────────────────────────────────────────────────
 
-  ▌ NOW                                                                 d done
+  ▌ DO THIS NOW                                                    d mark done
   ▌ Check jobs — LinkedIn, jobs.ge
   ▌ 15 min · daily nudge · not done today
   ▌ 3h56 free before Dentist at 14:00
 
-  NEXT
+  UP NEXT
   ○ Lesson 0.2 — matmul & broadcasting                                     40m
   ○ Wire the weather pane
 
@@ -26,13 +35,13 @@ At 80×24 — single column, two events, all six keys:
   ▸ 14:00  Dentist                                                         60m
   no rain today
 
-  SLIPPING
+  ATTENTION
   ! tinygpt idle 4d · 1 inbox item > 7 days
 
-  MOMENTUM
+  PROGRESS
   8/32 lessons   14 commits this week   6 tasks done   12 days active
 
-  a add   n note   d done   r refresh   ? help   q quit        refreshed 10:04
+  a add   n note   d mark done   u undo   ? guide   q quit     refreshed 10:04
 ```
 
 At 120×40 — two columns, up to five events, a day strip, and the free windows:
@@ -41,7 +50,7 @@ At 120×40 — two columns, up to five events, a day strip, and the free windows
   helm                                                                                 Wed 2 Dec · 10:04 · 3° overcast
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  ▌ NOW                                                                                                         d done
+  ▌ DO THIS NOW                                                                                            d mark done
   ▌
   ▌ Check jobs — LinkedIn, jobs.ge
   ▌ 15 min · daily nudge · not done today
@@ -49,7 +58,7 @@ At 120×40 — two columns, up to five events, a day strip, and the free windows
   ▌
 
 
-  NEXT                                                          TODAY                                       next 14:00
+  UP NEXT                                                       TODAY                                       next 14:00
   ○ Lesson 0.2 — matmul & broadcasting                   40m      09:00  Standup                                   30m
   ○ Wire the weather pane                                       ▸ 14:00  Dentist                                   60m
                                                                   19:00  Deep work block                           90m
@@ -59,17 +68,17 @@ At 120×40 — two columns, up to five events, a day strip, and the free windows
   08:00 ───────▓▓▓▓────│────────────────────────────▓▓▓▓▓▓▓──────────────────────────────▓▓▓▓▓▓▓▓▓▓▓─────────── 22:00
 
 
-  FREE                                                                                                     until 22:00
+  OPEN TIME                                                                                                until 22:00
     10:04 → 14:00                                                                                                 3h56
     15:00 → 19:00                                                                                                 4h00
     20:30 → 22:00                                                                                                 1h30
 
 
-  SLIPPING
+  ATTENTION
   ! tinygpt idle 4d · 1 inbox item > 7 days
 
 
-  MOMENTUM
+  PROGRESS
   8/32 lessons   14 commits this week   6 tasks done   12 days active
 
 
@@ -77,7 +86,7 @@ At 120×40 — two columns, up to five events, a day strip, and the free windows
 
 
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  a add   n note   d done   r refresh   ? help   q quit                                                refreshed 10:04
+  a add   n note   d mark done   u undo   r refresh   ? guide   q quit                                 refreshed 10:04
 ```
 
 Both are real output from `helm --demo --preview 80x24` and `helm --demo --preview 120x40`, not mockups.
@@ -128,14 +137,17 @@ Events live in SQLite (`~/.local/share/helm/helm.db`) and are added with `helm c
 |---|---|
 | `a` | Add a task: opens an inline prompt, appends `- [ ] …` to `tasks.md` |
 | `n` | Note: opens an inline prompt, writes a timestamped file to `inbox/` |
-| `d` | Complete the current item — job nudge, task, or lesson |
+| `d` | Mark the current item done — job nudge, task, or lesson |
+| `u` | Undo the last completion and put it back in the queue |
 | `r` | Re-read every source and rebuild the screen |
-| `?` | Help: key list and each source with its real age |
+| `?` | Guide: keys, screen legend, and each source with its real age |
 | `q` | Quit |
 | `enter` | Save the inline `a` / `n` prompt |
 | `esc` | Cancel the inline prompt |
 
-`d` acts only on the NOW item. For a job nudge it records today's completion. For a task it ticks `[x]` on that exact line in `tasks.md` (line index first, title as fallback, so a moved line still completes). For a lesson it ticks the matching row in `PROGRESS.md`. The screen then rebuilds, the next item moves into NOW, and a short confirmation appears in the footer for four seconds.
+`d` acts only on the DO THIS NOW item. For a job nudge it records today's completion. For a task it ticks `[x]` on that exact line in `tasks.md` (line index first, title as fallback, so a moved line still completes). For a lesson it ticks the matching row in `PROGRESS.md`. The screen then rebuilds, the next item moves into DO THIS NOW, and the footer says `✓ done`. `u` reverses the last completion, one step at a time.
+
+Two safety rails: `d` ignores a second press within one second, and it pauses after four completions in ten seconds (`paused · u undo`). That prevents a held key from clearing the queue.
 
 The screen refreshes itself every 15 seconds for the clock and free window, and does a full source rebuild every `refresh.seconds` (default 300, never less than 60). Resizing repaints; no state is lost.
 
@@ -172,7 +184,7 @@ Deterministic, integer scores. No model, no randomness, no hidden weights.
 | next unchecked lesson | **40** | `next TinyGPT lesson` |
 | next lesson, when at least 40 free minutes remain before the next event | **60** (40 + 20) | `next TinyGPT lesson · fits before 14:00` |
 
-- **NOW** is the highest score. **NEXT** is the following two actions — one below 24 terminal rows.
+- **DO THIS NOW** is the highest score. **UP NEXT** is the following two actions — one below 24 terminal rows.
 - Ties break by action ID, ascending (`job`, `lesson:0.2`, `task:7`). So a boosted lesson at 60 loses to the job nudge at 60.
 - The free window runs from now — or from the end of the current event — to the start of the next event. No next event means no bonus.
 - Task position counts only open tasks, in file order. The floor is 25 from the sixth open task onward.
@@ -232,6 +244,6 @@ PYTHONPATH=src .venv/bin/helm --demo --preview 80x24
 - UTF-8 glyphs are assumed; there is no ASCII mode.
 - No mouse, no tabs, no settings screen. One screen by design.
 - Weather is current conditions plus the first hour with 50%+ rain probability. Nothing more.
-- `d` only completes the NOW item. To finish something further down, complete your way to it or edit the file.
+- `d` only completes the DO THIS NOW item. To finish something further down, complete your way to it or edit the file.
 - `helm --no-color` and `NO_COLOR=1` switch the screen to the mono palette.
 - `--demo` uses in-memory storage and sample data; `d` / `a` / `n` never touch your real files.

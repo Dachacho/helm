@@ -1,14 +1,15 @@
   helm                                         Wed 2 Dec · 10:04 · 3° overcast
   ────────────────────────────────────────────────────────────────────────────
 
-  HELP
+  HOW TO USE HELM
 
-  d done     complete the current item — the next one moves up
-  a add      append a task to tasks.md · enter saves · esc cancels
-  n note     write a timestamped note to inbox/
-  r refresh  re-read every source and rebuild the screen
-  ? help     close this help
-  q quit     leave helm
+  d mark done  finish the top thing — the next one moves up
+  u undo       put the last completed thing back in the queue
+  a add        add a task to tasks.md · enter saves · esc cancels
+  n note       write a timestamped note to inbox/
+  r refresh    re-read every source and rebuild the screen
+  ? guide      close this guide
+  q quit       leave helm
 
   SOURCES
   tasks.md        2m old
@@ -17,7 +18,6 @@
   local agenda    fresh
   git log         fresh
   Open-Meteo      3m old
-
 
 
 

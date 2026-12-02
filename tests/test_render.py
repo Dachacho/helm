@@ -14,7 +14,7 @@ import pytest
 from _snap import assert_snapshot, render_lines, render_plain, snapshot_path
 from rich.cells import cell_len
 
-from helm.render import DARK, MONO, render_help, render_screen
+from helm.render import DARK, MONO, render_help, render_screen, render_welcome
 from helm.state import Action, Event, Source, State, fake_state
 
 NOW = datetime(2026, 12, 2, 10, 4, 0)
@@ -89,6 +89,27 @@ def test_snapshot_help_80x24() -> None:
     assert_snapshot("help-80x24.txt", render_lines(text, 80, 24))
 
 
+def test_snapshot_welcome_80x24() -> None:
+    text = render_welcome(fake_state(), 80, 24)
+    assert_snapshot("welcome-80x24.txt", render_lines(text, 80, 24))
+
+
+def test_welcome_explains_the_keys_in_plain_words() -> None:
+    rendered = render_plain(render_welcome(fake_state(), 80, 24), 80, 24)
+    assert "WELCOME TO HELM" in rendered
+    assert "DO THIS NOW" in rendered
+    assert "Press d" in rendered
+    assert "Press u" in rendered
+    assert "Press any key to start" in rendered
+
+
+def test_welcome_fits_without_overflow() -> None:
+    for width, height in ((80, 24), (60, 18)):
+        lines = render_lines(render_welcome(fake_state(), width, height), width, height)
+        assert len(lines) == height
+        assert all(cell_len(line) <= width for line in lines)
+
+
 def test_snapshot_files_exist() -> None:
     names = [
         "screen-80x24.txt",
@@ -160,11 +181,11 @@ def test_help_never_exceeds_width(width: int, height: int) -> None:
 
 def test_screen_shows_every_section_and_the_decision() -> None:
     rendered = render_plain(render_screen(fake_state(), 80, 24), 80, 24)
-    assert "NOW" in rendered
-    assert "NEXT" in rendered
+    assert "DO THIS NOW" in rendered
+    assert "UP NEXT" in rendered
     assert "TODAY" in rendered
-    assert "SLIPPING" in rendered
-    assert "MOMENTUM" in rendered
+    assert "ATTENTION" in rendered
+    assert "PROGRESS" in rendered
     assert "Check jobs — LinkedIn, jobs.ge" in rendered
     assert "3° overcast" in rendered
 
@@ -172,8 +193,9 @@ def test_screen_shows_every_section_and_the_decision() -> None:
 @pytest.mark.parametrize(("width", "height"), [(80, 24), (120, 40)])
 def test_footer_has_every_key(width: int, height: int) -> None:
     footer = footer_of(fake_state(), width, height)
-    for keys in ("a add", "n note", "d done", "r refresh", "? help", "q quit"):
+    for keys in ("a add", "n note", "d mark done", "u undo", "? guide", "q quit"):
         assert keys in footer
+    assert ("r refresh" in footer) == (width >= 100)
 
 
 def test_tight_screen_keeps_every_section_and_label() -> None:
@@ -182,8 +204,8 @@ def test_tight_screen_keeps_every_section_and_label() -> None:
     rendered = "\n".join(lines)
     assert "Check jobs — LinkedIn, jobs.ge" in rendered
     assert "TODAY" in rendered
-    assert "SLIPPING" in rendered
-    assert "MOMENTUM" in rendered
+    assert "ATTENTION" in rendered
+    assert "PROGRESS" in rendered
     assert "tinygpt idle 4d" in rendered
     assert "8/32 lessons" in rendered
 
@@ -192,8 +214,8 @@ def test_minimum_size_message() -> None:
     rendered = "\n".join(screen_lines(fake_state(), 50, 16))
     assert "needs 60×18" in rendered
     assert "50×16" in rendered
-    assert "NOW" not in rendered
-    assert "SLIPPING" not in rendered
+    assert "DO THIS NOW" not in rendered
+    assert "ATTENTION" not in rendered
 
 
 def test_below_minimum_height_message() -> None:
@@ -202,10 +224,12 @@ def test_below_minimum_height_message() -> None:
     assert "80×17" in rendered
 
 
-def test_minimum_size_keeps_every_key() -> None:
+def test_minimum_size_keeps_the_core_keys() -> None:
     footer = footer_of(fake_state(), 60, 18)
-    for keys in ("a add", "n note", "d done", "r refresh", "? help", "q quit"):
+    for keys in ("a add", "n note", "d done", "u undo", "? help", "q quit"):
         assert keys in footer
+    # Refresh still works; it just does not need footer space at 60 cols.
+    assert "r refresh" not in footer
 
 
 # --------------------------------------------------------------------------- help
@@ -213,7 +237,15 @@ def test_minimum_size_keeps_every_key() -> None:
 
 def test_help_lists_every_key() -> None:
     rendered = render_plain(render_help(fake_state(), 80, 24), 80, 24)
-    for keys in ("a add", "n note", "d done", "r refresh", "? help", "q quit"):
+    for keys in (
+        "a add",
+        "n note",
+        "d mark done",
+        "u undo",
+        "r refresh",
+        "? guide",
+        "q quit",
+    ):
         assert keys in rendered
     assert "esc close" in rendered
     assert "any key closes" in rendered
@@ -331,9 +363,9 @@ def test_flash_replaces_the_refresh_stamp() -> None:
 def test_long_flash_keeps_the_keys_intact() -> None:
     """A flash wider than the free space must never break the key line."""
     footer = footer_of(fake_state(), 80, 24, flash="x" * 80)
-    for keys in ("a add", "n note", "d done", "r refresh", "? help", "q quit"):
+    for keys in ("a add", "n note", "d mark done", "u undo", "? guide", "q quit"):
         assert keys in footer
-    order = [footer.index(keys) for keys in ("a add", "n note", "d done", "q quit")]
+    order = [footer.index(keys) for keys in ("a add", "n note", "d mark done", "q quit")]
     assert order == sorted(order)
 
 
@@ -355,10 +387,12 @@ def test_render_is_deterministic() -> None:
 def test_roomy_narrow_keeps_momentum_at_80x34() -> None:
     lines = screen_lines(fake_state(), 80, 34)
     assert len(lines) == 34
-    assert any(line.strip().startswith("MOMENTUM") for line in lines)
+    assert any(line.strip().startswith("PROGRESS") for line in lines)
     assert any("8/32 lessons" in line for line in lines)
 
 
-def test_empty_state_shows_an_empty_next() -> None:
-    lines = screen_lines(empty_state(), 80, 24)
-    assert any("NEXT" in line for line in lines)
+def test_empty_state_shows_a_call_to_action() -> None:
+    rendered = "\n".join(screen_lines(empty_state(), 80, 24))
+    assert "NOTHING QUEUED" in rendered
+    assert "[a] add a task" in rendered
+    assert "[?] guide" in rendered

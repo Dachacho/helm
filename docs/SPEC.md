@@ -22,12 +22,12 @@ Real output of `helm --demo --preview 80x24`:
   helm                                         Wed 2 Dec · 10:04 · 3° overcast
   ────────────────────────────────────────────────────────────────────────────
 
-  ▌ NOW                                                                 d done
+  ▌ DO THIS NOW                                                    d mark done
   ▌ Check jobs — LinkedIn, jobs.ge
   ▌ 15 min · daily nudge · not done today
   ▌ 3h56 free before Dentist at 14:00
 
-  NEXT
+  UP NEXT
   ○ Lesson 0.2 — matmul & broadcasting                                     40m
   ○ Wire the weather pane
 
@@ -36,13 +36,13 @@ Real output of `helm --demo --preview 80x24`:
   ▸ 14:00  Dentist                                                         60m
   no rain today
 
-  SLIPPING
+  ATTENTION
   ! tinygpt idle 4d · 1 inbox item > 7 days
 
-  MOMENTUM
+  PROGRESS
   8/32 lessons   14 commits this week   6 tasks done   12 days active
 
-  a add   n note   d done   r refresh   ? help   q quit        refreshed 10:04
+  a add   n note   d mark done   u undo   ? guide   q quit     refreshed 10:04
 ```
 
 ### Sections
@@ -51,18 +51,19 @@ Real output of `helm --demo --preview 80x24`:
 weather (`3° overcast`, temperature in accent, condition muted). A full-width
 `─` rule underneath. Weather older than two hours appends `· 3h old`.
 
-**NOW.** The only hero. One full-width row with an accent `▌` in the first
+**DO THIS NOW.** The only hero. One full-width row with an accent `▌` in the first
 column and a dim panel background, containing:
 
-- `NOW` in accent bold, with `d done` right-aligned when an action exists.
+- `DO THIS NOW` in accent bold, with `d mark done` right-aligned when an action exists.
 - The action title, bold.
 - `15 min · you apply daily · not done today` — minutes in accent, reason muted.
 - A day-context line in muted: `3h56 free before Dentist at 14:00`, or
   `Standup until 09:30`, or `no more commitments today · the day is yours`.
 
-Empty state: `— nothing pending` and `press a to add a task · n to leave a note`.
+Empty state: `NOTHING QUEUED`, `Add the next thing:`, and four bracketed
+actions — `[a] add a task`, `[n] note`, `[u] undo`, `[?] guide`.
 
-**NEXT.** Up to two actions after NOW (`○ title` with trailing minutes), which
+**UP NEXT.** Up to two actions after DO THIS NOW (`○ title` with trailing minutes), which
 is what `build_state` supplies. The renderer accepts up to three rows (the
 `--demo` fixture fills two) and one row below 24 terminal rows. When empty it
 shows `— nothing queued` (nothing to do) or `— nothing after this` (the current
@@ -73,13 +74,13 @@ item is the last one), unless the layout is too tight to spare the rows.
 its time is accent; past events are muted. The right side of the label is
 `next 14:00`, `● Standup until 09:30` for an ongoing event, or `open day`.
 A summary line follows with conditions (`no rain today`, `rain 16:00`) or the
-current event; free time lives in the NOW context, which already answers the
+current event; free time lives in the DO THIS NOW context, which already answers the
 same question. Empty state: `— nothing on the agenda`.
 
-**SLIPPING.** `!` in accent, then up to three strings joined by ` · `. Empty
+**ATTENTION.** `!` in accent, then up to three strings joined by ` · `. Empty
 state: `— nothing stale`.
 
-**MOMENTUM.** Four `value label` pairs, three spaces apart:
+**PROGRESS.** Four `value label` pairs, three spaces apart:
 `8/32 lessons   14 commits this week   6 tasks done   12 days active`.
 `lessons` shows `—` when `PROGRESS.md` has no rows. `day active` is singular
 at one.
@@ -90,16 +91,22 @@ events, `▓` faint for finished ones, `│` bright for now (only on a free cell
 so it never hides an event), `─` faint elsewhere. Hidden when there are no
 events.
 
-**FREE** (34+ rows, and either 96+ cols or 40+ rows). Open windows of at least
+**OPEN TIME** (34+ rows, and either 96+ cols or 40+ rows). Open windows of at least
 15 minutes from now until `day.end` (default 23:00), events removed. Max three
 rows:
 `10:04 → 14:00` left, span right in accent. Header right shows the last end
 time.
 
-**Footer.** `a add   n note   d done   r refresh   ? help   q quit`, key letters
-in accent bold, labels muted. Right side is `refreshed HH:MM`, `partial · HH:MM`
-when any source is unavailable, a flash message, or a hint. When the terminal is
-34+ rows tall, a second `─` rule separates the footer from the body.
+**Footer.** Keys are accent bold, labels muted. Three tiers keep it stable:
+
+- **88+ columns:** `a add   n note   d mark done   u undo   r refresh   ? guide   q quit`
+- **72–87 columns:** drop `r refresh`; the guide still lists it.
+- **60–71 columns:** `d done` and `? help` shorten the labels.
+
+Right side is `refreshed HH:MM`, a compact `HH:MM`, `partial` when any source
+is unavailable, a flash, or a hint. A flash never changes the key positions.
+When the terminal is 34+ rows tall, a second `─` rule separates the footer from
+the body.
 
 **Too small.** Below 60×18 the layout is abandoned for a short notice. It starts
 with:
@@ -196,6 +203,33 @@ No LLM in v0. If the decision can't be explained, the ranker is wrong.
 
 ---
 
+## First run
+
+The first launch shows a one-page welcome instead of the cockpit. It explains,
+in plain words:
+
+```text
+WELCOME TO HELM
+helm reads your files and tells you one thing to do next.
+
+1  Read DO THIS NOW — that is the one thing.
+2  Press d when it is done — the next thing moves up.
+3  Press a to add a task, or n to write a note.
+4  Press u to undo the last completion.
+5  Press ? anytime for the full guide.
+
+READING
+tasks.md · PROGRESS.md · inbox/ · agenda · git
+
+Press any key to start.
+```
+
+Any key dismisses it and writes `seen_welcome` to the SQLite cache, so it does
+not return. `?` dismisses it and opens the guide. It is skipped in `--demo` and
+in `--preview`.
+
+---
+
 ## Interaction
 
 Single keys, no chords, no mouse.
@@ -204,9 +238,10 @@ Single keys, no chords, no mouse.
 |---|---|
 | `a` | Open the inline prompt, labelled `+ task`; `enter` appends `- [ ] …` to `tasks.md` |
 | `n` | Open the inline prompt, labelled `+ note`; `enter` writes `inbox/YYYY-MM-DD-HHMMSS.md` |
-| `d` | Complete the NOW action (see below) |
+| `d` | Mark the DO THIS NOW action done (see below) |
+| `u` | Undo the last completion and put it back in the queue |
 | `r` | Rebuild the `State` from every source |
-| `?` | Toggle help; any key closes it |
+| `?` | Toggle the guide; any key closes it |
 | `q` | Quit |
 | `esc` | Cancel the inline prompt |
 
@@ -214,7 +249,7 @@ The prompt is a row at the bottom of the screen with a label, an `Input`, and
 the hint `enter saves · esc cancels`. Empty input is a no-op. While the prompt
 is open, the global keys are suspended; only `enter` and `esc` are handled.
 
-`d` acts on NOW only:
+`d` acts on DO THIS NOW only:
 
 - **job** → writes a `completions` row for today; the nudge returns tomorrow.
 - **task** → ticks `[x]` on that exact line of `tasks.md`, falling back to a
@@ -222,9 +257,18 @@ is open, the global keys are suspended; only `enter` and `esc` are handled.
 - **lesson** → ticks the matching row in `PROGRESS.md` by lesson number.
 
 After any completion the app rebuilds the `State`, so the next item moves into
-NOW, and shows a footer confirmation for four seconds (`✓ task done`,
-`✓ jobs checked`, `✓ lesson done`). A failure shows `not found` in danger
-colour.
+DO THIS NOW, and shows `✓ done` in the footer for four seconds. A failure shows
+`not found` in danger colour.
+
+Two safety rails keep a held key from clearing the queue:
+
+- a second `d` within one second is ignored;
+- after four completions in ten seconds, `d` pauses with `paused · u undo`.
+
+`u` walks back through this session’s completions one at a time. It removes the
+`completions` row for the job nudge, or puts the exact task line / lesson row
+back to `[ ]`, then rebuilds the `State`. The footer shows `u undo` at every
+width. The welcome screen teaches it on first launch.
 
 Timers: the clock and free window update every 15 seconds; a full source
 rebuild runs every `refresh.seconds` (default 300, clamped to at least 60). A
@@ -236,16 +280,16 @@ date change during the tick triggers a rebuild. Resize repaints at the new size.
 
 - Outer padding: 2 columns. Content width is `width − 4`.
 - Minimum drawable canvas: **60×18**. Below it, the replacement screen is drawn.
-- **80×24** is the reference size: one column, two NEXT rows, two events,
+- **80×24** is the reference size: one column, two UP NEXT rows, two events,
   full footer.
-- **120×40** is the reference large size: two columns, two NEXT rows, up to
+- **120×40** is the reference large size: two columns, two UP NEXT rows, up to
   five events, day strip, free windows, framed footer.
-- Two columns when content width is ≥ 92 (terminal ≥ 96): NEXT on the left
-  (~52%), TODAY on the right, gutter 4. Otherwise stacked, NEXT above TODAY.
-- Roomy at 34+ rows: blank line inside the hero, day strip and FREE when there
+- Two columns when content width is ≥ 92 (terminal ≥ 96): UP NEXT on the left
+  (~52%), TODAY on the right, gutter 4. Otherwise stacked, UP NEXT above TODAY.
+- Roomy at 34+ rows: blank line inside the hero, day strip and OPEN TIME when there
   is width, bottom rule. Gap between blocks becomes 2 rows at 38+.
-- Tight below 24 rows: one NEXT row, one event, no gap between NEXT and TODAY,
-  and SLIPPING / MOMENTUM collapse to one line each with their labels inline.
+- Tight below 24 rows: one UP NEXT row, one event, no gap between UP NEXT and TODAY,
+  and ATTENTION / PROGRESS collapse to one line each with their labels inline.
 - No horizontal scrolling. Text truncates with an ellipsis.
 
 ---

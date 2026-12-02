@@ -71,7 +71,7 @@ Do not start more than one roadmap item per session. If a change needs a new dep
 
 1. **The UI never blocks.** `app.py` renders a `State` and never reads files, HTTP, or subprocesses. Refreshes and weather run in worker threads with their own SQLite connection.
 2. **No new dependencies** unless the stdlib can't do it. Current: `textual`, `httpx`.
-3. **One screen.** Do not add tabs, pages, navigation, or settings screens.
+3. **One screen.** Do not add tabs, pages, navigation, or settings screens. The first-run welcome and `?` guide are overlays, not new screens.
 4. **Deterministic ranker.** No LLM in v0. Job +60, tasks 50 − 5 × position, lesson +40, +20 when a 40m lesson fits before the next event. Ties by action id. Scores must be explainable from the data.
 5. **Every source shows age.** Never fake freshness. If a source fails, show it as unavailable and keep the app alive.
 6. **No job tracker, note editor, habit streaks, or 20-metric dashboards.**
@@ -97,6 +97,8 @@ A change is done when:
 - `q` quits, `r` refreshes, `d` completes the current action
 - No blocking I/O in `app.py`
 - The decision ("do now") is still explainable
+- The first-run welcome explains `d`, `a`, `n`, `u`, and `?` in plain words
+- `u` restores the last completion; a held `d` cannot clear the queue
 
 ## Do not
 

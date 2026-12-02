@@ -194,6 +194,13 @@ def section_label(name: str, width: int, p: Palette, right: Text | None = None) 
     return row(label, right, width)
 
 
+def button(key: str, label: str, p: Palette) -> Text:
+    out = Text()
+    out.append(f"[{key}]", style=p.warm_bold)
+    out.append(f" {label}", style=p.quiet)
+    return out
+
+
 def keycap(key: str, label: str, p: Palette) -> Text:
     out = Text()
     out.append(key, style=p.warm_bold)
@@ -233,16 +240,23 @@ def context_line(state: State, p: Palette) -> Text:
         return Text.assemble(
             (f"{current.title} until {current.end:%H:%M}", p.quiet),
             (" · ", p.whisper),
-            (f"{span_text(state.free_minutes or 0)} free after", p.quiet),
+            (f"then {nxt.title} at {nxt.start:%H:%M}", p.quiet),
         )
     if current:
         return Text(f"{current.title} until {current.end:%H:%M}", style=p.quiet)
-    if nxt and state.free_minutes is not None:
-        return Text.assemble(
-            (f"{span_text(state.free_minutes)} free before ", p.quiet),
-            (f"{nxt.title}", p.body),
-            (f" at {nxt.start:%H:%M}", p.quiet),
-        )
+    if nxt:
+        minutes = max(0, int((nxt.start - state.now).total_seconds() // 60))
+        if minutes <= 1:
+            return Text(f"{nxt.title} starts now", style=p.quiet)
+        if minutes < 60:
+            return Text(f"{nxt.title} in {minutes}m", style=p.quiet)
+        if state.free_minutes is not None:
+            return Text.assemble(
+                (f"{span_text(state.free_minutes)} free before ", p.quiet),
+                (f"{nxt.title}", p.body),
+                (f" at {nxt.start:%H:%M}", p.quiet),
+            )
+        return Text(f"{nxt.title} at {nxt.start:%H:%M}", style=p.quiet)
     return Text("no more commitments today · the day is yours", style=p.quiet)
 
 
@@ -252,18 +266,25 @@ def hero_block(
     inner = max(0, width - 2)
     action = state.do_now
 
-    label = Text("NOW", style=p.style(p.accent, bold=True))
-    hint = keycap("d", "done", p) if action else Text("")
+    label = Text("DO THIS NOW", style=p.style(p.accent, bold=True))
+    hint = keycap("d", "mark done", p) if action else Text("")
     lines: list[Text] = [row(label, hint, inner)]
 
     if roomy:
         lines.append(blank(inner))
 
     if action is None:
-        lines.append(Text("— nothing pending", style=p.style(p.muted, bold=True)))
-        lines.append(Text("press a to add a task · n to leave a note", style=p.quiet))
-        if not compact:
-            lines.append(context_line(state, p))
+        lines.append(Text("NOTHING QUEUED", style=p.style(p.text, bold=True)))
+        lines.append(Text("Add the next thing:", style=p.quiet))
+        actions = Text()
+        actions.append_text(button("a", "add a task", p))
+        actions.append("   ", style=p.whisper)
+        actions.append_text(button("n", "note", p))
+        actions.append("   ", style=p.whisper)
+        actions.append_text(button("u", "undo", p))
+        actions.append("   ", style=p.whisper)
+        actions.append_text(button("?", "guide", p))
+        lines.append(actions)
     else:
         lines.append(Text(action.title, style=p.strong))
         meta = Text()
@@ -293,7 +314,7 @@ def next_block(state: State, width: int, p: Palette, limit: int = 2) -> list[Tex
     actions = [action for action in state.then if action is not state.do_now][:limit]
     if not actions:
         return []
-    lines = [section_label("next", width, p)]
+    lines = [section_label("up next", width, p)]
     for action in actions:
         marker = Text("○ ", style=p.quiet)
         title = Text(action.title, style=p.body)
@@ -433,7 +454,7 @@ def free_block(state: State, width: int, p: Palette, limit: int = 3) -> list[Tex
         return []
     _, last_end = state.free_blocks[-1]
     lines = [
-        section_label("free", width, p, right=Text(f"until {last_end:%H:%M}", style=p.whisper))
+        section_label("open time", width, p, right=Text(f"until {last_end:%H:%M}", style=p.whisper))
     ]
     for start, end in state.free_blocks[:limit]:
         minutes = int((end - start).total_seconds() // 60)
@@ -448,7 +469,7 @@ def compact_slipping(state: State, width: int, p: Palette) -> Text:
         labels[name] for name, source in state.sources.items() if not source.ok and name in labels
     ]
     head = Text()
-    head.append("SLIPPING  ", style=p.style(p.muted, bold=True))
+    head.append("ATTENTION  ", style=p.style(p.muted, bold=True))
     if not state.rotting and not problems:
         head.append("— nothing stale", style=p.whisper)
         return fit_text(head, width)
@@ -480,13 +501,13 @@ def compact_momentum(state: State, width: int, p: Palette) -> Text:
         (str(m.days_active), day_label),
     ]
     line = Text()
-    line.append("MOMENTUM  ", style=p.style(p.muted, bold=True))
+    line.append("PROGRESS  ", style=p.style(p.muted, bold=True))
     line.append_text(items_text(parts, p, sep="  "))
     return fit_text(line, width)
 
 
 def slipping_block(state: State, width: int, p: Palette) -> list[Text]:
-    lines = [section_label("slipping", width, p)]
+    lines = [section_label("attention", width, p)]
     labels = {
         "tasks": "tasks",
         "learning": "progress",
@@ -528,7 +549,7 @@ def momentum_block(state: State, width: int, p: Palette) -> list[Text]:
         (str(m.days_active), day_label),
     ]
     sep = "  " if compact else "   "
-    return [section_label("momentum", width, p), fit_text(items_text(parts, p, sep=sep), width)]
+    return [section_label("progress", width, p), fit_text(items_text(parts, p, sep=sep), width)]
 
 
 def footer_block(
@@ -541,51 +562,68 @@ def footer_block(
     refreshed_at: datetime | None = None,
     hint: str | None = None,
 ) -> Text:
-    keys = [
+    d_label = "mark done" if state.do_now else "done"
+    full = [
+        ("a", "add"),
+        ("n", "note"),
+        ("d", d_label),
+        ("u", "undo"),
+        ("r", "refresh"),
+        ("?", "guide"),
+        ("q", "quit"),
+    ]
+    mid = [
+        ("a", "add"),
+        ("n", "note"),
+        ("d", d_label),
+        ("u", "undo"),
+        ("?", "guide"),
+        ("q", "quit"),
+    ]
+    short = [
         ("a", "add"),
         ("n", "note"),
         ("d", "done"),
-        ("r", "refresh"),
+        ("u", "undo"),
         ("?", "help"),
         ("q", "quit"),
     ]
+
     if hint:
         right = Text(hint, style=p.whisper)
     elif flash:
         style = p.good if flash_kind == "ok" else (p.bad if flash_kind == "bad" else p.quiet)
         right = Text(flash, style=style)
+    elif state.age != "fresh" and refreshed_at:
+        right = Text(f"partial · {refreshed_at:%H:%M}", style=p.bad)
+    elif refreshed_at:
+        right = Text(f"refreshed {refreshed_at:%H:%M}", style=p.quiet)
     else:
-        compact = width < 74
-        style = p.quiet
-        if refreshed_at and state.age != "fresh":
-            stamp = "partial" if compact else f"partial · {refreshed_at:%H:%M}"
-            style = p.bad
-        elif refreshed_at:
-            stamp = f"{refreshed_at:%H:%M}" if compact else f"refreshed {refreshed_at:%H:%M}"
-        else:
-            stamp = ""
-        right = Text(stamp, style=style)
+        right = Text("")
 
-    if width < 44:
-        keys = [("a", "add"), ("d", "done"), ("r", "refresh"), ("q", "quit")]
-    sep = "  " if width < 72 else "   "
-    left = Text()
-    for index, (key, name) in enumerate(keys):
-        if index:
-            left.append(sep, style=p.whisper)
-        left.append_text(keycap(key, name, p))
+    def build(keys: list[tuple[str, str]], sep: str) -> Text:
+        line = Text()
+        for index, (key, name) in enumerate(keys):
+            if index:
+                line.append(sep, style=p.whisper)
+            line.append_text(keycap(key, name, p))
+        return line
 
+    if width >= 84:
+        keys, sep = full, "   "
+    elif width >= 68:
+        keys, sep = mid, "   "
+    else:
+        keys, sep = short, "  "
+
+    left = build(keys, sep)
     budget = width - left.cell_len - 1
     if budget >= 7:
+        if not flash and not hint and refreshed_at and right.cell_len > budget:
+            compact = "partial" if state.age != "fresh" else f"{refreshed_at:%H:%M}"
+            right = Text(compact, style=p.bad if state.age != "fresh" else p.quiet)
         return row(left, truncate_text(right, budget), width)
-    if left.cell_len <= width:
-        return row(left, Text(""), width)
-    return row(truncate_text(left, width), Text(""), width)
-
-
-# ---------------------------------------------------------------------------
-# screen
-# ---------------------------------------------------------------------------
+    return fit_text(left, width)
 
 
 def render_screen(
@@ -629,7 +667,7 @@ def render_screen(
             today_lines = today_block(state, right_w, p, limit=event_limit)
             empty_next = "— nothing after this" if state.do_now else "— nothing queued"
             left = next_lines or [
-                section_label("next", left_w, p),
+                section_label("up next", left_w, p),
                 Text(empty_next, style=p.whisper),
             ]
             rows = max(len(left), len(today_lines))
@@ -643,10 +681,10 @@ def render_screen(
             lines.extend([blank(content)] * gap)
         else:
             next_lines = next_block(state, content, p, limit=next_limit)
-            if not next_lines and not tight:
-                empty_next = "— nothing after this" if state.do_now else "— nothing queued"
+            if not next_lines and not tight and state.do_now is not None:
+                empty_next = "— nothing after this"
                 next_lines = [
-                    section_label("next", content, p),
+                    section_label("up next", content, p),
                     Text(empty_next, style=p.whisper),
                 ]
             if next_lines:
@@ -720,21 +758,22 @@ def render_help(
     def key(k: str, label: str, note: str) -> Text:
         line = Text()
         head = keycap(k, label, p)
-        line.append_text(fit_text(head, 11))
+        line.append_text(fit_text(head, 13))
         line.append(note, style=p.quiet)
         return fit_text(line, content)
 
     lines = header_block(state, content, p)
     lines.append(blank(content))
-    lines.append(Text("HELP", style=p.strong))
+    lines.append(Text("HOW TO USE HELM", style=p.strong))
     lines.append(blank(content))
     lines.extend(
         [
-            key("d", "done", "complete the current item — the next one moves up"),
-            key("a", "add", "append a task to tasks.md · enter saves · esc cancels"),
+            key("d", "mark done", "finish the top thing — the next one moves up"),
+            key("u", "undo", "put the last completed thing back in the queue"),
+            key("a", "add", "add a task to tasks.md · enter saves · esc cancels"),
             key("n", "note", "write a timestamped note to inbox/"),
             key("r", "refresh", "re-read every source and rebuild the screen"),
-            key("?", "help", "close this help"),
+            key("?", "guide", "close this guide"),
             key("q", "quit", "leave helm"),
         ]
     )
@@ -772,6 +811,125 @@ def render_help(
     help_footer.append(" close", style=p.quiet)
     help_footer.append("   ·   any key closes", style=p.whisper)
     body.append(fit_text(help_footer, content))
+
+    out = Text()
+    for index, line in enumerate(body[:height]):
+        out.append(" " * PAD_X)
+        out.append_text(clip(line, content))
+        if index < height - 1:
+            out.append("\n")
+    return out
+
+
+def render_welcome(
+    state: State,
+    width: int,
+    height: int,
+    *,
+    palette: Palette = DARK,
+) -> Text:
+    """The once-per-install explanation. Plain words, five steps, no jargon."""
+    p = palette
+    width = max(1, width)
+    height = max(1, height)
+    content = max(1, width - PAD_X * 2)
+
+    if width < 60 or height < 18:
+        lines = [
+            Text("WELCOME TO HELM", style=p.strong),
+            Text(f"needs 60×18 · this is {width}×{height}", style=p.quiet),
+            Text("resize, then press any key", style=p.whisper),
+        ]
+    else:
+        lines = header_block(state, content, p)
+        lines.append(blank(content))
+        lines.append(Text("WELCOME TO HELM", style=p.strong))
+        lines.append(blank(content))
+        if height >= 24:
+            lines.append(
+                Text("helm reads your files and tells you one thing to do next.", style=p.quiet)
+            )
+            lines.append(blank(content))
+
+        def step(number: str, parts: list[tuple[str, str]]) -> Text:
+            line = Text(f"{number}  ", style=p.whisper)
+            for text, style in parts:
+                line.append(text, style=style)
+            return fit_text(line, content)
+
+        lines.append(
+            step(
+                "1",
+                [
+                    ("Read ", p.quiet),
+                    ("DO THIS NOW", p.warm_bold),
+                    (" — that is the one thing.", p.quiet),
+                ],
+            )
+        )
+        lines.append(
+            step(
+                "2",
+                [
+                    ("Press ", p.quiet),
+                    ("d", p.warm_bold),
+                    (" when it is done — the next thing moves up.", p.quiet),
+                ],
+            )
+        )
+        lines.append(
+            step(
+                "3",
+                [
+                    ("Press ", p.quiet),
+                    ("a", p.warm_bold),
+                    (" to add a task, or ", p.quiet),
+                    ("n", p.warm_bold),
+                    (" to write a note.", p.quiet),
+                ],
+            )
+        )
+        lines.append(
+            step(
+                "4",
+                [
+                    ("Press ", p.quiet),
+                    ("u", p.warm_bold),
+                    (" to undo the last completion.", p.quiet),
+                ],
+            )
+        )
+        lines.append(
+            step(
+                "5",
+                [
+                    ("Press ", p.quiet),
+                    ("?", p.warm_bold),
+                    (" anytime for the full guide.", p.quiet),
+                ],
+            )
+        )
+        lines.append(blank(content))
+        if height >= 24:
+            lines.append(Text("READING", style=p.style(p.muted, bold=True)))
+        files = (
+            "tasks.md · PROGRESS.md · inbox/ · agenda · git"
+            if width >= 76
+            else "tasks.md · PROGRESS.md · inbox/"
+        )
+        lines.append(Text(files, style=p.quiet))
+        lines.append(blank(content))
+        lines.append(Text("Press any key to start.", style=p.warm_bold))
+
+    if width < 60 or height < 18:
+        body = lines[: max(0, height - 1)]
+        while len(body) < height - 1:
+            body.append(blank(content))
+        body.append(Text("any key starts", style=p.whisper))
+    else:
+        body = lines[:height]
+        while len(body) < height:
+            body.append(blank(content))
 
     out = Text()
     for index, line in enumerate(body[:height]):
