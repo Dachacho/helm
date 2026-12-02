@@ -1,190 +1,35 @@
 from __future__ import annotations
 
-from rich.console import Group
-from rich.table import Table
-from rich.text import Text
+import asyncio
+from datetime import datetime
+
+from textual import events
 from textual.app import App, ComposeResult
-from textual.containers import Vertical
-from textual.widgets import Static
+from textual.containers import Horizontal
+from textual.widgets import Input, Static
 
 from .config import Config
-from .flow import build_state, complete_task
-from .state import State, fake_state
+from .flow import (
+    add_note,
+    add_task,
+    build_state,
+    complete_lesson,
+    complete_task,
+    fetch_weather,
+    free_window,
+)
+from .render import DARK, MONO, Palette, render_help, render_screen
+from .state import Source, State, fake_state
 from .store import Store
-
-BG = "#0B0C0E"
-HEADER = "#111317"
-PANEL = "#14171C"
-TEXT = "#E8E8E3"
-MUTED = "#A7ACB5"
-FAINT = "#4A4F57"
-ACCENT = "#E5B567"
-
-
-def truncate(value: str, width: int) -> str:
-    return value if len(value) <= width else value[: width - 1] + "…"
-
-
-def dot_label(title: str) -> Text:
-    text = Text()
-    text.append("● ", style=ACCENT)
-    text.append(title.upper(), style=f"bold {MUTED}")
-    return text
-
-
-def header(state: State) -> Table:
-    grid = Table.grid(expand=True, padding=(0, 2))
-    grid.add_column(justify="left")
-    grid.add_column(justify="center")
-    grid.add_column(justify="right")
-    grid.add_row(
-        Text("helm", style=f"bold {TEXT}"),
-        Text(state.now.strftime("%a %d %b · %H:%M"), style=MUTED),
-        Text(f"{state.weather} · {state.age}", style=MUTED),
-    )
-    return grid
-
-
-def hero(state: State) -> Group:
-    action = state.do_now
-    grid = Table.grid(expand=True)
-    grid.add_column(ratio=1)
-    grid.add_column(justify="right")
-    grid.add_row(dot_label("Now"), Text(f"{action.minutes} min" if action and action.minutes else "", style=MUTED))
-
-    body = Text()
-    if action is None:
-        body.append("— nothing pressing", style=FAINT)
-    else:
-        body.append(action.title, style=f"bold {TEXT}")
-        body.append("\n")
-        body.append(action.reason, style=MUTED)
-    return Group(grid, body)
-
-
-def next_block(state: State) -> Text:
-    text = dot_label("Next")
-    for action in state.then[:2]:
-        text.append("\n  ")
-        text.append("○ ", style=MUTED)
-        text.append(truncate(action.title, 56), style=TEXT)
-        if action.minutes:
-            text.append(f"  {action.minutes}m", style=MUTED)
-    return text
-
-
-def today_block(state: State) -> Group:
-    label = dot_label("Today")
-    if not state.events:
-        return Group(label, Text("— nothing today", style=FAINT))
-
-    grid = Table.grid(expand=True)
-    grid.add_column(width=2)
-    grid.add_column(width=6)
-    grid.add_column(ratio=1)
-    grid.add_column(justify="right", width=4)
-    for event in state.events[:3]:
-        grid.add_row(
-            Text(""),
-            Text(event.start.strftime("%H:%M"), style=ACCENT),
-            Text(truncate(event.title, 50), style=TEXT),
-            Text(f"{event.duration_min}m", style=MUTED),
-        )
-
-    parts: list = [label, grid]
-    if state.weather_detail:
-        parts.append(Text(f"  {state.weather_detail}", style=FAINT))
-    return Group(*parts)
-
-
-def slipping_block(state: State) -> Text:
-    text = dot_label("Slipping")
-    if not state.rotting:
-        text.append("\n  — nothing stale", style=FAINT)
-        return text
-    for item in state.rotting[:2]:
-        text.append("\n  ! ", style=ACCENT)
-        text.append(item, style=MUTED)
-    return text
-
-
-def momentum_block(state: State) -> Group:
-    momentum = state.momentum
-    grid = Table.grid(expand=True)
-    cols = [
-        (f"{momentum.lessons_done}/{momentum.lessons_total}", "lessons"),
-        (str(momentum.commits_week), "commits"),
-        (str(momentum.tasks_done), "tasks"),
-        (str(momentum.days_active), "day" if momentum.days_active == 1 else "days"),
-    ]
-    grid.add_column(width=2)
-    for _ in cols:
-        grid.add_column(justify="left", ratio=1)
-    grid.add_row(
-        Text(""),
-        *[
-            Text.assemble((value, f"bold {TEXT}"), (f" {label}", MUTED))
-            for value, label in cols
-        ],
-    )
-    return Group(dot_label("Momentum"), grid)
-
-
-def footer() -> Text:
-    text = Text()
-    keys = [
-        ("d", "done"),
-        ("r", "refresh"),
-        ("q", "quit"),
-    ]
-    for index, (key, name) in enumerate(keys):
-        if index:
-            text.append("   ", style=FAINT)
-        text.append(key, style=f"bold {ACCENT}")
-        text.append(f" {name}", style=MUTED)
-    return text
+from .term import ColorMode, color_mode
 
 
 class HelmApp(App):
-    CSS = """
-    Screen {
-        background: #0B0C0E;
-        color: #E8E8E3;
-    }
-    #header {
-        height: 1;
-        width: 1fr;
-        padding: 0 2;
-        background: #111317;
-    }
-    #main {
-        height: 1fr;
-        padding: 1 2 0 2;
-    }
-    #hero {
-        width: 1fr;
-        background: #14171C;
-        border-left: solid #E5B567;
-        padding: 0 2;
-        margin-bottom: 1;
-    }
-    .section {
-        width: 1fr;
-        margin-top: 1;
-    }
-    #footer {
-        height: 1;
-        width: 1fr;
-        padding: 0 2;
-        background: #111317;
-    }
-    """
+    """One screen. Renders a State. Never blocks on the network."""
 
-    BINDINGS = [
-        ("q", "quit", "Quit"),
-        ("r", "refresh", "Refresh"),
-        ("d", "done", "Done"),
-    ]
+    CSS_PATH = "theme.tcss"
+    TITLE = "helm"
+    ENABLE_COMMAND_PALETTE = False
 
     def __init__(
         self,
@@ -196,43 +41,230 @@ class HelmApp(App):
         self.state = state or fake_state()
         self.cfg = cfg
         self.store = store
+        self.palette: Palette = MONO if color_mode() is ColorMode.NONE else DARK
+        self.show_help = False
+        self.prompt_kind: str | None = None
+        self.flash: str | None = None
+        self.flash_kind = "ok"
+        self.last_refresh: datetime = self.state.now
+        self._flash_timer = None
+
+    # ------------------------------------------------------------------ lifecycle
+    def compose(self) -> ComposeResult:
+        yield Static("", id="screen")
+        with Horizontal(id="prompt-row"):
+            yield Static("", id="prompt-label")
+            yield Input(compact=True, id="prompt-input", disabled=True)
+            yield Static("enter saves · esc cancels", id="prompt-hint")
 
     def on_mount(self) -> None:
-        self.title = "helm"
+        self._paint()
+        self.set_interval(15, self._tick)
+        self.set_interval(max(60, self._refresh_seconds()), self._auto_refresh)
+        self._maybe_fetch_weather()
 
+    def on_unmount(self) -> None:
+        if self.store is not None:
+            self.store.close()
+
+    def _refresh_seconds(self) -> int:
+        return self.cfg.refresh_seconds if self.cfg else 300
+
+    # ------------------------------------------------------------------ painting
+    def _paint(self, width: int | None = None, height: int | None = None) -> None:
+        size = self.screen.size
+        width = width or size.width
+        height = height or size.height
+        if width <= 0 or height <= 0:
+            return
+        if self.show_help:
+            art = render_help(
+                self.state,
+                width,
+                height,
+                palette=self.palette,
+            )
+        else:
+            art = render_screen(
+                self.state,
+                width,
+                height,
+                palette=self.palette,
+                flash=self.flash,
+                flash_kind=self.flash_kind,
+                refreshed_at=self.last_refresh,
+            )
+        self.query_one("#screen", Static).update(art)
+
+    def _set_flash(self, text: str, kind: str = "ok") -> None:
+        self.flash = text
+        self.flash_kind = kind
+        self._paint()
+        if self._flash_timer is not None:
+            self._flash_timer.stop()
+        self._flash_timer = self.set_timer(4, self._clear_flash)
+
+    def _clear_flash(self) -> None:
+        self.flash = None
+        self._paint()
+
+    def on_resize(self, event: events.Resize) -> None:
+        self._paint(event.size.width, event.size.height)
+
+    def _tick(self) -> None:
+        now = datetime.now()
+        if now.date() != self.state.now.date():
+            self.run_worker(self.action_refresh())
+            return
+        self.state.now = now
+        current, nxt, free = free_window(self.state.events, now)
+        self.state.current_event = current
+        self.state.next_event = nxt
+        self.state.free_minutes = free
+        self.state.free_blocks = [
+            (max(start, now), end) for start, end in self.state.free_blocks if end > now
+        ]
+        self._paint()
+
+    # ------------------------------------------------------------------ data
     async def action_refresh(self) -> None:
         if self.cfg is None or self.store is None:
-            self.notify("no live sources in demo mode")
+            self._set_flash("demo mode")
             return
         self.state = build_state(self.cfg, self.store)
-        await self.recompose()
+        self.last_refresh = self.state.now
+        self.flash = None
+        self._paint()
+        self._maybe_fetch_weather()
 
+    def _auto_refresh(self) -> None:
+        self.run_worker(self.action_refresh())
+
+    def _maybe_fetch_weather(self) -> None:
+        if self.cfg is None or self.store is None:
+            return
+        source = self.state.sources.get("weather")
+        if source is not None and source.ok and (source.age_seconds or 0) < 1800:
+            return
+        self.run_worker(self._fetch_weather(), name="weather", exclusive=True)
+
+    async def _fetch_weather(self) -> None:
+        if self.cfg is None or self.store is None:
+            return
+        current, detail = await asyncio.to_thread(fetch_weather, self.cfg)
+        if current == "—":
+            return
+        self.store.cache_set("weather.current", current)
+        self.store.cache_set("weather.detail", detail)
+        self.state.weather = current
+        self.state.weather_detail = detail
+        self.state.sources["weather"] = Source("weather", age_seconds=0)
+        self._paint()
+
+    # ------------------------------------------------------------------ actions
     async def action_done(self) -> None:
         action = self.state.do_now
-        if action is None or self.cfg is None or self.store is None:
-            self.notify("nothing to mark done")
+        if action is None:
+            self._set_flash("nothing pending")
+            return
+        if self.cfg is None or self.store is None:
+            self._set_flash("demo mode")
             return
 
+        message = "not found"
         if action.kind == "job":
             self.store.mark_done(self.state.now.date(), "job")
-            self.notify("jobs checked for today")
+            message = "✓ jobs checked"
         elif action.kind == "task":
-            if complete_task(self.cfg.tasks_path, action.title):
-                self.notify("task done")
-            else:
-                self.notify("task not found")
+            if complete_task(self.cfg.tasks_path, action.title, action.line):
+                message = "✓ task done"
+        elif action.kind == "lesson":
+            lesson_id = action.id.split(":", 1)[1] if ":" in action.id else ""
+            if complete_lesson(self.cfg.progress_path, lesson_id):
+                message = "✓ lesson done"
         else:
-            self.notify("complete it in the source file")
+            message = "complete it in the source"
+        await self.action_refresh()
+        self._set_flash(message, "ok" if message.startswith("✓") else "bad")
+
+    async def action_add(self) -> None:
+        self._begin_prompt("task")
+
+    async def action_note(self) -> None:
+        self._begin_prompt("note")
+
+    def action_help(self) -> None:
+        self.show_help = not self.show_help
+        self._paint()
+
+    # ------------------------------------------------------------------ prompt
+    def _begin_prompt(self, kind: str) -> None:
+        if self.prompt_kind is not None:
+            return
+        self.prompt_kind = kind
+        label = self.query_one("#prompt-label", Static)
+        label.update("+ task" if kind == "task" else "+ note")
+        prompt = self.query_one("#prompt-input", Input)
+        prompt.disabled = False
+        prompt.value = ""
+        prompt.placeholder = "what needs doing?" if kind == "task" else "what is on your mind?"
+        self.query_one("#prompt-row").display = True
+        prompt.focus()
+        self._paint()
+
+    def _end_prompt(self) -> None:
+        self.prompt_kind = None
+        self.query_one("#prompt-row").display = False
+        prompt = self.query_one("#prompt-input", Input)
+        prompt.disabled = True
+        prompt.value = ""
+        self.set_focus(None)
+        self._paint()
+
+    async def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id != "prompt-input":
+            return
+        value = event.value.strip()
+        kind = self.prompt_kind
+        self._end_prompt()
+        if not value or self.cfg is None:
+            return
+        if kind == "task":
+            add_task(self.cfg.tasks_path, value)
+            await self.action_refresh()
+            self._set_flash(f"✓ added · {self.state.open_tasks} open")
+        elif kind == "note":
+            path = add_note(self.cfg.inbox_path, value)
+            await self.action_refresh()
+            self._set_flash(f"✓ noted · {path.name}")
+
+    # ------------------------------------------------------------------ keys
+    async def on_key(self, event: events.Key) -> None:
+        if self.show_help:
+            self.show_help = False
+            self._paint()
+            event.stop()
             return
 
-        await self.action_refresh()
+        if self.prompt_kind is not None:
+            if event.key == "escape":
+                self._end_prompt()
+                event.stop()
+            return
 
-    def compose(self) -> ComposeResult:
-        yield Static(header(self.state), id="header")
-        with Vertical(id="main"):
-            yield Static(hero(self.state), id="hero")
-            yield Static(next_block(self.state), classes="section")
-            yield Static(today_block(self.state), classes="section")
-            yield Static(slipping_block(self.state), classes="section")
-            yield Static(momentum_block(self.state), classes="section")
-        yield Static(footer(), id="footer")
+        key = event.key
+        if key == "q":
+            self.exit()
+        elif key == "r":
+            await self.action_refresh()
+        elif key == "d":
+            await self.action_done()
+        elif key == "a":
+            await self.action_add()
+        elif key == "n":
+            await self.action_note()
+        elif key in {"question_mark", "?"}:
+            self.action_help()
+        else:
+            return
+        event.stop()

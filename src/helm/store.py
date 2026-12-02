@@ -130,6 +130,16 @@ class Store:
         )
         self.conn.commit()
 
+    def cache_age_seconds(self, key: str) -> int | None:
+        row = self.conn.execute("SELECT updated_at FROM cache WHERE key = ?", (key,)).fetchone()
+        if not row:
+            return None
+        try:
+            updated = datetime.fromisoformat(row["updated_at"])
+        except ValueError:
+            return None
+        return max(0, int((datetime.now() - updated).total_seconds()))
+
     def cache_json(self, key: str) -> dict | None:
         raw = self.cache_get(key)
         if not raw:
@@ -138,3 +148,9 @@ class Store:
             return json.loads(raw)
         except json.JSONDecodeError:
             return None
+
+    def close(self) -> None:
+        try:
+            self.conn.close()
+        except Exception:  # noqa: BLE001, S110  # pragma: no cover - defensive
+            pass

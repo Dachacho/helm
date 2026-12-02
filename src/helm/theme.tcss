@@ -1,0 +1,63 @@
+Screen {
+    background: #0B0C0E;
+    color: #E8E8E3;
+    overflow: hidden;
+}
+
+#screen {
+    width: 1fr;
+    height: 1fr;
+    padding: 0;
+    margin: 0;
+    text-wrap: nowrap;
+    overflow: hidden;
+}
+
+#prompt-row {
+    display: none;
+    dock: bottom;
+    height: 1;
+    width: 1fr;
+    padding: 0 2;
+    background: #0B0C0E;
+    layer: overlay;
+}
+
+#prompt-label {
+    width: auto;
+    height: 1;
+    color: #E5B567;
+    text-style: bold;
+    padding: 0 1 0 0;
+}
+
+#prompt-input {
+    width: 1fr;
+    height: 1;
+    border: none;
+    padding: 0;
+    background: #0B0C0E;
+    color: #E8E8E3;
+}
+
+#prompt-input:focus {
+    border: none;
+    background: #0B0C0E;
+    background-tint: transparent;
+}
+
+#prompt-input > .input--cursor {
+    background: #E5B567;
+    color: #0B0C0E;
+}
+
+#prompt-input > .input--placeholder {
+    color: #4A4F57;
+}
+
+#prompt-hint {
+    width: auto;
+    height: 1;
+    color: #4A4F57;
+    padding: 0 0 0 2;
+}
