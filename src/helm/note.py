@@ -26,9 +26,12 @@ from datetime import date, datetime, time
 from pathlib import Path
 
 from .editor.parse import (
+    _DAY,
     _DAY_MONTH,
+    _EDGE,
     _EVERY_DAYS,
     _ISO_DATE,
+    _MONTH,
     _MONTH_DAY,
     _TODAY,
     _TOMORROW,
@@ -56,6 +59,23 @@ _BOX = re.compile(r"^- \[([ xX])\](?: |$)")
 
 _DONE = re.compile(r"(?i)@done\s+(\d{4})-(\d{2})-(\d{2})\b")
 _DONE_TOKEN = re.compile(r"(?i)\s*@done\s+\d{4}-\d{2}-\d{2}\b")
+
+# The full date grammar only matters for a line that can carry metadata. This
+# one search is the gate: a word the parser reads as a date or a repeat, a clock
+# time, or an ISO date. Bare digits (`v0.4`, `line 000123`) are not hints, which
+# is what keeps a prose-heavy 50k-line note cheap to project. The pattern is
+# matched against the lowercased line: case-insensitive matching costs twice as
+# much as one `str.lower()`.
+_HINT = re.compile(
+    rf"(?:"
+    rf"\b(?:today|tomorrow|daily|weekly|monthly|every)\b"
+    rf"|\b{_DAY}\b"
+    rf"|\b{_MONTH}\b"
+    rf"|\b\d{{1,2}}:\d{{2}}\b"
+    rf"|\b\d{{1,2}}\s*(?:am|pm|a\.m\.|p\.m\.)"
+    rf"|\b\d{{4}}-\d{{2}}-\d{{2}}\b"
+    rf")"
+)
 
 SEARCH_MIN = 3
 
@@ -182,9 +202,15 @@ def parse_line(text: str, now: datetime, *, marker: date | None = None) -> LineI
     ``marker`` is the day above the line; it anchors relative dates and bare
     clock times. A repeating line with an ``@done`` stamp is due at the next
     occurrence after that stamp, never at the stamp itself.
+
+    A line with no checkbox and no date, time, repeat or ``#`` in it cannot
+    carry note metadata, so it skips the grammar and is prose with a trimmed
+    title. That fast path is what keeps a 50k-line prose-heavy note cheap to
+    project; it changes no classification.
     """
     today = now.date()
-    if not text.strip():
+    stripped = text.strip()
+    if not stripped:
         return LineInfo(
             kind="blank",
             text=text,
@@ -200,19 +226,36 @@ def parse_line(text: str, now: datetime, *, marker: date | None = None) -> LineI
             checked=False,
         )
 
-    marker_date = None if _is_archive(text) else parse_marker(text, today)
-    if _is_archive(text) or marker_date is not None:
+    if stripped.startswith("##"):
+        marker_date = None if _is_archive(text) else parse_marker(text, today)
+        if _is_archive(text) or marker_date is not None:
+            return LineInfo(
+                kind="marker",
+                text=text,
+                title=stripped,
+                due=None,
+                all_day=False,
+                repeat=None,
+                tags=(),
+                minutes=None,
+                done=None,
+                marker=marker_date,
+                has_box=False,
+                checked=False,
+            )
+
+    if _BOX.match(text) is None and "#" not in text and _HINT.search(text.lower()) is None:
         return LineInfo(
-            kind="marker",
+            kind="prose",
             text=text,
-            title=text.strip(),
+            title=stripped.strip(_EDGE),
             due=None,
             all_day=False,
             repeat=None,
             tags=(),
             minutes=None,
             done=None,
-            marker=marker_date,
+            marker=None,
             has_box=False,
             checked=False,
         )

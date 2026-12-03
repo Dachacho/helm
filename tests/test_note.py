@@ -8,7 +8,9 @@ those tests build their markers from ``date.today()``.
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+import time
+from datetime import date, datetime, timedelta
+from datetime import time as clock_time
 from pathlib import Path
 
 import pytest
@@ -192,6 +194,73 @@ def test_stale_monthly_stamp_advances_to_the_next_occurrence() -> None:
 
 
 # ---------------------------------------------------------------------------
+# the plain-prose fast path
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "v0.4 shipped",
+        "prose line 000123: a note about the parser and the rail",
+        "version 2.0 is out",
+    ],
+)
+def test_plain_numbers_are_not_a_date_hint(text: str) -> None:
+    info = parse_line(text, NOW)
+    assert info.kind == "prose"
+    assert info.title == text
+    assert info.due is None
+    assert info.repeat is None
+    assert info.tags == ()
+    assert info.minutes is None
+    assert info.done is None
+
+
+def test_fast_prose_trims_edge_characters() -> None:
+    info = parse_line("— follow up on the parser", NOW)
+    assert info.kind == "prose"
+    assert info.title == "follow up on the parser"
+    # A plain bullet is prose that looks like a task; it still titles cleanly.
+    assert parse_line("- read the paper", NOW).title == "read the paper"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "standup today 10:00",
+        "dentist tomorrow",
+        "DENTIST TOMORROW",
+        "gym mon 18:00",
+        "gym friday",
+        "review dec 12",
+        "review december 12",
+        "taxes 2027-03-01",
+        "water plants daily",
+        "read weekly",
+        "pay rent monthly",
+        "gym every mon,wed",
+        "gym Every Mon,Wed",
+        "call 9am",
+        "call 9 pm",
+        "call 9 a.m.",
+        "standup 14:00",
+    ],
+)
+def test_date_hints_still_reach_the_full_parser(text: str) -> None:
+    info = parse_line(text, NOW)
+    assert info.kind == "reminder"
+    assert info.due is not None or info.repeat is not None
+
+
+def test_tagged_prose_still_uses_the_grammar() -> None:
+    info = parse_line("read #health notes", NOW)
+    assert info.kind == "prose"
+    assert info.tags == ("health",)
+    assert info.title == "read notes"
+
+
+# ---------------------------------------------------------------------------
 # complete / uncomplete / promote
 # ---------------------------------------------------------------------------
 
@@ -324,13 +393,13 @@ def test_capture_does_not_mistake_the_archive_for_today() -> None:
 
 def test_marker_above_finds_the_governing_day() -> None:
     real_today = date.today()
-    today_start = datetime.combine(real_today, time.min)
+    today_start = datetime.combine(real_today, clock_time.min)
     yesterday = real_today - timedelta(days=1)
     lines = [
         today_marker(today_start),
         "",
         "- [ ] a",
-        today_marker(datetime.combine(yesterday, time.min)),
+        today_marker(datetime.combine(yesterday, clock_time.min)),
         "- [ ] b",
     ]
     assert marker_above(lines, 2) == (0, real_today)
@@ -577,7 +646,7 @@ def test_fifty_thousand_lines_round_trip(tmp_path: Path) -> None:
     for index in range(50_000):
         if index % 100 == 0:
             day = date(2026, 12, 3) - timedelta(days=index // 100)
-            lines.append(today_marker(datetime.combine(day, time.min)))
+            lines.append(today_marker(datetime.combine(day, clock_time.min)))
         elif index % 9 == 0:
             lines.append(f"- [x] shipped item {index} 🧠")
         elif index % 5 == 0:
@@ -589,3 +658,42 @@ def test_fifty_thousand_lines_round_trip(tmp_path: Path) -> None:
     loaded = Note.load(path)
     assert len(loaded.lines()) == 50_000
     assert loaded.lines() == lines
+
+
+# ---------------------------------------------------------------------------
+# the rail on a real-sized note
+# ---------------------------------------------------------------------------
+
+AUDIT_DAYS = 1000  # 1000 days x 50 lines = 50,000
+
+
+def audit_note() -> list[str]:
+    """A note shaped like the usage audit: prose-heavy, few dates, one marker a day."""
+    lines: list[str] = []
+    serial = 0
+    start = date(2026, 12, 3)
+    for offset in range(AUDIT_DAYS):
+        day = start - timedelta(days=offset)
+        lines.append(today_marker(datetime.combine(day, clock_time.min)))
+        lines.append(f"- [x] shipped item {offset:04d}")
+        lines.append(f"- [ ] call back about item {offset:04d}")
+        lines.append(f"- [ ] dentist {day.isoformat()} 14:00")
+        lines.append(f"standup {day.isoformat()} 10:00")
+        lines.append("")
+        for _ in range(44):
+            lines.append(f"prose line {serial:06d}: a note about the parser and the rail")
+            serial += 1
+    return lines
+
+
+def test_fifty_thousand_line_audit_note_builds_a_rail_under_a_second() -> None:
+    noterail = pytest.importorskip("helm.noterail")  # projected in the merged build
+    lines = audit_note()
+    assert len(lines) == 50_000
+
+    started = time.perf_counter()
+    rail = noterail.build_rail(lines, NOW)
+    elapsed = time.perf_counter() - started
+
+    assert len(rail.rows) > 0  # it really projected the dated lines
+    assert elapsed < 1.0, f"build_rail took {elapsed * 1000:.0f} ms on 50k lines"
