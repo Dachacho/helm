@@ -38,6 +38,7 @@ import inspect
 import os
 import signal
 import stat
+import sys
 import time
 from collections.abc import Sequence
 from datetime import datetime
@@ -106,7 +107,19 @@ TAB_SPACES = "  "
 CARD_KEYS = frozenset({"ctrl+/", "ctrl+underscore", "f1"})
 
 #: The message shown when the file on disk is newer than an unsaved buffer.
-FILE_CHANGED = "file changed · ctrl-l reload"
+#: It is a choice, never a loss: reload theirs, write yours over theirs, or keep
+#: editing with autosave off until one of the first two is chosen.
+CONFLICT_MESSAGE = (
+    "changed on disk · ctrl-l reload · ctrl-o overwrite · esc keep editing"
+)
+#: The same prompt at 60 columns, where 71 cells cannot fit one footer row.
+CONFLICT_MESSAGE_NARROW = (
+    "changed on disk · ctrl-l reload\nctrl-o overwrite · esc keep editing"
+)
+#: A footer answer to an action lives 1.5 s and never stacks.
+NOTICE_SECONDS = 1.5
+#: ``ctrl-l`` with unsaved edits is not a reload: it is a way to lose a line.
+UNSAVED_RELOAD = "unsaved changes · ctrl-s saves first"
 
 #: Always ``alt+r``; the other two spellings are only encoded by some terminals.
 ARCHIVE_CHORDS = frozenset({"alt+r", "ctrl+shift+r", "ctrl+g"})
@@ -167,6 +180,28 @@ def _tilde(path: Path) -> str:
     except (ValueError, RuntimeError, OSError):
         return str(path)
     return f"~/{relative.as_posix()}" if relative.parts else "~"
+
+
+def _one_line(text: object) -> str:
+    """One short human line: a save refusal never grows rows."""
+    words = " ".join(str(text or "").split())
+    return words[:48]
+
+
+def _save_reason(exc: OSError) -> str:
+    """Why a save was refused, in words a footer and a stderr line can carry."""
+    if _NOTE_CHANGED is not None and isinstance(exc, _NOTE_CHANGED):
+        return "file changed on disk"
+    return f"could not save · {_one_line(exc.strerror or exc) or 'unknown error'}"
+
+
+def _not_saved(reason: str) -> None:
+    """The one honest line stderr gets when a dying process could not save."""
+    try:
+        sys.stderr.write(f"helm: not saved — {reason}\n")
+        sys.stderr.flush()
+    except Exception:  # noqa: BLE001 - a dying process still dies
+        return
 
 
 def _read_only_error(path: Path) -> str:
@@ -262,6 +297,12 @@ class NoteApp(App[None]):
         #: True until a successful ``ctrl-l`` after a failed load.
         self.read_only = False
         self.error: str | None = None
+        #: True while an unsaved buffer and a changed file need a decision.
+        self.conflict = False
+        #: The one footer answer, transient or a prompt; never stacks.
+        self.message: str | None = None
+        #: True once a fatal signal has saved (or reported) and asked to exit.
+        self._signal_exit = False
         # Search is the one transient that changes what typing means.
         self.search_open = False
         self.query = ""
@@ -275,6 +316,7 @@ class NoteApp(App[None]):
         self._autosave_timer = None
         self._rail_timer = None
         self._tick_timer = None
+        self._message_timer = None
         #: Previous signal handlers, restored on unmount.
         self._signals: dict[int, object] = {}
         self._save_lock = asyncio.Lock()
@@ -296,19 +338,27 @@ class NoteApp(App[None]):
 
     def on_unmount(self) -> None:
         # Last resort: a normal quit flushes in ``action_quit_note``. If the app
-        # is torn down some other way, never leave a completed line unsaved.
-        for timer in (self._autosave_timer, self._rail_timer, self._tick_timer):
+        # is torn down some other way, never leave a completed line unsaved
+        # silently: a refusal on the way out says so on stderr.
+        for timer in (
+            self._autosave_timer,
+            self._rail_timer,
+            self._tick_timer,
+            self._message_timer,
+        ):
             if timer is not None:
                 timer.stop()
         self._restore_signal_handlers()
-        if self.read_only:
-            # A note that could not be read is never written, not even here.
+        if self.read_only or self._signal_exit:
+            # A note that could not be read is never written, not even here;
+            # and a signal that already saved or reported must not repeat it.
             return
         if self.dirty and not self.demo:
             try:
                 self.note.save(list(self.buffer.lines))
-            except OSError:
-                pass
+            except OSError as exc:
+                _not_saved(_save_reason(exc))
+                return
             self.dirty = False
             self._dirty_since = None
 
@@ -349,25 +399,43 @@ class NoteApp(App[None]):
         self._signals.clear()
 
     def _on_signal(self, signum: int, frame: FrameType | None) -> None:
-        """Never swallow a fatal signal into a live app: save, restore, exit."""
-        self._save_on_signal()
+        """Never swallow a fatal signal into a live app: save, restore, exit.
+
+        A save that is refused is not a clean exit: the terminal comes back,
+        stderr carries the one line, and the status is 1. A signal that arrives
+        after the line reached the disk is still a zero.
+        """
+        reason = self._save_on_signal()
         self._restore_terminal()
+        self._signal_exit = True
+        if reason is not None:
+            _not_saved(reason)
+            try:
+                self.exit(return_code=1)
+            except Exception:  # noqa: BLE001 - a dying process must still die
+                return
+            return
         try:
-            self.exit(0)
+            self.exit(return_code=0)
         except Exception:  # noqa: BLE001 - a dying process must still die
             return
 
-    def _save_on_signal(self) -> None:
-        """The synchronous save a signal needs: no debounce, no worker."""
+    def _save_on_signal(self) -> str | None:
+        """The synchronous save a signal needs: no debounce, no worker.
+
+        Returns the reason the line could not be written, or None when the note
+        is on disk (or there was nothing to write).
+        """
         if self.read_only or self.demo or not self.dirty:
-            return
+            return None
         try:
             self.note.save(list(self.buffer.lines))
-        except OSError:
-            # Includes ``NoteChangedOnDisk``: the other writer keeps their file.
-            return
+        except OSError as exc:
+            # ``NoteChangedOnDisk`` included: the other writer keeps their file.
+            return _save_reason(exc)
         self.dirty = False
         self._dirty_since = None
+        return None
 
     def _restore_terminal(self) -> None:
         """Leave the alt screen and show the cursor, if there is a driver."""
@@ -413,6 +481,8 @@ class NoteApp(App[None]):
         self.hit_index = -1
         self.card = False
         self.scroll = 0
+        self.conflict = False
+        self.message = None
 
     def _enter_read_only(self) -> None:
         """Show why the note could not be read; it is not an editor any more."""
@@ -431,6 +501,8 @@ class NoteApp(App[None]):
         self.hit_index = -1
         self.card = False
         self.scroll = 0
+        self.conflict = False
+        self.message = None
 
     # ------------------------------------------------------------------ painting
 
@@ -480,6 +552,7 @@ class NoteApp(App[None]):
             error=error,
             demo=self.demo,
             search_open=self.search_open,
+            message=self.message,
             **extra,
         )
         self.scroll = self.frame.scroll
@@ -495,6 +568,53 @@ class NoteApp(App[None]):
             self.cursor_position = Offset(column, row)
         except Exception:  # noqa: BLE001 - not every driver has a cursor to move
             return
+
+    # ------------------------------------------------------------------ the answer
+
+    def _show_message(self, message: str, *, seconds: float | None = None) -> None:
+        """One footer line answers an action; a newer answer replaces it."""
+        if self._message_timer is not None:
+            self._message_timer.stop()
+            self._message_timer = None
+        self.message = message
+        if seconds is not None:
+            self._message_timer = self.set_timer(seconds, self._clear_message)
+        self._paint()
+
+    def _clear_message(self) -> None:
+        self._message_timer = None
+        if self.message is None:
+            return
+        self.message = None
+        self._paint()
+
+    def _conflict_text(self) -> str:
+        """The prompt in the widest form that still fits one footer row."""
+        try:
+            width = self.screen.size.width
+        except Exception:  # noqa: BLE001 - no screen yet, no prompt to fit
+            return CONFLICT_MESSAGE
+        return CONFLICT_MESSAGE if width >= STRIP_MIN_WIDTH else CONFLICT_MESSAGE_NARROW
+
+    def _stop_autosave(self) -> None:
+        if self._autosave_timer is not None:
+            self._autosave_timer.stop()
+            self._autosave_timer = None
+
+    def _enter_conflict(self) -> None:
+        """Another writer owns the file: ask, do not write, do not exit."""
+        self.conflict = True
+        self._stop_autosave()
+        self.message = self._conflict_text()
+        if self._message_timer is not None:
+            self._message_timer.stop()
+            self._message_timer = None
+        self._paint()
+
+    def _save_failed(self, exc: OSError) -> None:
+        """A save that is not a changed file: say why, stop, wait for ctrl-s."""
+        self._stop_autosave()
+        self._show_message(f"{_save_reason(exc)} · ctrl-s retries")
 
     # ------------------------------------------------------------------ layout
 
@@ -564,7 +684,10 @@ class NoteApp(App[None]):
         self.dirty = True
         if self._dirty_since is None:
             self._dirty_since = time.monotonic()
-        self._schedule_autosave()
+        if not self.conflict:
+            # While a save conflict is open autosave is off: an unanswered
+            # question is not retried behind the reader's back.
+            self._schedule_autosave()
         self._schedule_rail()
         self._paint()
 
@@ -630,8 +753,16 @@ class NoteApp(App[None]):
         self._changed()
 
     async def action_quit_note(self) -> None:
-        """Save the note and leave; the terminal is restored by Textual."""
-        await self._flush()
+        """Save the note and leave; a refused save never exits clean."""
+        if self.conflict:
+            # The prompt is the answer: quitting would drop the buffer silently.
+            self._enter_conflict()
+            return
+        saved = await self._flush()
+        if not saved or self.conflict:
+            if self.conflict:
+                self._enter_conflict()
+            return
         self.exit(0)
 
     def _below_minimum(self) -> bool:
@@ -673,8 +804,14 @@ class NoteApp(App[None]):
             return
 
         if key == "escape":
+            # Never destroys text: it dismisses the one footer answer and the
+            # selection. A dismissed save conflict stays unresolved, so quit
+            # still refuses and ctrl-s asks the same question again.
             self.buffer.clear_selection()
-            self._paint()
+            if self.message is not None:
+                self._clear_message()
+            else:
+                self._paint()
             event.stop()
             return
 
@@ -761,8 +898,10 @@ class NoteApp(App[None]):
             self._undo()
         elif key == "ctrl+s":
             self._save_now()
+        elif key == "ctrl+o":
+            self._overwrite()
         elif key == "ctrl+l":
-            self._reload()
+            self._reload(force=self.conflict)
         elif key in CARD_KEYS:
             self.card = True
             self._paint()
@@ -948,11 +1087,16 @@ class NoteApp(App[None]):
         self.render_cache = None
         self._changed()
 
-    def _reload(self) -> None:
-        """``ctrl-l``: re-read the file only when nothing unsaved would be lost."""
-        if self.dirty:
-            self.error = FILE_CHANGED
-            self._paint()
+    def _reload(self, *, force: bool = False) -> None:
+        """``ctrl-l``: re-read the file.
+
+        With no unsaved work it is an ordinary reload. In an open save conflict
+        it is the documented choice to take theirs and drop yours. With unsaved
+        work and no conflict it refuses, because a key that discards a line
+        without being asked is the bug this release exists to remove.
+        """
+        if self.dirty and not force:
+            self._show_message(UNSAVED_RELOAD, seconds=NOTICE_SECONDS)
             return
         self._reload_worker()
 
@@ -1036,21 +1180,24 @@ class NoteApp(App[None]):
         """The max interval: typing without a pause still reaches the disk.
 
         A trailing debounce alone never fires while a key lands every 50 ms, so
-        the note is flushed at least once a second while it stays dirty.
+        the note is flushed at least once a second while it stays dirty. A save
+        conflict pauses this clock; ctrl-s is the way to ask again.
         """
-        if self._dirty_since is None or not self.dirty:
+        if self.conflict or self._dirty_since is None or not self.dirty:
             return
         if time.monotonic() - self._dirty_since >= AUTOSAVE_MAX:
             self._save_now()
 
     def _save_now(self) -> None:
-        if self._autosave_timer is not None:
-            self._autosave_timer.stop()
-            self._autosave_timer = None
-        self._save()
+        self._stop_autosave()
+        # ctrl-s during a conflict is the reader asking the same question again;
+        # the stamp check decides whether the answer changed.
+        self._save(retry=self.conflict)
 
-    def _save(self) -> None:
+    def _save(self, *, retry: bool = False) -> None:
         if self.read_only:
+            return
+        if self.conflict and not retry:
             return
         if not self.dirty:
             return
@@ -1060,62 +1207,73 @@ class NoteApp(App[None]):
             self._dirty_since = None
             self._schedule_rail()
             return
-        self._save_worker(self._revision, list(self.buffer.lines))
+        self._save_worker(self._revision, list(self.buffer.lines), False)
+
+    def _overwrite(self) -> None:
+        """``ctrl-o``: write this buffer over the changed file, once, explicitly."""
+        if not self.conflict:
+            return
+        self._stop_autosave()
+        self._save_worker(self._revision, list(self.buffer.lines), True)
 
     def _file_changed(self) -> None:
-        """Another writer owns the file: say so, do not write, stay dirty."""
-        self.error = FILE_CHANGED
-        self._paint()
+        """Another writer owns the file: ask, do not write, stay dirty."""
+        self._enter_conflict()
 
     @work(group="save")
-    async def _save_worker(self, revision: int, lines: list[str]) -> None:
+    async def _save_worker(self, revision: int, lines: list[str], force: bool = False) -> None:
         """Write off the UI thread, one save at a time so the newest wins."""
-        error: str | None = None
+        error: OSError | None = None
         changed = False
         try:
             async with self._save_lock:
-                await asyncio.to_thread(self.note.save, lines)
+                await asyncio.to_thread(self.note.save, lines, force=force)
         except OSError as exc:
             if _NOTE_CHANGED is not None and isinstance(exc, _NOTE_CHANGED):
                 changed = True
             else:
-                error = f"could not save · {exc}"
+                error = exc
         if changed:
             self._file_changed()
             return
         if error is not None:
-            self.error = error
-            self._paint()
+            self._save_failed(error)
             return
-        self.error = None
+        if self.conflict:
+            # The explicit overwrite (or a retried ctrl-s) made the file ours.
+            self.conflict = False
+            self._clear_message()
+            self._show_message("saved over the file on disk", seconds=NOTICE_SECONDS)
         if revision == self._revision:
             self.dirty = False
             self._dirty_since = None
         self._schedule_rail()
 
-    async def _flush(self) -> None:
-        """Save before exit, off the UI thread but awaited to completion."""
-        if self._autosave_timer is not None:
-            self._autosave_timer.stop()
-            self._autosave_timer = None
+    async def _flush(self) -> bool:
+        """Save before exit, off the UI thread but awaited to completion.
+
+        Returns True when the note is on disk (or there was nothing to write);
+        False when the save was refused, so the caller must not exit clean.
+        """
+        self._stop_autosave()
         if self.read_only or not self.dirty:
-            return
+            return True
         if self.demo:
             self.dirty = False
             self._dirty_since = None
-            return
+            return True
         try:
             async with self._save_lock:
                 await asyncio.to_thread(self.note.save, list(self.buffer.lines))
         except OSError as exc:
             if _NOTE_CHANGED is not None and isinstance(exc, _NOTE_CHANGED):
                 self._file_changed()
-                return
-            self.error = f"could not save · {exc}"
-            self._paint()
-            return
+                return False
+            self._save_failed(exc)
+            return False
         self.dirty = False
         self._dirty_since = None
+        return True
 
     # ------------------------------------------------------------------ the rail
 
@@ -1161,12 +1319,15 @@ class NoteApp(App[None]):
         self.dirty = False
         self._dirty_since = None
         self.render_cache = None
-        # Only a successful load clears the read-only state and its reason.
+        # Only a successful load clears the read-only state and its reason, and
+        # with it any save conflict: the buffer is now exactly what is on disk.
         self.read_only = False
         self.error = None
+        self.conflict = False
         if fresh != self.buffer.lines:
             self._replace_lines(fresh, Pos(capture, 0), touch=False)
         else:
             self.buffer.goto(Pos(capture, 0))
             self._paint()
+        self._show_message("reloaded from disk", seconds=NOTICE_SECONDS)
         self._schedule_rail(RAIL_NOW)

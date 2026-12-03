@@ -28,8 +28,12 @@ Type. `enter` commits the line and opens a fresh one above, so the newest line
 is always at the top of today. `ctrl-d` completes a task or promotes the line
 under the cursor into one. `ctrl-t` comes back to today from anywhere in the
 note. Autosave is on, and a dirty note is flushed at least once a second even
-while you keep typing; `ctrl-q` quits. An unreadable note opens read-only — it
-shows the path and `ctrl-l retry`, and no key can overwrite it.
+while you keep typing; `ctrl-q` quits. If another window (or `helm add`) wrote
+the file while you were typing, helm does not guess and does not lose the line:
+the footer asks once — `ctrl-l` reloads their file, `ctrl-o` writes yours over
+it, `esc` keeps editing with autosave off — and `ctrl-q` refuses to exit until
+you choose. An unreadable note opens read-only: it shows the path and
+`ctrl-l retry`, and no key can overwrite it.
 
 ### 80×24
 
@@ -115,8 +119,9 @@ insert mode and no normal mode.
 | `ctrl-f` | find; `enter` next, `shift-enter` previous, `esc` close and select |
 | `ctrl-t` `ctrl-n` | today's capture line / next rail row |
 | `ctrl-z` / `ctrl-shift-z` / `alt-z` / `ctrl-y` | undo / redo |
-| `ctrl-s` `ctrl-q` | save now / quit |
-| `ctrl-l` | reload the file; retry after `note unavailable` |
+| `ctrl-s` `ctrl-q` | save now / quit; while a save conflict is open, `ctrl-s` asks again and `ctrl-q` refuses |
+| `ctrl-o` | overwrite the file that changed on disk with this buffer, once |
+| `ctrl-l` | reload from disk; in a save conflict it takes their file, discarding yours |
 | `ctrl-/` / `F1` | the keys card; any key closes it |
 | `esc` | close the transient, clear the selection |
 

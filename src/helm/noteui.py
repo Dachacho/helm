@@ -704,7 +704,34 @@ _FOOT_READ_ONLY: tuple[tuple[str, str], ...] = (
 )
 
 
-def _footer_rows(width: int, palette: Palette, *, read_only: bool = False) -> list[Text]:
+def _message_rows(message: str, width: int, count: int, palette: Palette) -> list[Text]:
+    """One footer message in the footer's own rows: no stacking, no pane.
+
+    A message longer than the footer wraps by words; the app supplies strings
+    short enough for the column they are painted in, so nothing is truncated.
+    """
+    inner = max(1, width - 2 * PAD)
+    pieces: list[str] = []
+    for line in _clean(message).splitlines():
+        pieces.extend(_wrap_words(line, inner))
+    rows = [Text(" " * PAD + piece, style=palette.body) for piece in pieces[:count]]
+    while len(rows) < count:
+        rows.append(Text())
+    return rows
+
+
+def _footer_rows(
+    width: int,
+    palette: Palette,
+    *,
+    read_only: bool = False,
+    message: str | None = None,
+) -> list[Text]:
+    count = 1 if width >= STRIP_MIN_WIDTH else 2
+    if message:
+        # The footer answers an action with one line; the keys return when it
+        # goes away. Nothing stacks and nothing becomes a pane.
+        return _message_rows(message, width, count, palette)
     if read_only:
         # Only these two keys do anything: saying `ctrl-d done` here would be a
         # false instruction above a file helm cannot write.
@@ -1000,6 +1027,7 @@ def render_frame(
     search_open: bool = False,
     cache: RenderCache | None = None,
     read_only: bool = False,
+    message: str | None = None,
 ) -> Frame:
     """Compose one screen. Exact ``height`` rows, exact ``width`` cells each.
 
@@ -1201,7 +1229,7 @@ def render_frame(
         rows.extend(strip)
 
     rows.append(_rule(width, palette))
-    rows.extend(_footer_rows(width, palette, read_only=read_only))
+    rows.extend(_footer_rows(width, palette, read_only=read_only, message=message))
 
     if len(rows) < height:
         rows.extend(Text(" " * width) for _ in range(height - len(rows)))

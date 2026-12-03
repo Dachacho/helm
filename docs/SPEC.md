@@ -282,8 +282,9 @@ normal, or command mode, and no `:` prompt.
 | `ctrl-f` | find; `enter` next, `shift-enter` previous, `esc` close and select the hit |
 | `ctrl-t` `ctrl-n` | jump to today's capture line / next rail row |
 | `ctrl-z` `ctrl-shift-z` / `alt-z` / `ctrl-y` | undo / redo |
-| `ctrl-s` `ctrl-q` | save now (autosave is on) / quit |
-| `ctrl-l` | reload the file when it changed on disk and the buffer is clean |
+| `ctrl-s` `ctrl-q` | save now (autosave is on) / quit; while a save conflict is open, `ctrl-s` asks again and `ctrl-q` does not exit |
+| `ctrl-o` | overwrite the changed file with this buffer, once, explicitly |
+| `ctrl-l` | reload the file when it changed on disk and the buffer is clean; in a save conflict, take their file and discard yours |
 | `ctrl-/` / `F1` | one static keys card; any key closes it |
 | `esc` | close the transient, clear the selection |
 
@@ -354,7 +355,13 @@ unreadable file, a broken symlink — records one reason and leaves the in-memor
 note empty; that note is never written, and the screen offers `ctrl-l` to retry.
 Each load and each save also records `(st_mtime_ns, st_size)`; if the file
 changed underneath, the save raises `NoteChangedOnDisk` before touching a byte,
-so a second window or `helm add` is never clobbered. Text is UTF-8 with
+so a second window or `helm add` is never clobbered. The app turns that refusal
+into one footer prompt — `changed on disk · ctrl-l reload · ctrl-o overwrite ·
+esc keep editing` — stops autosave, and refuses `ctrl-q` until the reader
+chooses; `ctrl-o` is the one explicit overwrite and `ctrl-l` is the one explicit
+discard. A fatal `SIGTERM`/`SIGHUP`/`SIGINT` restores the terminal, prints
+`helm: not saved — file changed on disk` to stderr and exits 1 rather than
+exiting over the line. Text is UTF-8 with
 `errors="replace"`, one leading BOM is dropped, CRLF/CR are normalised and the
 split is on LF only (U+2028 is text, not a line break). Every line is sanitised
 on load and on save: C0/C1 controls are dropped, tabs become two spaces, and

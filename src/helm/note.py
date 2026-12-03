@@ -679,7 +679,7 @@ class Note:
     def lines(self) -> list[str]:
         return list(self._lines)
 
-    def save(self, lines: Sequence[str]) -> None:
+    def save(self, lines: Sequence[str], *, force: bool = False) -> None:
         """Write atomically: a temp file in the same directory, then rename.
 
         The old note is either fully replaced or untouched. No CRLF and no
@@ -687,6 +687,11 @@ class Note:
         file that changed since this object last saw it, is refused before a
         byte is written: the other writer's bytes survive and the caller decides
         what to do.
+
+        ``force`` is that decision, made explicitly by the reader: it writes
+        this buffer over the changed file once and adopts the new version, so
+        the next save is checked against the file this one wrote. It never
+        bypasses a failed load or a permission lock.
         """
         if self.load_error is not None:
             raise OSError(f"note unavailable · {self.path} · {self.load_error}")
@@ -695,7 +700,7 @@ class Note:
             # would ignore it because only the directory must be writable, so
             # the refusal has to happen here, before the temp file exists.
             raise OSError(f"permission denied · {self.path}")
-        if _stamp_of(self.path) != self.stamp:
+        if not force and _stamp_of(self.path) != self.stamp:
             raise NoteChangedOnDisk(
                 f"note changed on disk · {self.path} · reload before saving",
             )

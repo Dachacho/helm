@@ -628,7 +628,7 @@ async def test_unreadable_note_shows_the_designed_error(tmp_path: Path) -> None:
         assert not app.dirty
 
 
-async def test_ctrl_l_refuses_to_clobber_unsaved_edits(tmp_path: Path) -> None:
+async def test_ctrl_l_with_unsaved_edits_refuses_to_discard_them(tmp_path: Path) -> None:
     path = today_note(tmp_path, "- [ ] one")
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
@@ -636,8 +636,8 @@ async def test_ctrl_l_refuses_to_clobber_unsaved_edits(tmp_path: Path) -> None:
         await type_text(pilot, "unsaved")
         await pilot.press("ctrl+l")
         await pilot.pause()
-        assert app.error == "file changed · ctrl-l reload"
-        assert "file changed · ctrl-l reload" in screen(app)
+        assert app.message == "unsaved changes · ctrl-s saves first"
+        assert "unsaved changes · ctrl-s saves first" in screen(app)
         assert app.buffer.lines[1] == "unsaved"
 
 

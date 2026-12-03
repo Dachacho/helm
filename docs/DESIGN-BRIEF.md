@@ -500,8 +500,10 @@ no timer; all new tests plus the existing suite green; `ruff` clean.
 3. **Whole-file save at 400 ms.** 2.5 MB writes are cheap, but a crash can lose
    a few seconds. Save on quit and on blur; never lose a completed line.
 4. **External edits.** The note is a file; the user may edit it in another
-   editor. Check mtime on focus. If the buffer is clean, reload; if dirty, show
-   `file changed · ctrl-l reload` and never clobber.
+   editor. Check mtime on focus. If the buffer is clean, reload; if dirty, stop
+   autosave and show one footer prompt: `changed on disk · ctrl-l reload ·
+   ctrl-o overwrite · esc keep editing`. Ever clobbering a dirty buffer, or
+   exiting over one, is the failure this guard exists to prevent.
 5. **The rail may be empty most days** because the audit found almost no dated
    lines. That is why the empty rail is designed, and why `ctrl-d` promotion is
    one key. If the rail stays empty for a week, the feature is wrong, not the
