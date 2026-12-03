@@ -28,7 +28,7 @@ from .config import note_path
 from .editor.parse import WEEKDAYS
 from .note import ARCHIVE_MARKER, LineInfo, Note, ensure_capture, parse_line, today_marker
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 #: The demo note is built relative to the clock, so it is honest on any day.
 DEMO_STALE_DAYS = 9
@@ -221,12 +221,37 @@ def add_line(path: Path, text: str, now: datetime) -> None:
     returns the blank line under it (reusing one that is already there). The
     text replaces that blank slot, so the newest line is always directly under
     the marker and the file never grows a blank line per write.
+
+    A note that could not be read is never written over, and any ``OSError`` —
+    a directory, a permission, a note changed underneath — is one stderr line
+    and exit 2. No traceback, no stdout, no half-written file.
     """
     note = Note.load(path)
-    lines, capture = ensure_capture(note.lines(), now)
-    lines[capture] = text
-    note.save(lines)
+    error = _load_error(note)
+    if error:
+        _fail(f"cannot write {path} · {error}")
+    try:
+        lines, capture = ensure_capture(note.lines(), now)
+        lines[capture] = text
+        note.save(lines)
+    except OSError as exc:
+        _fail(f"cannot write {path} · {_reason(exc)}")
     print(f"added · {path}")
+
+
+def _load_error(note: Note) -> str:
+    """The reason ``Note.load`` recorded for a note it could not read.
+
+    ``Note`` records ``load_error`` since v0.4.1; the attribute read keeps the
+    CLI from asserting on a model that predates it, and never invents content.
+    """
+    return str(getattr(note, "load_error", "") or "").strip()
+
+
+def _reason(exc: OSError) -> str:
+    """One human line for an ``OSError``: ``Is a directory``, not the errno noise."""
+    reason = " ".join(str(exc.strerror or exc).split())
+    return reason or exc.__class__.__name__
 
 
 # ---------------------------------------------------------------------------
