@@ -866,6 +866,42 @@ def test_strip_is_unchanged_when_the_caret_is_not_on_a_rail_row():
     assert strip_rows(capture, 80) == strip_rows(elsewhere, 80)
 
 
+def test_search_band_teaches_the_next_hit():
+    """`1/2` alone stopped the newcomer; the band names its own two keys."""
+    lines = [
+        "## thu 03 dec",
+        "",
+        "- [ ] dentist today 14:00",
+        "- [ ] dentist follow-up 12 dec",
+    ]
+    rail = build_rail(lines, NOW)
+    for width, height in SIZES:
+        result = frame(
+            width,
+            height,
+            lines=lines,
+            cursor=Pos(2, 0),
+            rail=rail,
+            query="dentist",
+            hits=[2, 3],
+            hit_index=0,
+            search_open=True,
+        )
+        assert_exact(result, width, height)
+        band = plain_rows(result)[2]
+        assert "1/2" in band, (width, band)
+        assert "enter next · shift-enter prev" in band, (width, band)
+
+
+def test_search_band_says_nothing_under_three_characters():
+    lines = ["## thu 03 dec", "", "- [ ] dentist today 14:00"]
+    result = frame(60, 18, lines=lines, query="de", hits=(), hit_index=-1, search_open=True)
+    band = plain_rows(result)[2]
+    assert "enter next" not in band
+    assert "no match" not in band
+    assert "0/" not in band
+
+
 def test_search_narrows_the_strip_to_the_hits():
     lines = [
         "## thu 03 dec",

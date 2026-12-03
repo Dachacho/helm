@@ -631,6 +631,10 @@ def _search_row(
     if hits:
         current = hit_index + 1 if 0 <= hit_index < len(hits) else 1
         right = Text(f"{current}/{len(hits)}", style=palette.quiet)
+        if len(hits) >= 2:
+            # The counter alone stopped the newcomer at hit 1. The band teaches
+            # its own two keys once there is somewhere to go.
+            right.append("  enter next · shift-enter prev", style=palette.quiet)
     elif len(query.strip()) >= SEARCH_FLOOR:
         right = Text("no match · esc", style=palette.quiet)
     else:
