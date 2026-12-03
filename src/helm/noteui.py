@@ -980,12 +980,16 @@ def _note_cell(marked: bool, piece: Text, note_width: int, palette: Palette) -> 
 
 
 def _error_body(error: str | None, note_width: int, palette: Palette) -> list[Text]:
-    """The unreadable-note body: the message, then the path, in the note column."""
+    """The unreadable-note body: the message, then the path, in the note column.
+
+    The path is the body, not a whisper: it is the one fact the reader needs to
+    fix the note, so it is ``quiet`` (7.45:1), never ``faint`` (2.86:1).
+    """
     text_width = max(1, note_width - GUTTER)
     pieces = (error or "").splitlines() or [""]
     rows: list[Text] = []
     for index, message in enumerate(pieces):
-        style = palette.bad if index == 0 else palette.whisper
+        style = palette.bad if index == 0 else palette.quiet
         piece = Text(truncate(_clean(message.strip()), text_width), style=style)
         rows.append(_note_cell(False, piece, note_width, palette))
     return rows

@@ -965,7 +965,9 @@ def test_read_only_frame_is_the_error_body():
     assert "note unavailable · ctrl-l retry" in rows[3]
     assert rows[4].strip() == "~/helm.md"
     assert DARK.danger in styles_for(result.lines[3], "note unavailable")
-    assert DARK.faint in styles_for(result.lines[4], "~/helm.md")
+    # The path is the body: readable, never faint.
+    assert DARK.muted in styles_for(result.lines[4], "~/helm.md")
+    assert DARK.faint not in styles_for(result.lines[4], "~/helm.md")
     frame_text = "\n".join(rows)
     assert GHOST not in frame_text
     assert "▌" not in frame_text

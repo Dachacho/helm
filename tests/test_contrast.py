@@ -16,7 +16,7 @@ from rich.style import Style
 from rich.text import Text
 
 from helm.notebuf import Pos
-from helm.noterail import build_rail
+from helm.noterail import Rail, build_rail
 from helm.noteui import render_frame
 from helm.theme import DARK
 
@@ -98,3 +98,26 @@ def test_a_done_line_is_at_least_four_point_five_to_one_at_every_size() -> None:
             assert "dim" not in style, f"{width}x{height}: done still relies on SGR dim"
             ratio = contrast(foreground(style), PAPER)
             assert ratio >= 4.5, f"{width}x{height}: done is {ratio:.2f}:1 ({style})"
+
+
+def test_the_unreadable_note_path_is_body_text() -> None:
+    error = "note unavailable · ctrl-l retry\n~/helm.md"
+    result = render_frame(
+        [""],
+        Pos(0, 0),
+        None,
+        Rail(()),
+        NOW,
+        80,
+        24,
+        error=error,
+        read_only=True,
+    )
+    path = row_with(result, "~/helm.md")
+    styles = styles_for(path, "~/helm.md")
+    assert styles, "the path was painted with no style at all"
+    for style in styles:
+        ratio = contrast(foreground(style), PAPER)
+        assert ratio >= 4.5, f"the path is {ratio:.2f}:1 ({style})"
+        assert "dim" not in style
+    assert any(DARK.muted in style or DARK.text in style for style in styles)
