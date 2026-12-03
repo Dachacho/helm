@@ -1,0 +1,430 @@
+"""v0.5 P1.1/P1.6 — word and paragraph motion, on the buffer's one rule.
+
+The contract (`docs/v05/03-contracts.md` §1):
+
+* A word is a maximal run of ASCII letters/digits/underscore; punctuation and
+  whitespace separate words; each CJK character (and any other non-ASCII
+  letter) is a word on its own; ``#tag``, ``2026-12-05`` and ``- [ ] `` split on
+  their punctuation.
+* ``word_right`` lands after the word's last character, ``word_left`` on its
+  first. Across a line end the caret joins the neighbouring word: it skips the
+  gap (including blank lines) and lands on the word itself.
+* ``delete_word_left``/``delete_word_right`` delete that same range in one undo
+  step, deleting a selection instead when there is one.
+* ``paragraph_up``/``paragraph_down`` stop on a blank line or a ``## `` marker,
+  in column 0, clamped at the first and last line.
+
+The tables below are the whole boundary rule; the line-join cases are called out
+because that is where a word rule usually drifts.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from helm.notebuf import Buffer, Pos
+
+FAMILY = "👨\u200d👩\u200d👦"
+
+
+def buf(text: str, col: int = 0) -> Buffer:
+    return Buffer.from_lines([text], Pos(0, col))
+
+
+def snapshots(buffer: Buffer) -> int:
+    return len(buffer._undo)
+
+
+# ---------------------------------------------------------------------------
+# the boundary table
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "start", "end"),
+    (
+        # a plain sentence, from inside, from a gap, and from the end
+        ("the quick brown", 0, 3),
+        ("the quick brown", 3, 9),
+        ("the quick brown", 4, 9),
+        ("the quick brown", 9, 15),
+        ("the quick brown", 10, 15),
+        ("the quick brown", 15, 15),
+        # punctuation separates words
+        ("hello, world!", 0, 5),
+        ("hello, world!", 5, 12),
+        ("hello, world!", 12, 13),
+        # a task marker splits on its punctuation
+        ("- [ ] apply to one job", 0, 11),
+        ("- [ ] apply to one job", 11, 14),
+        # a tag and a date split too
+        ("#tag #health", 0, 4),
+        ("#tag #health", 4, 12),
+        ("2026-12-05", 0, 4),
+        ("2026-12-05", 4, 7),
+        ("2026-12-05", 7, 10),
+        # each CJK character is its own word
+        ("你好世界", 0, 1),
+        ("你好世界", 1, 2),
+        ("你好世界", 2, 3),
+        ("你好世界", 3, 4),
+        # an ASCII run stops where the CJK word starts
+        ("abc你好", 0, 3),
+        ("abc你好", 3, 4),
+        # an emoji is a separator, not a word
+        ("a 🎉 b", 0, 1),
+        ("a 🎉 b", 1, 5),
+        # an accented letter is its own word
+        ("café", 0, 3),
+        ("café", 3, 4),
+        # underscores are word characters
+        ("_id x", 0, 3),
+        # empty and whitespace-only lines stay put
+        ("", 0, 0),
+        ("   ", 0, 3),
+    ),
+)
+def test_word_right_lands_after_the_word(text: str, start: int, end: int) -> None:
+    buffer = buf(text, start)
+    buffer.word_right()
+    assert buffer.cursor == Pos(0, end)
+
+
+@pytest.mark.parametrize(
+    ("text", "start", "end"),
+    (
+        ("the quick brown", 0, 0),
+        ("the quick brown", 3, 0),
+        ("the quick brown", 4, 0),
+        ("the quick brown", 9, 4),
+        ("the quick brown", 10, 4),
+        ("the quick brown", 15, 10),
+        ("hello, world!", 13, 7),
+        ("hello, world!", 12, 7),
+        ("hello, world!", 5, 0),
+        ("hello, world!", 7, 0),
+        ("- [ ] apply to one job", 11, 6),
+        ("- [ ] apply to one job", 14, 12),
+        ("#tag #health", 12, 6),
+        ("#tag #health", 4, 1),
+        ("2026-12-05", 10, 8),
+        ("2026-12-05", 7, 5),
+        ("2026-12-05", 5, 0),
+        ("2026-12-05", 4, 0),
+        ("你好世界", 4, 3),
+        ("你好世界", 1, 0),
+        ("abc你好", 4, 3),
+        ("abc你好", 3, 0),
+        ("a 🎉 b", 5, 4),
+        ("a 🎉 b", 4, 0),
+        ("café", 4, 3),
+        ("café", 3, 0),
+        ("_id x", 4, 0),
+        ("", 0, 0),
+        ("   ", 3, 0),
+    ),
+)
+def test_word_left_lands_on_the_word(text: str, start: int, end: int) -> None:
+    buffer = buf(text, start)
+    buffer.word_left()
+    assert buffer.cursor == Pos(0, end)
+
+
+# ---------------------------------------------------------------------------
+# line joins: the caret joins the neighbouring word, not the line break
+# ---------------------------------------------------------------------------
+
+
+def test_word_motion_crosses_a_line_end() -> None:
+    buffer = Buffer.from_lines(["abc", "def"], Pos(0, 0))
+    buffer.word_right()
+    assert buffer.cursor == Pos(0, 3)
+    buffer.word_right()  # skips the line break and takes "def" whole
+    assert buffer.cursor == Pos(1, 3)
+    buffer.word_right()  # end of the note
+    assert buffer.cursor == Pos(1, 3)
+
+    buffer.word_left()
+    assert buffer.cursor == Pos(1, 0)
+    buffer.word_left()  # back over the line break to the start of "abc"
+    assert buffer.cursor == Pos(0, 0)
+    buffer.word_left()
+    assert buffer.cursor == Pos(0, 0)
+
+
+def test_word_motion_skips_blank_lines() -> None:
+    buffer = Buffer.from_lines(["abc", "", "def"], Pos(0, 3))
+    buffer.word_right()
+    assert buffer.cursor == Pos(2, 3)
+    buffer.word_left()
+    assert buffer.cursor == Pos(2, 0)
+    buffer.word_left()
+    assert buffer.cursor == Pos(0, 0)
+
+
+def test_word_motion_skips_trailing_punctuation_at_a_line_end() -> None:
+    buffer = Buffer.from_lines(["abc.", "def"], Pos(0, 3))
+    buffer.word_right()
+    assert buffer.cursor == Pos(1, 3)
+    buffer.word_left()
+    assert buffer.cursor == Pos(1, 0)
+    buffer.word_left()
+    assert buffer.cursor == Pos(0, 0)
+
+
+def test_word_motion_in_an_empty_buffer_is_a_no_op() -> None:
+    buffer = Buffer.from_lines([""], Pos(0, 0))
+    buffer.word_right()
+    assert buffer.cursor == Pos(0, 0)
+    buffer.word_left()
+    assert buffer.cursor == Pos(0, 0)
+
+
+# ---------------------------------------------------------------------------
+# selection
+# ---------------------------------------------------------------------------
+
+
+def test_extending_by_word_keeps_the_anchor() -> None:
+    buffer = buf("hello world", 0)
+    buffer.word_right(extend=True)
+    assert buffer.anchor == Pos(0, 0)
+    assert buffer.cursor == Pos(0, 5)
+    assert buffer.selected_text() == "hello"
+
+    cleared = buf("hello world", 11)
+    cleared.word_left(extend=True)
+    assert cleared.anchor == Pos(0, 11)
+    assert cleared.cursor == Pos(0, 6)
+    assert cleared.selected_text() == "world"
+
+
+def test_a_plain_word_move_drops_the_selection() -> None:
+    buffer = buf("hello world", 0)
+    buffer.word_right(extend=True)
+    assert buffer.selection() is not None
+    buffer.word_right()
+    assert buffer.selection() is None
+    assert buffer.cursor == Pos(0, 11)
+
+
+# ---------------------------------------------------------------------------
+# delete by word: one step, and the same boundaries
+# ---------------------------------------------------------------------------
+
+
+def test_delete_word_left_is_one_step() -> None:
+    buffer = buf("hello world", 11)
+    buffer.delete_word_left()
+    assert buffer.lines == ["hello "]
+    assert buffer.cursor == Pos(0, 6)
+    assert snapshots(buffer) == 1
+
+    buffer.undo()
+    assert buffer.lines == ["hello world"]
+    assert buffer.cursor == Pos(0, 11)
+
+
+def test_delete_word_left_from_inside_a_word_takes_that_word() -> None:
+    buffer = buf("hello world", 5)
+    buffer.delete_word_left()
+    assert buffer.lines == [" world"]
+    assert buffer.cursor == Pos(0, 0)
+
+
+def test_delete_word_left_takes_the_gap_before_the_word() -> None:
+    buffer = buf("hello world", 6)  # just after the space
+    buffer.delete_word_left()
+    assert buffer.lines == ["world"]
+    assert buffer.cursor == Pos(0, 0)
+
+
+def test_delete_word_left_joins_lines() -> None:
+    buffer = Buffer.from_lines(["abc", "def"], Pos(1, 0))
+    buffer.delete_word_left()
+    assert buffer.lines == ["def"]
+    assert buffer.cursor == Pos(0, 0)
+
+    partial = Buffer.from_lines(["abc", "def"], Pos(1, 2))
+    partial.delete_word_left()
+    assert partial.lines == ["abc", "f"]
+    assert partial.cursor == Pos(1, 0)
+
+
+def test_delete_word_left_at_the_start_is_a_no_op_without_a_snapshot() -> None:
+    buffer = buf("hello", 0)
+    buffer.delete_word_left()
+    assert buffer.lines == ["hello"]
+    assert snapshots(buffer) == 0
+
+
+def test_delete_word_right_is_one_step() -> None:
+    buffer = buf("hello world", 0)
+    buffer.delete_word_right()
+    assert buffer.lines == [" world"]
+    assert buffer.cursor == Pos(0, 0)
+    assert snapshots(buffer) == 1
+    buffer.undo()
+    assert buffer.lines == ["hello world"]
+
+
+def test_delete_word_right_takes_the_gap_before_the_next_word() -> None:
+    buffer = buf("hello world", 5)
+    buffer.delete_word_right()
+    assert buffer.lines == ["hello"]
+    assert buffer.cursor == Pos(0, 5)
+
+
+def test_delete_word_right_joins_lines() -> None:
+    buffer = Buffer.from_lines(["abc", "def"], Pos(0, 1))
+    buffer.delete_word_right()  # inside the word: its own end, no join
+    assert buffer.lines == ["a", "def"]
+    assert buffer.cursor == Pos(0, 1)
+
+    joined = Buffer.from_lines(["abc", "def"], Pos(0, 3))
+    joined.delete_word_right()  # the line break and the next word
+    assert joined.lines == ["abc"]
+    assert joined.cursor == Pos(0, 3)
+
+
+def test_delete_word_right_at_the_end_is_a_no_op_without_a_snapshot() -> None:
+    buffer = buf("hello", 5)
+    buffer.delete_word_right()
+    assert buffer.lines == ["hello"]
+    assert snapshots(buffer) == 0
+
+
+def test_delete_word_left_deletes_a_selection_instead() -> None:
+    buffer = buf("hello world", 0)
+    buffer.goto(Pos(0, 5), extend=True)
+    assert buffer.selected_text() == "hello"
+    buffer.delete_word_left()
+    assert buffer.lines == [" world"]
+    assert snapshots(buffer) == 1
+    buffer.undo()
+    assert buffer.selection() == (Pos(0, 0), Pos(0, 5))
+
+
+def test_delete_word_right_deletes_a_selection_instead() -> None:
+    buffer = buf("hello world", 0)
+    buffer.goto(Pos(0, 5), extend=True)
+    buffer.delete_word_right()
+    assert buffer.lines == [" world"]
+    assert snapshots(buffer) == 1
+
+
+def test_alt_backspace_is_the_same_call_as_delete_word_left() -> None:
+    # The shell maps alt+backspace and ctrl+backspace onto this; the buffer has
+    # exactly one delete-word-left behaviour.
+    buffer = buf("dentist fri 14:00", 11)
+    buffer.delete_word_left()
+    assert buffer.lines == ["dentist  14:00"]
+    assert buffer.cursor == Pos(0, 8)
+
+
+def test_delete_word_left_takes_one_cjk_character() -> None:
+    buffer = buf("你好", 2)
+    buffer.delete_word_left()
+    assert buffer.lines == ["你"]
+    assert buffer.cursor == Pos(0, 1)
+
+
+def test_delete_word_motion_closes_the_typing_run() -> None:
+    buffer = Buffer.from_lines([""], Pos(0, 0))
+    buffer.insert("ab", run=True)
+    buffer.delete_word_left()
+    assert buffer.lines == [""]
+    assert snapshots(buffer) == 2
+
+
+# ---------------------------------------------------------------------------
+# paragraph motion
+# ---------------------------------------------------------------------------
+
+NOTE = [
+    "## wed 02 dec",
+    "- [ ] a",
+    "- [ ] b",
+    "",
+    "## thu 03 dec",
+    "prose that belongs to the day",
+    "",
+    "## archive",
+    "- [ ] an old thing",
+]
+
+
+def test_paragraph_down_stops_on_blank_lines_and_markers() -> None:
+    buffer = Buffer.from_lines(NOTE, Pos(0, 0))
+    seen = []
+    for _ in range(6):
+        buffer.paragraph_down()
+        seen.append(buffer.cursor)
+    # 3 is the blank line, 4 the next marker, 6 the blank, 7 the archive marker,
+    # 8 the last line (clamped), and then it stays.
+    assert seen == [Pos(3, 0), Pos(4, 0), Pos(6, 0), Pos(7, 0), Pos(8, 0), Pos(8, 0)]
+
+
+def test_paragraph_up_stops_on_blank_lines_and_markers() -> None:
+    buffer = Buffer.from_lines(NOTE, Pos(8, 0))
+    seen = []
+    for _ in range(6):
+        buffer.paragraph_up()
+        seen.append(buffer.cursor)
+    assert seen == [Pos(7, 0), Pos(6, 0), Pos(4, 0), Pos(3, 0), Pos(0, 0), Pos(0, 0)]
+
+
+def test_paragraph_motion_lands_in_column_zero() -> None:
+    buffer = Buffer.from_lines(NOTE, Pos(5, 9))
+    buffer.paragraph_down()
+    assert buffer.cursor == Pos(6, 0)
+    buffer.paragraph_up()
+    assert buffer.cursor == Pos(4, 0)
+
+
+def test_paragraph_clamps_at_the_note_ends() -> None:
+    first = Buffer.from_lines(["## wed 02 dec", "prose"], Pos(0, 3))
+    first.paragraph_up()  # nothing above the first line
+    assert first.cursor == Pos(0, 3)
+
+    last = Buffer.from_lines(["## wed 02 dec", "prose"], Pos(1, 3))
+    last.paragraph_down()  # nothing below
+    assert last.cursor == Pos(1, 3)
+
+    no_breaks = Buffer.from_lines(["a", "b"], Pos(0, 1))
+    no_breaks.paragraph_down()  # no boundary: the last line, column 0
+    assert no_breaks.cursor == Pos(1, 0)
+    no_breaks.paragraph_up()  # no boundary: the first line
+    assert no_breaks.cursor == Pos(0, 0)
+
+
+def test_paragraph_motion_extends_the_selection() -> None:
+    buffer = Buffer.from_lines(NOTE, Pos(0, 0))
+    buffer.paragraph_down(extend=True)
+    assert buffer.anchor == Pos(0, 0)
+    assert buffer.cursor == Pos(3, 0)
+    assert buffer.selected_text().splitlines() == NOTE[:3]
+
+    buffer.clear_selection()
+    buffer.goto(Pos(8, 0))
+    buffer.paragraph_up(extend=True)
+    assert buffer.anchor == Pos(8, 0)
+    assert buffer.cursor == Pos(7, 0)
+
+
+def test_paragraph_motion_closes_the_typing_run() -> None:
+    buffer = Buffer.from_lines(["## wed 02 dec", ""], Pos(1, 0))
+    buffer.insert("ab", run=True)
+    buffer.paragraph_up()  # to the marker, column 0
+    buffer.insert("c", run=True)
+    assert buffer.lines == ["c## wed 02 dec", "ab"]
+    assert snapshots(buffer) == 2
+
+
+def test_word_motion_closes_the_typing_run() -> None:
+    buffer = Buffer.from_lines(["ab"], Pos(0, 0))
+    buffer.insert("x", run=True)
+    buffer.word_right()  # to the end of "ab"
+    buffer.insert("y", run=True)
+    assert buffer.lines == ["xaby"]
+    assert snapshots(buffer) == 2

@@ -92,6 +92,21 @@ def _is_word_char(ch: str) -> bool:
     return ch.isascii() and (ch.isalnum() or ch == "_")
 
 
+def _is_own_word(ch: str) -> bool:
+    """True for a non-ASCII letter or digit, which is a word on its own.
+
+    CJK, accented letters and other scripts are not ASCII word characters, so
+    they neither join a typed run nor form a multi-character word; each one is
+    one word for motion.
+    """
+    return not ch.isascii() and unicodedata.category(ch)[0] in ("L", "N")
+
+
+def _is_word_start(ch: str) -> bool:
+    """True for a character motion stops on: a word char or an own-word char."""
+    return _is_word_char(ch) or _is_own_word(ch)
+
+
 def _cluster_end(text: str, start: int) -> int:
     """End of the grapheme-ish cluster that begins at ``start``.
 
@@ -145,6 +160,74 @@ def _clamp_pos(lines: Sequence[str], pos: Pos) -> Pos:
     line = max(0, min(pos.line, len(lines) - 1))
     col = max(0, min(pos.col, len(lines[line])))
     return Pos(line, col)
+
+
+# ---------------------------------------------------------------------------
+# word and paragraph boundaries
+# ---------------------------------------------------------------------------
+
+
+def _word_right_pos(lines: Sequence[str], pos: Pos) -> Pos:
+    """The caret after the next word, walking across line ends.
+
+    From inside a word this is that word's end; from a gap it is the end of the
+    next word; at the very end of the note it stays. A word is a maximal run of
+    ASCII letters/digits/underscore, or one non-ASCII letter (each CJK character
+    is its own word); punctuation, whitespace and newlines are gaps.
+    """
+    line = max(0, min(pos.line, len(lines) - 1))
+    col = max(0, min(pos.col, len(lines[line])))
+    last = len(lines) - 1
+    while True:
+        text = lines[line]
+        while col < len(text) and not _is_word_start(text[col]):
+            col += 1
+        if col < len(text):
+            break
+        if line == last:
+            return Pos(line, len(text))
+        line += 1
+        col = 0
+    text = lines[line]
+    if _is_word_char(text[col]):
+        while col < len(text) and _is_word_char(text[col]):
+            col += 1
+    else:
+        col = _cluster_end(text, col)
+    return Pos(line, col)
+
+
+def _word_left_pos(lines: Sequence[str], pos: Pos) -> Pos:
+    """The caret on the first character of the previous word, across lines.
+
+    The mirror of :func:`_word_right_pos`: from inside a word it is that word's
+    start, from a gap it is the start of the word before the gap, and at the
+    start of the note it stays.
+    """
+    line = max(0, min(pos.line, len(lines) - 1))
+    col = max(0, min(pos.col, len(lines[line])))
+    while True:
+        text = lines[line]
+        while col > 0 and not _is_word_start(text[col - 1]):
+            col -= 1
+        if col > 0:
+            break
+        if line == 0:
+            return Pos(0, 0)
+        line -= 1
+        col = len(lines[line])
+    text = lines[line]
+    if _is_word_char(text[col - 1]):
+        while col > 0 and _is_word_char(text[col - 1]):
+            col -= 1
+    else:
+        col -= 1  # an own-word character is one code point
+    return Pos(line, col)
+
+
+def _is_paragraph_break(text: str) -> bool:
+    """True for the lines paragraph motion stops on: blank or a day marker."""
+    return not text.strip() or text.startswith("## ")
 
 
 # ---------------------------------------------------------------------------
@@ -785,6 +868,103 @@ class Buffer:
             self.cursor = Pos(line_number, col + 1)
         elif line_number < len(self.lines) - 1:
             self.cursor = Pos(line_number + 1, 0)
+
+    def word_right(self, extend: bool = False) -> None:
+        """Move to the end of the next word, across line ends.
+
+        A word is a maximal run of ASCII letters/digits/underscore; punctuation
+        and whitespace separate words; each CJK character, and any other
+        non-ASCII letter, is a word on its own. From inside a word this goes to
+        that word's end; from a gap it skips the gap first. A selection is
+        dropped and motion starts from the caret, as it does for ``up``/``down``.
+        """
+        self._begin_move(extend)
+        self.cursor = _word_right_pos(self.lines, self.cursor)
+
+    def word_left(self, extend: bool = False) -> None:
+        """Move to the start of the previous word, across line ends."""
+        self._begin_move(extend)
+        self.cursor = _word_left_pos(self.lines, self.cursor)
+
+    def _delete_range(self, start: Pos, end: Pos) -> None:
+        """Delete ``start..end`` in order, joining lines; the caller snapshots."""
+        if start.line == end.line:
+            line = self.lines[start.line]
+            self.lines[start.line] = line[: start.col] + line[end.col :]
+            return
+        head = self.lines[start.line][: start.col]
+        tail = self.lines[end.line][end.col :]
+        self.lines[start.line] = head + tail
+        del self.lines[start.line + 1 : end.line + 1]
+
+    def delete_word_left(self) -> None:
+        """Delete back to the start of the previous word, in one undo step.
+
+        The same word rule as ``word_left``: one word, one punctuation gap, and
+        a line join if the word starts on the line above. A selection is deleted
+        instead, as one step. At the start of the note there is nothing to
+        delete: no snapshot, no undo entry.
+        """
+        self._close_run()
+        if self.selection() is not None:
+            self._push_undo()
+            self._delete_selection()
+            return
+        target = _word_left_pos(self.lines, self.cursor)
+        if target == self.cursor:
+            return
+        self._push_undo()
+        self._delete_range(target, self.cursor)
+        self.cursor = target
+        self.anchor = None
+
+    def delete_word_right(self) -> None:
+        """Delete to the end of the next word, in one undo step.
+
+        The mirror of ``delete_word_left``: the word under or after the caret,
+        the gap before it, and a line join if the word ends on the line below.
+        """
+        self._close_run()
+        if self.selection() is not None:
+            self._push_undo()
+            self._delete_selection()
+            return
+        target = _word_right_pos(self.lines, self.cursor)
+        if target == self.cursor:
+            return
+        self._push_undo()
+        self._delete_range(self.cursor, target)
+        self.anchor = None
+
+    def paragraph_up(self, extend: bool = False) -> None:
+        """Move to the previous blank line or day marker, clamped at the top.
+
+        The caret lands in column 0 of the boundary line. When there is no
+        boundary above, it goes to the start of the note; on the first line it
+        stays.
+        """
+        self._begin_move(extend)
+        for index in range(self.cursor.line - 1, -1, -1):
+            if _is_paragraph_break(self.lines[index]):
+                self.cursor = Pos(index, 0)
+                return
+        if self.cursor.line > 0:
+            self.cursor = Pos(0, 0)
+
+    def paragraph_down(self, extend: bool = False) -> None:
+        """Move to the next blank line or day marker, clamped at the bottom.
+
+        The mirror of ``paragraph_up``: column 0 of the boundary line, the last
+        line when there is no boundary below, and no move on the last line.
+        """
+        self._begin_move(extend)
+        for index in range(self.cursor.line + 1, len(self.lines)):
+            if _is_paragraph_break(self.lines[index]):
+                self.cursor = Pos(index, 0)
+                return
+        last = len(self.lines) - 1
+        if self.cursor.line < last:
+            self.cursor = Pos(last, 0)
 
     def up(self, width: int, extend: bool = False) -> None:
         """Move one visual row up, keeping the display column when possible."""
