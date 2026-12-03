@@ -62,7 +62,7 @@ STALE_NOTE = [
 #: One line that is wider than the note column at every reference size, mixing
 #: two-cell CJK, two-cell emoji and one-cell latin, with no spaces (so a visual
 #: row's trailing padding can never be mistaken for content).
-WIDE = "日本語のテキスト" * 6 + "🚀🧪" + "end"
+WIDE = "日本語のテキスト" * 6 + "👨‍👩‍👧‍👦🚀🧪" + "end"
 
 SIZES = ((60, 18), (80, 24), (120, 40))
 
@@ -428,7 +428,7 @@ def test_done_and_stale_are_readable_against_the_paper():
 
 
 def test_wide_line_wraps_by_cells_and_loses_nothing():
-    """A 90-cell CJK/emoji line is wrapped, not truncated, at every size."""
+    """A 105-cell CJK/emoji/ZWJ line is wrapped, not truncated, at every size."""
     lines = ["## thu 03 dec", "", WIDE, "- [ ] after the wide line"]
     for width, height in SIZES:
         result = frame(width, height, lines=lines, cursor=Pos(1, 0))
