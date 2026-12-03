@@ -234,6 +234,16 @@ metadata, titles are body; the accent appears only on the cursor bar and times.
 - **Footer.** Keys in accent bold, labels muted: six keys at 60 and 80, eight at
   120.
 
+**v0.4.1.** Rows are dim metadata, titles muted; the accent appears only on the
+cursor bar and today's timed rail row. Footer keys are bold body weight, labels
+muted. Done lines are muted and dimmed and stale lines are muted — never below
+4.5:1 against the paper — and `faint` is for rules, the divider, brackets and
+tags only. Rail `when` is words, never punctuation: `all day`, `3d late`, `9d`.
+The ghost is `type — it goes on top`; an unreadable note paints
+`note unavailable · ctrl-l retry` and the `~`-shortened path as the body, with
+no ghost, no caret and no rail. A search narrows the note and the rail to its
+hit lines, and a search under three characters narrows nothing.
+
 Every empty state is written:
 
 | State | What the screen says |
