@@ -653,14 +653,10 @@ class NoteApp(App[None]):
             return
 
         if self.read_only:
-            # An unreadable note is not an editor: only recovery and the card.
+            # An unreadable note is not an editor: retry and quit are the only
+            # keys that do anything (ctrl-q is a priority binding).
             if key == "ctrl+l":
                 self._reload()
-            elif key == "ctrl+c":
-                self.exit(0)
-            elif key in CARD_KEYS:
-                self.card = not self.card
-                self._paint()
             event.stop()
             return
 

@@ -137,9 +137,8 @@ AUTOSAVE_MAX = 1.0
 
 - `_open_note`: `load_error` -> `read_only=True`, `error` as above, no capture
   insertion, no ghost. Missing file -> read-only `False`, normal new note.
-- `on_key` while read-only: only `ctrl-l`, `ctrl-q`, `ctrl-c`, `F1`, resize are
-  accepted; everything else is swallowed. `_save`/`_flush`/`on_unmount` return
-  early while read-only.
+- `on_key` while read-only: only `ctrl-l` and `ctrl-q` are accepted; everything
+  else is swallowed. `_save`/`_flush`/`on_unmount` return early while read-only.
 - `ctrl-l`: a failed reload keeps `read_only` and the error; a successful reload
   clears both **after** the new lines are in the buffer. A clean buffer reload
   never shows a transient empty/`None` error.

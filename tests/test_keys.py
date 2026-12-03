@@ -306,12 +306,25 @@ async def test_read_only_note_swallows_keys_and_keeps_the_reason(tmp_path: Path)
         assert str(path) in reason
         before = list(app.buffer.lines)
 
-        for key in ("x", "enter", "tab", "ctrl+d", "ctrl+r", "alt+r", "ctrl+g", "ctrl+y"):
+        for key in (
+            "x",
+            "enter",
+            "tab",
+            "ctrl+d",
+            "ctrl+r",
+            "alt+r",
+            "ctrl+g",
+            "ctrl+y",
+            "f1",
+            "ctrl+/",
+            "pagedown",
+        ):
             await pilot.press(key)
             await pilot.pause()
             assert app.buffer.lines == before, key
             assert not app.dirty, key
         assert app.read_only
+        assert not app.card
         assert app.error == reason
 
         # A failed reload keeps the reason it exists for.
