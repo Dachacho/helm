@@ -7,19 +7,24 @@ Three numbers decide whether the note is usable:
 
 | path | budget at 50k lines |
 |---|---|
-| ``open`` — load + buffer + first 60x18 frame, wall clock | < 350 ms |
-| ``compose`` — ``render_frame`` at 60x18, p95 over 30 runs | < 3 ms |
+| ``open`` — load + buffer + first 60x18 frame (uncached), wall clock | < 350 ms |
+| ``compose`` — ``render_frame`` at 60x18 with the cache the app uses, p95 | < 3 ms |
 | ``keystroke`` — ``render_frame`` with a :class:`RenderCache`, caret at line 1 | < 16.7 ms p95 |
 | ``keystroke_last`` — the same with the caret on the last line | < 16.7 ms p95 |
 | ``keystroke_panel`` (120x40, the rail is a panel) — caret at line 1 | < 16.7 ms p95 |
 | ``keystroke_panel_last`` — the same with the caret on the last line | < 16.7 ms p95 |
 
 ``open`` is what the user waits for: the note is loaded, buffered and painted
-before the rail exists. The rail is a worker projection in the app (design
-brief §8), so ``rail_ms`` is measured and printed but never gates — holding the
-first frame hostage to a 50k-line projection would be the wrong budget. The
-first frame is composed against an empty rail, which is exactly the state the
-screen is in before the worker patches it in.
+before the rail exists. That first frame is uncached and scans to the caret;
+with the chronological model the caret opens on the capture line at the end of
+the note, so it is the expensive frame and ``open`` is the budget that gates it.
+``compose`` then measures the steady-state frame the way the app paints every
+frame after the first: with the ``RenderCache`` built off the UI thread. The
+rail is a worker projection in the app (design brief §8), so ``rail_ms`` is
+measured and printed but never gates — holding the first frame hostage to a
+50k-line projection would be the wrong budget. The first frame is composed
+against an empty rail, which is exactly the state the screen is in before the
+worker patches it in.
 
 The keystroke runs are the v0.4.1 latency contract: ``RenderCache.build`` is the
 worker-side O(n) pass (its cost is reported as ``cache_ms``, also never gated),
@@ -87,21 +92,31 @@ PROSE_PATTERNS = (
 
 
 def build_lines(count: int, now: datetime) -> list[str]:
-    """A deterministic note: one marker a day, prose-heavy, some dated work."""
-    lines: list[str] = []
+    """A deterministic note: one marker a day, prose-heavy, some dated work.
+
+    Blocks are generated newest day first, then reversed so the file reads
+    top-down: the oldest day is first and today's block (the one a caret types
+    in) is last, exactly as the model says.
+    """
+    blocks: list[list[str]] = []
     block = 0
     day = now.date()
-    while len(lines) < count:
-        lines.append(today_marker(datetime.combine(day, clock_time.min)))
+    produced = 0
+    while produced < count:
+        lines = [today_marker(datetime.combine(day, clock_time.min))]
         for offset in range(1, BLOCK):
             n = block * BLOCK + offset
             if offset <= len(TASK_PATTERNS):
                 lines.append(TASK_PATTERNS[offset - 1].format(n=n, day=day.isoformat()))
             else:
                 lines.append(PROSE_PATTERNS[offset % len(PROSE_PATTERNS)].format(n=n))
+        blocks.append(lines)
+        produced += len(lines)
         day -= timedelta(days=1)
         block += 1
-    return lines[:count]
+    blocks.reverse()
+    flat = [line for lines in blocks for line in lines]
+    return flat[len(flat) - count :]
 
 
 def write_fixture(count: int, now: datetime, path: Path) -> None:
@@ -145,7 +160,7 @@ def measure_open(path: Path, now: datetime) -> tuple[float, float, Buffer, Rail,
     return open_ms, rail_ms, buffer, rail, frame
 
 
-def _render(buffer: Buffer, rail: object, now: datetime) -> object:
+def _render(buffer: Buffer, rail: object, now: datetime, cache: object = None) -> object:
     from helm.noteui import render_frame
 
     return render_frame(
@@ -157,6 +172,7 @@ def _render(buffer: Buffer, rail: object, now: datetime) -> object:
         WIDTH,
         HEIGHT,
         show_caret=False,
+        cache=cache,
     )
 
 
@@ -239,14 +255,16 @@ def run(count: int) -> dict[str, object]:
         write_fixture(count, now, path)
         open_ms, rail_ms, buffer, rail, _first_frame = measure_open(path, now)
 
-        _render(buffer, rail, now)  # warmup, not measured
+        # Steady-state compose: every frame after the first uses the cache the
+        # app builds in a worker. The uncached first frame is ``open_ms``.
+        cache_ms, cache = measure_cache(buffer, now)
+        _render(buffer, rail, now, cache)  # warmup, not measured
         samples: list[float] = []
         for _ in range(COMPOSE_RUNS - 1):
             started = time.perf_counter_ns()
-            _render(buffer, rail, now)
+            _render(buffer, rail, now, cache)
             samples.append((time.perf_counter_ns() - started) / 1_000_000)
 
-        cache_ms, cache = measure_cache(buffer, now)
         keystroke_p50, keystroke_p95 = measure_keystrokes(buffer, rail, cache, now, Pos(1, 0))
         keystroke_last_p50, keystroke_last_p95 = measure_keystrokes(
             buffer, rail, cache, now, Pos(len(buffer.lines) - 1, 0)

@@ -75,7 +75,7 @@ async def test_alt_chords_archive_and_redo_without_typing(tmp_path: Path) -> Non
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("down", "down")
+        await pilot.press("up")
         assert app.buffer.cursor.line == 3
 
         await pilot.press("alt+r")
@@ -220,7 +220,7 @@ async def test_ctrl_d_is_one_undo_step(tmp_path: Path) -> None:
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("down")
+        await pilot.press("up")
         await pilot.press("end")
         await pilot.press("ctrl+d")
         await pilot.pause()
@@ -274,7 +274,7 @@ async def test_search_under_three_characters_is_silent(tmp_path: Path) -> None:
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("down")
+        await pilot.press("up")
         origin = app.buffer.cursor
         assert origin.line == 2
 
@@ -354,4 +354,4 @@ async def test_ctrl_l_clears_read_only_only_after_a_successful_load(tmp_path: Pa
         await until(lambda: not app.read_only, "a successful ctrl-l never cleared read-only")
         assert app.error is None
         assert "- [ ] from the recovery" in app.buffer.lines
-        assert app.buffer.cursor.line == 1
+        assert app.buffer.cursor.line == app.capture

@@ -308,15 +308,15 @@ def run(width: int, height: int) -> list[str]:
         # 1. the first frame: the note, the ghost line, nothing cut.
         snap("start", idle=1.0)
 
-        # 2. two real lines, committed with enter at the top.
+        # 2. two real lines, written downward from the capture line.
         send(fd, FIRST_LINE)
         send(fd, "\r")
         send(fd, SECOND_LINE)
         send(fd, "\r")
         snap("committed")
 
-        # 3. down onto a content line, complete it with ctrl-d.
-        send(fd, "\x1b[B", chunk=True)
+        # 3. up from the capture line onto the task just written, complete it.
+        send(fd, "\x1b[A", chunk=True)
         send(fd, "\x04")
         snap("done")
 
@@ -428,6 +428,15 @@ def run(width: int, height: int) -> list[str]:
         failures.append(f"the note at {note} does not contain the typed reminder")
     if "## " not in saved:
         failures.append(f"the note at {note} has no day marker")
+    saved_lines = saved.splitlines()
+    marker = next((index for index, line in enumerate(saved_lines) if line.startswith("## ")), None)
+    first = saved_lines.index(FIRST_LINE) if FIRST_LINE in saved_lines else None
+    second = saved_lines.index(SECOND_LINE) if SECOND_LINE in saved_lines else None
+    if marker is None or first is None or second is None or not (marker < first < second):
+        failures.append(
+            "the saved note is not chronological: today's marker must come first, "
+            f"then the typed lines in order (marker={marker}, first={first}, second={second})"
+        )
 
     if ALT_SCREEN_OFF not in raw_text:
         failures.append("the terminal was not restored (no alt-screen off)")

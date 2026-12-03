@@ -1,14 +1,19 @@
-"""The v0.4 note: one plain-text file, and the only source of truth.
+"""The note: one plain-text file, and the only source of truth.
 
-``~/helm.md`` is ordinary text. Day markers (``## thu 03 dec``) give every line
-an age, ``- [ ]`` / ``- [x]`` are the only state machine, and a line containing
-a date, a time or a repeat is a reminder. Everything else is prose. A repeating
-line remembers its last occurrence with one metadata token, ``@done
-YYYY-MM-DD``, because a checked box that silently returns is a lie.
+``~/helm.md`` is ordinary text and a log you write at the end of. Day markers
+(``## thu 03 dec``) run oldest first, today's block is last, and inside a day
+the lines are in the order they were written. The capture line is the last line
+of today's block, directly above ``## archive`` when there is one. Day markers
+give every line an age, ``- [ ]`` / ``- [x]`` are the only state machine, and a
+line containing a date, a time or a repeat is a reminder. Everything else is
+prose. A repeating line remembers its last occurrence with one metadata token,
+``@done YYYY-MM-DD``, because a checked box that silently returns is a lie.
 
 Nothing here writes a second store. Every helper is pure and takes ``now``; the
 only file I/O is :class:`Note.load` and :meth:`Note.save`, which writes a temp
-file in the same directory and renames it over the note.
+file in the same directory and renames it over the note. :func:`needs_reorder`
+and :func:`reorder_lines` detect and rewrite the v0.4 newest-first shape; they
+never change a non-blank line.
 
 The date grammar is *not* reimplemented: this module imports the compiled
 patterns and the helpers from :mod:`helm.editor.parse`, and only adds the note
@@ -17,6 +22,7 @@ layer on top (day markers, ``@done``, line kinds).
 
 from __future__ import annotations
 
+import itertools
 import os
 import re
 import stat
@@ -306,8 +312,16 @@ def parse_line(text: str, now: datetime, *, marker: date | None = None) -> LineI
 
 
 # ---------------------------------------------------------------------------
-# capture: the empty line under today's marker
+# capture: the last line of today's block
 # ---------------------------------------------------------------------------
+
+
+def _archive_start(lines: Sequence[str]) -> int:
+    """The index of ``## archive``, or ``len(lines)`` when there is no archive."""
+    for index, text in enumerate(lines):
+        if _is_archive(text):
+            return index
+    return len(lines)
 
 
 def _find_marker(lines: Sequence[str], day: date) -> int | None:
@@ -319,29 +333,136 @@ def _find_marker(lines: Sequence[str], day: date) -> int | None:
     return None
 
 
-def ensure_capture(lines: Sequence[str], now: datetime) -> tuple[list[str], int]:
-    """Put today's marker at the top and an empty capture line under it.
+def _block_end(lines: Sequence[str], marker_index: int, now: datetime) -> int:
+    """The index where today's block ends: the next day marker or the archive."""
+    today = now.date()
+    for index in range(marker_index + 1, len(lines)):
+        if _is_archive(lines[index]):
+            return index
+        if parse_marker(lines[index], today) is not None:
+            return index
+    return len(lines)
 
-    Idempotent: when a blank line already sits directly under today's marker it
-    is reused exactly where it is, so opening the note twice does not grow it.
+
+def ensure_capture(lines: Sequence[str], now: datetime) -> tuple[list[str], int]:
+    """Guarantee today's block ends with one blank line; return its index.
+
+    The note is chronological: day markers run oldest first and today's block
+    is last, directly above ``## archive`` when it exists. An existing today
+    marker is never moved; only the last line of its block is made blank. A
+    missing marker is appended after the last day block, separated from it by
+    exactly one blank line. Idempotent: a second call returns the same list and
+    index, so opening the note twice never grows it.
     """
     body = list(lines)
     today = now.date()
     marker_index = _find_marker(body, today)
-    if marker_index is None:
-        body.insert(0, today_marker(now))
-        body.insert(1, "")
-        return body, 1
-    capture = marker_index + 1
-    if capture < len(body) and body[capture].strip() == "":
-        return body, capture
-    body.insert(capture, "")
-    return body, capture
+    if marker_index is not None:
+        end = _block_end(body, marker_index, now)
+        last = end - 1
+        if last > marker_index and body[last].strip() == "":
+            return body, last
+        body.insert(end, "")
+        return body, end
+
+    archive_at = _archive_start(body)
+    days = body[:archive_at]
+    archive = body[archive_at:]
+    while days and not days[-1].strip():
+        days.pop()
+    if days:
+        days.append("")
+    days.append(today_marker(now))
+    days.append("")
+    return days + archive, len(days) - 1
 
 
 def capture_index(lines: Sequence[str], now: datetime) -> int:
     """The index the capture line has, or will have after :func:`ensure_capture`."""
     return ensure_capture(lines, now)[1]
+
+
+# ---------------------------------------------------------------------------
+# migration: a v0.4 newest-first note becomes a chronological one
+# ---------------------------------------------------------------------------
+
+
+def _marker_dates(lines: Sequence[str], now: datetime) -> list[date]:
+    """The day markers before ``## archive``, in file order."""
+    today = now.date()
+    found: list[date] = []
+    for text in lines:
+        if _is_archive(text):
+            break
+        day = parse_marker(text, today)
+        if day is not None:
+            found.append(day)
+    return found
+
+
+def needs_reorder(lines: Sequence[str], now: datetime) -> bool:
+    """True when the day markers run newest to oldest (the v0.4 shape).
+
+    Pure and honest: a note with one dated marker, no markers, unordered
+    markers or markers already in chronological order is left alone. The check
+    is idempotent — :func:`reorder_lines` produces ascending markers, so the
+    same test returns False on its output.
+    """
+    dates = _marker_dates(lines, now)
+    if len(dates) < 2:
+        return False
+    pairs = list(itertools.pairwise(dates))
+    if all(earlier <= later for earlier, later in pairs):
+        return False
+    return all(earlier >= later for earlier, later in pairs) and any(
+        earlier > later for earlier, later in pairs
+    )
+
+
+def reorder_lines(lines: Sequence[str], now: datetime) -> list[str]:
+    """Turn a newest-first note into a chronological one, once.
+
+    Day blocks are reversed and the lines inside each block are reversed, so
+    the non-blank lines keep their text and end up in the order they were
+    written. ``## archive`` stays at the very bottom. Blank lines are treated
+    as separators: exactly one blank line sits between day blocks and the
+    capture line is whatever :func:`ensure_capture` adds afterwards. No other
+    line is moved, dropped or rewritten. A note that does not need reordering
+    is returned unchanged.
+    """
+    if not needs_reorder(lines, now):
+        return list(lines)
+    body = list(lines)
+    archive_at = _archive_start(body)
+    days, archive = body[:archive_at], body[archive_at:]
+    today = now.date()
+    starts = [index for index, text in enumerate(days) if parse_marker(text, today) is not None]
+    preamble = days[: starts[0]]
+    blocks: list[tuple[str, list[str]]] = []
+    for position, start in enumerate(starts):
+        end = starts[position + 1] if position + 1 < len(starts) else len(days)
+        marker = days[start]
+        content = days[start + 1 : end]
+        while content and not content[-1].strip():
+            content.pop()
+        blocks.append((marker, content))
+
+    result = list(preamble)
+    while result and not result[-1].strip():
+        result.pop()
+    if result:
+        result.append("")
+    reversed_blocks = list(reversed(blocks))
+    for position, (marker, content) in enumerate(reversed_blocks):
+        result.append(marker)
+        written = list(reversed(content))
+        while written and not written[-1].strip():
+            written.pop()
+        result.extend(written)
+        if position != len(reversed_blocks) - 1:
+            result.append("")
+    result.extend(archive)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -520,11 +641,11 @@ def unarchive_lines(
     index: int,
     now: datetime,
 ) -> tuple[list[str], int]:
-    """Restore a line to today's section, under the capture line.
+    """Restore a line to the end of today's block, above the capture line.
 
-    The capture line stays directly under today's marker (inserting above it
-    would hide the place to type), so the restored line lands one row lower and
-    that index is returned.
+    The capture line is the last blank line of today's block, so the restored
+    line lands directly above it and the capture line stays last, ready to type
+    on. The restored line's new index is returned.
     """
     body = list(lines)
     if not (0 <= index < len(body)):
@@ -535,9 +656,8 @@ def unarchive_lines(
 
     body.pop(index)
     body, capture = ensure_capture(body, now)
-    target = capture + 1
-    body.insert(target, text)
-    return body, target
+    body.insert(capture, text)
+    return body, capture
 
 
 # ---------------------------------------------------------------------------

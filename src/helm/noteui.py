@@ -126,7 +126,7 @@ class RenderCache:
 
     ``rows_before[i]`` is the number of visual rows above line ``i``; its length
     is ``len(lines) + 1`` and the last entry is the note's total row count.
-    ``capture`` is the blank line under today's marker, ``stale`` maps a line to
+    ``capture`` is the last blank line of today's block, ``stale`` maps a line to
     its age in days, and ``markers`` is the governing day marker per line.
 
     Every field is a prefix or a point lookup: typing at line ``L`` changes the
@@ -163,8 +163,8 @@ class RenderCache:
         markers: list[date | None] = []
         stale: dict[int, int] = {}
         marker: date | None = None
-        capture: int | None = None
-        capture_open = True
+        today_index: int | None = None
+        block_end: int | None = None
         longest = 0
         rows = 0
 
@@ -173,20 +173,22 @@ class RenderCache:
             lower = stripped.lower()
 
             if lower == ARCHIVE_MARKER:
+                if today_index is not None and block_end is None:
+                    block_end = index
                 marker = None
                 markers.append(None)
-                capture_open = False
             elif stripped.startswith("#"):
                 day = parse_marker(text, today)
                 if day is not None:
                     marker = day
+                    if day == today:
+                        if today_index is None:
+                            today_index = index
+                        elif block_end is None:
+                            block_end = index
+                    elif today_index is not None and block_end is None:
+                        block_end = index
                 markers.append(marker)
-                # The capture line is the blank row under today's marker; the
-                # first today marker decides, and a missing blank row ends it.
-                if capture_open and day == today:
-                    capture_open = False
-                    if index + 1 < len(lines) and not lines[index + 1].strip():
-                        capture = index + 1
             else:
                 markers.append(marker)
                 if marker is not None and stripped:
@@ -206,6 +208,12 @@ class RenderCache:
             rows += count
             rows_before.append(rows)
 
+        capture: int | None = None
+        if today_index is not None:
+            end = len(lines) if block_end is None else block_end
+            last = end - 1
+            if last > today_index and not lines[last].strip():
+                capture = last
         if capture is None and len(lines) == 1 and not lines[0].strip():
             capture = 0
         return cls(
@@ -507,20 +515,36 @@ def _marker_for(lines: Sequence[str], index: int, today: date) -> date | None:
     return None
 
 
-def _capture_line(lines: Sequence[str], today: date) -> int | None:
-    """The first blank line directly under today's marker, if it is still blank."""
-    for index, text in enumerate(lines):
-        stripped = text.strip().lower()
-        if stripped == ARCHIVE_MARKER:
-            return None
-        if not stripped.startswith("#"):
-            continue
-        if parse_marker(text, today) != today:
+def _capture_line(lines: Sequence[str], today: date, order: Sequence[int]) -> int | None:
+    """The capture line among the visible ``order``, or None.
+
+    The note is chronological: the capture line is the last line of today's
+    block, so a visible blank line is the capture line only when the next line
+    is a day marker, ``## archive`` or the end of the note, and today's marker
+    governs it. Restricting the search to the visible window keeps an uncached
+    frame O(visible), exactly as the cached one is.
+    """
+    if not order:
+        return None
+    marker = _marker_for(lines, order[0], today)
+    for index in order:
+        text = lines[index]
+        if text.strip().lower() == ARCHIVE_MARKER:
+            marker = None
+        else:
+            day = parse_marker(text, today)
+            if day is not None:
+                marker = day
+        if marker != today or text.strip():
             continue
         following = index + 1
-        if following < len(lines) and not lines[following].strip():
-            return following
-        return None
+        if following >= len(lines):
+            return index
+        next_text = lines[following]
+        if next_text.strip().lower() == ARCHIVE_MARKER:
+            return index
+        if parse_marker(next_text, today) is not None:
+            return index
     return None
 
 
@@ -1208,7 +1232,11 @@ def render_frame(
         else:
             anchor_line, anchor_offset = _anchor(body_lines, text_width, new_scroll)
         visible = _visible_rows(body_lines, text_width, anchor_line, anchor_offset, body_height)
-        capture = cache.capture if cached else _capture_line(body_lines, today)
+        capture = (
+            cache.capture
+            if cached
+            else _capture_line(body_lines, today, [row[0] for row in visible])
+        )
         if capture is None and line_count == 1 and not body_lines[0].strip():
             capture = 0
 

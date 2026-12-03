@@ -221,7 +221,7 @@ async def test_alt_chords_archive_and_redo_without_typing(tmp_path: Path) -> Non
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("down", "down")
+        await pilot.press("up")
         assert app.buffer.cursor.line == 3
 
         await pilot.press("alt+r")
@@ -319,14 +319,13 @@ async def test_a_fifty_line_paste_keeps_its_shape(tmp_path: Path) -> None:
         await pilot.pause()
         app.post_message(events.Paste("\n".join(pasted)))
         await until(
-            lambda: app.buffer.lines[1:] and len(app.buffer.lines) >= 52,
+            lambda: app.buffer.lines[1:] and len(app.buffer.lines) >= 51,
             "the paste never reached the buffer",
         )
-        assert app.buffer.lines[1] == ""
-        assert app.buffer.lines[2:52] == pasted
+        assert app.buffer.lines[1:51] == pasted
         await pilot.press("ctrl+s")
         await until(lambda: "pasted line 49" in path.read_text(encoding="utf-8"), "paste not saved")
-        assert path.read_text(encoding="utf-8").splitlines()[2:52] == pasted
+        assert path.read_text(encoding="utf-8").splitlines()[1:51] == pasted
 
 
 # ---------------------------------------------------------------------------

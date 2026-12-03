@@ -207,9 +207,9 @@ def test_add_writes_the_line_under_todays_marker(tmp_path: Path) -> None:
     assert parse_marker(marker, today) in {today, today - timedelta(days=1)}
     assert lines.count(marker) == 1
 
-    # newest line first, directly under the marker
-    assert lines[1] == "call nika about the referral"
-    assert lines[2] == "dentist fri 14:00 #health"
+    # chronological: the first line written stays first, the new one goes below
+    assert lines[1] == "dentist fri 14:00 #health"
+    assert lines[2] == "call nika about the referral"
 
 
 def test_add_is_idempotent_about_the_capture_scaffolding(tmp_path: Path) -> None:
@@ -271,8 +271,8 @@ def test_add_on_an_unreadable_note_fails_and_leaves_the_bytes(tmp_path: Path) ->
     assert note.read_bytes() == before
 
 
-def test_add_keeps_the_newest_line_under_the_marker(tmp_path: Path) -> None:
-    """A clean write is still quiet on stderr and first under today's marker."""
+def test_add_writes_at_the_end_of_todays_block(tmp_path: Path) -> None:
+    """A clean write is still quiet on stderr and lands above the archive."""
     note = tmp_path / "helm.md"
     result = run_cli("add", "newest line first", note=note)
     assert result.returncode == 0, result.stderr
@@ -282,6 +282,7 @@ def test_add_keeps_the_newest_line_under_the_marker(tmp_path: Path) -> None:
     lines = note.read_text(encoding="utf-8").splitlines()
     assert lines[0].startswith("## ")
     assert lines[1] == "newest line first"
+    assert lines[-1] == "newest line first"  # the only line of today's block
 
 
 # ---------------------------------------------------------------------------
@@ -289,14 +290,14 @@ def test_add_keeps_the_newest_line_under_the_marker(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_version_is_the_v042_release(tmp_path: Path) -> None:
+def test_version_is_the_v050_release(tmp_path: Path) -> None:
     import helm
 
     note = tmp_path / "helm.md"
     result = run_cli("--version", note=note)
     assert result.returncode == 0
-    assert result.stdout.strip() == "helm 0.4.2"
-    assert helm.__version__ == "0.4.2"
+    assert result.stdout.strip() == "helm 0.5.0"
+    assert helm.__version__ == "0.5.0"
     assert not note.exists()
 
 

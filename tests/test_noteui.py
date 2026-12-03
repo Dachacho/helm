@@ -38,8 +38,12 @@ from helm.theme import DARK
 NOW = datetime(2026, 12, 3, 9, 41)
 
 NOTE = [
-    "## thu 03 dec",
+    "## wed 02 dec",
+    "- [ ] call nika about the referral",
+    "- [x] draft the v0.4 brief",
+    "- [ ] standup fri 10:00",
     "",
+    "## thu 03 dec",
     "- [ ] apply to one job today",
     "- [ ] dentist today 14:00 #health",
     "read the attention paper, take notes",
@@ -47,10 +51,7 @@ NOTE = [
     "- [x] ship the parser fix",
     "- [ ] gym every mon,wed 18:00",
     "- [ ] taxes 2027-03-01",
-    "## wed 02 dec",
-    "- [ ] call nika about the referral",
-    "- [x] draft the v0.4 brief",
-    "- [ ] standup fri 10:00",
+    "",
 ]
 
 STALE_NOTE = [
@@ -91,7 +92,7 @@ def rail_with_cached_message(message: str) -> Rail:
 
 def frame(width=60, height=18, lines=NOTE, cursor=None, **kwargs):
     if cursor is None:
-        cursor = Pos(1, 0)
+        cursor = Pos(len(lines) - 1, 0)
     rail = kwargs.pop("rail", None)
     if rail is None:
         rail = build_rail(lines, NOW)
@@ -233,7 +234,9 @@ def test_minimum_size_is_still_a_complete_frame():
     assert set(rows[15].strip()) == {"─"}
     assert rows[16].startswith("  ctrl-d done")
     assert rows[17].startswith("  ctrl-n next")
-    assert result.scroll == 0
+    # The capture line is the last line of today's block, so the viewport sits
+    # at the bottom: 14 note lines in a ten-row body means scroll 4.
+    assert result.scroll == 4
 
 
 def test_below_minimum_is_the_padded_resize_notice():
@@ -276,10 +279,10 @@ def test_marker_row_says_top_without_a_marker():
 
 def test_sticky_marker_drops_the_date_it_would_repeat():
     """At the top of the note the marker row would repeat the body's first line."""
-    result = frame(60, 18)
+    result = frame(60, 18, cursor=Pos(1, 0))
     rows = plain_rows(result)
     assert rows[2].strip() == "ctrl-t today"
-    assert rows[3].startswith("    ## thu 03 dec")
+    assert rows[3].startswith("    ## wed 02 dec")
     assert rows[2].count("dec") == 0
 
     # Scrolled away from the top, the full sticky row returns — and it is the
@@ -301,8 +304,9 @@ def test_capture_line_shows_the_ghost_and_the_caret():
     assert ghost_row.plain.startswith("  ▌ ")
     assert ghost_row.plain[4:].startswith(GHOST)
     assert DARK.muted in styles_for(ghost_row, GHOST)
-    # The caret sits on the first ghost cell: two pad + gutter.
-    assert result.caret == (4, 4)
+    # The caret sits on the first ghost cell: two pad + gutter, on the ghost row.
+    ghost_index = plain_rows(result).index(ghost_row.plain)
+    assert result.caret == (ghost_index, 4)
     # One caret, not two: the reverse-video cell is gone.
     assert not any("reverse" in str(span.style) for span in ghost_row.spans)
 
@@ -315,9 +319,10 @@ def test_frame_has_no_reverse_video_cell():
 
 
 def test_ghost_disappears_when_the_cursor_moves_away():
-    result = frame(60, 18, cursor=Pos(3, 0), show_caret=True)
-    assert GHOST not in "".join(plain_rows(result))
-    assert plain_rows(result)[4].strip() == ""
+    result = frame(60, 18, cursor=Pos(7, 0), show_caret=True)
+    rows = plain_rows(result)
+    assert GHOST not in "".join(rows)
+    assert any("▌ - [ ] dentist today 14:00" in row for row in rows)
 
 
 def test_caret_is_none_without_show_caret():
@@ -1090,7 +1095,7 @@ def test_error_line_is_danger_under_the_rule():
     # The note's own first row already says the day, so the sticky row is the
     # hint alone; the body still starts with the marker.
     assert plain_rows(result)[3].strip() == "ctrl-t today"
-    assert plain_rows(result)[4].startswith("    ## thu 03 dec")
+    assert plain_rows(result)[4].startswith("    ## wed 02 dec")
     assert_exact(result, 80, 24)
 
 
@@ -1130,12 +1135,9 @@ def test_render_cache_build_matches_the_note_rules():
     assert len(cache.rows_before) == len(NOTE) + 1
     assert cache.rows_before[0] == 0
     assert cache.rows_before[-1] == len(NOTE)  # nothing wraps at 80
-    assert cache.capture == 1
-    assert cache.markers == (date(2026, 12, 3), date(2026, 12, 3), *(
-        date(2026, 12, 3) for _ in NOTE[2:9]
-    ), *(
-        date(2026, 12, 2) for _ in NOTE[9:]
-    ))
+    assert cache.capture == len(NOTE) - 1  # the last line of today's block
+    assert cache.markers[:5] == (date(2026, 12, 2),) * 5
+    assert cache.markers[5:] == (date(2026, 12, 3),) * (len(NOTE) - 5)
     assert cache.stale == {}
     assert cache.width == text_width(80)
 
@@ -1146,10 +1148,10 @@ def test_render_cache_matches_the_stale_and_capture_rules():
     assert cache.stale == {1: 11, 2: 11}
     assert set(cache.markers) == {date(2026, 11, 22)}
 
-    archive = ["## thu 03 dec", "", "- [ ] keep", "## archive", "- [ ] gone"]
+    archive = ["## thu 03 dec", "- [ ] keep", "", "## archive", "- [ ] gone"]
     hidden = RenderCache.build(archive, NOW, width=74)
     assert hidden.markers[3:] == (None, None)
-    assert hidden.capture == 1
+    assert hidden.capture == 2
 
 
 def test_render_cache_counts_wrapped_rows_in_cells():

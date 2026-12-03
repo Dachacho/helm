@@ -195,11 +195,11 @@ def test_a_four_hundred_line_burst_lands_without_parking_the_viewport(
     assert status == 0, f"helm exited {status}"
     lines = note.read_text(encoding="utf-8").splitlines()
     assert lines[0].startswith("## "), lines[:2]
-    assert lines[1] == "", "the capture line under today's marker did not survive"
+    assert lines[-1] == "", "the capture line at the end of today did not survive"
     typed = [line for line in lines if line.strip()]
     assert len(typed) == BURST_LINES + 1, f"{len(typed)} lines on disk"
-    # Newest first: the last line typed sits at the top of today.
-    for offset, expected in enumerate(reversed(range(BURST_LINES))):
-        assert lines[2 + offset] == burst_line(expected), lines[2 + offset]
+    # Chronological: today's marker first, then the lines in typed order.
+    for offset in range(BURST_LINES):
+        assert lines[1 + offset] == burst_line(offset), lines[1 + offset]
     assert unicodedata.normalize("NFC", burst_line(EMOJI_LINE)) in lines
     assert "☕" in "\n".join(lines) and "café" in "\n".join(lines)

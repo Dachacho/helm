@@ -348,42 +348,49 @@ def test_capture_on_an_empty_note() -> None:
     assert capture_index([], NOW) == 1
 
 
-def test_capture_reuses_the_blank_line_under_todays_marker() -> None:
-    lines = [MARKER, "", "- [ ] x"]
+def test_capture_reuses_the_blank_line_at_the_end_of_todays_block() -> None:
+    lines = [MARKER, "- [ ] x", ""]
     once, index = ensure_capture(lines, NOW)
     twice, index_again = ensure_capture(once, NOW)
     assert once == lines
     assert twice == lines
-    assert (index, index_again) == (1, 1)
-    assert capture_index(lines, NOW) == 1
+    assert (index, index_again) == (2, 2)
+    assert capture_index(lines, NOW) == 2
 
 
 def test_capture_ignores_a_whitespace_only_line() -> None:
-    lines = [MARKER, "   ", "- [ ] x"]
+    lines = [MARKER, "- [ ] x", "   "]
     body, index = ensure_capture(lines, NOW)
     assert body == lines
-    assert index == 1
+    assert index == 2
 
 
-def test_capture_inserts_above_the_first_line_of_today() -> None:
-    lines = [MARKER, "- [ ] dentist"]
+def test_capture_appends_a_blank_below_the_last_line_of_today() -> None:
+    lines = [MARKER, "- [ ] dentist", "- [ ] gym"]
     body, index = ensure_capture(lines, NOW)
-    assert body == [MARKER, "", "- [ ] dentist"]
-    assert index == 1
+    assert body == [MARKER, "- [ ] dentist", "- [ ] gym", ""]
+    assert index == 3
 
 
-def test_capture_adds_todays_marker_at_the_top() -> None:
+def test_capture_appends_todays_marker_at_the_end() -> None:
     lines = ["## wed 02 dec", "- [ ] gym"]
     body, index = ensure_capture(lines, NOW)
-    assert body == [MARKER, "", "## wed 02 dec", "- [ ] gym"]
-    assert index == 1
+    assert body == ["## wed 02 dec", "- [ ] gym", "", MARKER, ""]
+    assert index == 4
+
+
+def test_capture_keeps_the_archive_at_the_bottom() -> None:
+    lines = ["## wed 02 dec", "- [ ] gym", "", ARCHIVE_MARKER, "- [ ] old"]
+    body, index = ensure_capture(lines, NOW)
+    assert body == ["## wed 02 dec", "- [ ] gym", "", MARKER, "", ARCHIVE_MARKER, "- [ ] old"]
+    assert index == 4
 
 
 def test_capture_does_not_mistake_the_archive_for_today() -> None:
-    lines = [MARKER, "", ARCHIVE_MARKER, "- [ ] old"]
+    lines = [MARKER, "- [ ] x", "", ARCHIVE_MARKER, "- [ ] old"]
     body, index = ensure_capture(lines, NOW)
     assert body == lines
-    assert index == 1
+    assert index == 2
 
 
 # ---------------------------------------------------------------------------
@@ -478,20 +485,29 @@ def test_archive_out_of_range_is_a_no_op() -> None:
     assert archive_lines(lines, 9) == (lines, 9)
 
 
-def test_unarchive_restores_under_the_capture_line() -> None:
-    lines = [MARKER, "", ARCHIVE_MARKER, "- [ ] one"]
-    body, index = unarchive_lines(lines, 3, NOW)
-    assert body == [MARKER, "", "- [ ] one", ARCHIVE_MARKER]
+def test_unarchive_restores_above_the_capture_line() -> None:
+    lines = [MARKER, "- [ ] keep", "", ARCHIVE_MARKER, "- [ ] one"]
+    body, index = unarchive_lines(lines, 4, NOW)
+    assert body == [MARKER, "- [ ] keep", "- [ ] one", "", ARCHIVE_MARKER]
     assert index == 2
-    assert body[1] == ""  # the capture line is still directly under the marker
+    assert body[3] == ""  # the capture line is the last line of today's block
+    assert body[-1] == ARCHIVE_MARKER
 
 
 def test_unarchive_creates_todays_section_when_absent() -> None:
-    lines = ["## wed 02 dec", "", "- [ ] keep", ARCHIVE_MARKER, "- [ ] one"]
-    body, index = unarchive_lines(lines, 4, NOW)
-    assert body[:3] == [MARKER, "", "- [ ] one"]
+    lines = ["## wed 02 dec", "- [ ] keep", ARCHIVE_MARKER, "- [ ] one"]
+    body, index = unarchive_lines(lines, 3, NOW)
+    assert body == [
+        "## wed 02 dec",
+        "- [ ] keep",
+        "",
+        MARKER,
+        "- [ ] one",
+        "",
+        ARCHIVE_MARKER,
+    ]
     assert body[index] == "- [ ] one"
-    assert body[1] == ""
+    assert body[index + 1] == ""
     assert "## archive" in body
 
 

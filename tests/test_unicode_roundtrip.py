@@ -75,18 +75,18 @@ def test_a_clean_load_and_save_is_byte_identical(tmp_path: Path) -> None:
 
 def test_a_utf8_bom_is_not_part_of_the_first_line(tmp_path: Path) -> None:
     path = tmp_path / "helm.md"
-    body = f"{MARKER}\n\n- [ ] dentist today 14:00\n"
+    body = f"{MARKER}\n- [ ] dentist today 14:00\n"
     path.write_bytes(b"\xef\xbb\xbf" + body.encode("utf-8"))
 
     note = Note.load(path)
 
     assert note.lines()[0] == MARKER, "the BOM must not hide today's marker"
     assert parse_line(note.lines()[0], NOW).kind == "marker"
-    assert note.lines() == [MARKER, "", "- [ ] dentist today 14:00"]
+    assert note.lines() == [MARKER, "- [ ] dentist today 14:00"]
 
     lines, capture = ensure_capture(note.lines(), NOW)
-    assert capture == 1
-    assert lines == [MARKER, "", "- [ ] dentist today 14:00"], "no duplicate marker"
+    assert capture == 2
+    assert lines == [MARKER, "- [ ] dentist today 14:00", ""], "no duplicate marker"
 
     note.save(note.lines())
     assert path.read_bytes() == body.encode("utf-8"), "the save writes plain UTF-8"

@@ -42,7 +42,7 @@ def seeded(tmp_path: Path, *lines: str) -> Path:
 
 
 def today_note(tmp_path: Path, *body: str) -> Path:
-    """Today's marker, a capture line, then ``body``."""
+    """Today's marker, then ``body``; ensure_capture appends the capture line."""
     return seeded(tmp_path, today_marker(datetime.now()), "", *body)
 
 
@@ -133,14 +133,14 @@ async def test_cursor_starts_on_todays_capture_line(tmp_path: Path) -> None:
         assert app.buffer.lines[app.capture] == ""
 
 
-async def test_existing_note_opens_under_todays_marker(tmp_path: Path) -> None:
+async def test_existing_note_opens_at_todays_capture_line(tmp_path: Path) -> None:
     path = seeded(tmp_path, "## wed 02 dec", "- [ ] draft the brief", "read the paper")
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        assert app.buffer.lines[0] == today_marker(datetime.now())
-        assert app.buffer.lines[1] == ""
-        assert app.buffer.cursor == Pos(1, 0)
+        assert app.buffer.lines[-2] == today_marker(datetime.now())
+        assert app.buffer.lines[-1] == ""
+        assert app.buffer.cursor == Pos(len(app.buffer.lines) - 1, 0)
         assert "- [ ] draft the brief" in app.buffer.lines
         assert "## wed 02 dec" in app.buffer.lines
 
@@ -150,7 +150,7 @@ async def test_existing_note_opens_under_todays_marker(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_typing_and_enter_keeps_the_newest_line_at_the_top_and_saves(
+async def test_typing_and_enter_leaves_the_line_above_and_saves(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "helm.md"
@@ -162,11 +162,13 @@ async def test_typing_and_enter_keeps_the_newest_line_at_the_top_and_saves(
         await pilot.press("enter")
         await pilot.pause()
 
-        # Committed: a fresh capture line above, the typed line right below it.
+        # Written downward: the typed line stays above, the blank capture line
+        # is now the last line of today's block.
         assert app.buffer.lines[0] == today_marker(datetime.now())
-        assert app.buffer.lines[1] == ""
-        assert app.buffer.lines[2] == "apply to one job"
-        assert app.buffer.cursor == Pos(1, 0)
+        assert app.buffer.lines[1] == "apply to one job"
+        assert app.buffer.lines[2] == ""
+        assert app.buffer.cursor == Pos(2, 0)
+        assert app._capture_row() == 2
 
         await until(
             lambda: "apply to one job" in text_of(path),
@@ -190,7 +192,7 @@ async def test_enter_away_from_capture_is_an_ordinary_newline(tmp_path: Path) ->
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("down")
+        await pilot.press("up", "up")
         await pilot.press("end")
         await pilot.press("enter")
         await pilot.pause()
@@ -198,6 +200,7 @@ async def test_enter_away_from_capture_is_an_ordinary_newline(tmp_path: Path) ->
         assert app.buffer.lines[2] == "- [ ] one"
         assert app.buffer.lines[3] == ""
         assert app.buffer.lines[4] == "- [ ] two"
+        assert app.buffer.lines[5] == ""
 
 
 # ---------------------------------------------------------------------------
@@ -228,7 +231,7 @@ async def test_ctrl_d_on_a_repeating_line_writes_todays_done_stamp(tmp_path: Pat
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("down")
+        await pilot.press("up")
         await pilot.press("ctrl+d")
         await pilot.pause()
         stamped = app.buffer.lines[2]
@@ -252,7 +255,7 @@ async def test_ctrl_r_redates_a_line_to_today(tmp_path: Path) -> None:
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("down")
+        await pilot.press("up", "up")
         await pilot.press("ctrl+r")
         await pilot.pause()
         assert app.buffer.lines[2] == "- [ ] dentist today"
@@ -270,23 +273,24 @@ async def test_ctrl_r_redates_a_line_to_today(tmp_path: Path) -> None:
 async def test_ctrl_r_rescues_a_stale_line_and_reports_it(tmp_path: Path) -> None:
     path = seeded(
         tmp_path,
-        today_marker(datetime.now()),
-        "",
         "## tue 24 nov",
         "- [ ] read CSAPP",
+        "",
+        today_marker(datetime.now()),
+        "",
     )
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("ctrl+end")
+        await pilot.press("ctrl+home", "down")
         await pilot.press("ctrl+r")
         await pilot.pause()
-        assert app.buffer.lines[3] == "- [ ] read CSAPP today"
+        assert app.buffer.lines[1] == "- [ ] read CSAPP today"
         assert "re-dated to today · ctrl-z undoes" in screen(app)
 
         await pilot.press("ctrl+z")
         await pilot.pause()
-        assert app.buffer.lines[3] == "- [ ] read CSAPP"
+        assert app.buffer.lines[1] == "- [ ] read CSAPP"
 
 
 async def test_ctrl_r_leaves_a_repeating_line_alone(tmp_path: Path) -> None:
@@ -294,7 +298,7 @@ async def test_ctrl_r_leaves_a_repeating_line_alone(tmp_path: Path) -> None:
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("down")
+        await pilot.press("up")
         await pilot.press("ctrl+r")
         await pilot.pause()
         assert app.buffer.lines[2] == "- [ ] gym every mon,wed 18:00"
@@ -306,7 +310,7 @@ async def test_alt_r_archives_and_undo_brings_the_line_back(tmp_path: Path) -> N
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("down", "down")
+        await pilot.press("up")
         assert app.buffer.cursor.line == 3
         await pilot.press("alt+r")
         await pilot.pause()
@@ -334,10 +338,11 @@ async def test_archive_and_undo_keep_the_viewport_and_the_caret(tmp_path: Path) 
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
+        await pilot.press("ctrl+home")
         await pilot.press("pagedown", "pagedown")
         await pilot.pause()
         line = app.buffer.cursor.line
-        assert line > 15
+        assert 15 < line < len(app.buffer.lines) - 1, line
         before_scroll = app.scroll
         assert before_scroll > 0, "the note never scrolled, so there is nothing to keep"
         title = app.buffer.lines[line]
@@ -364,7 +369,7 @@ async def test_alt_r_on_an_archived_line_brings_it_back_to_today(tmp_path: Path)
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("down", "down")
+        await pilot.press("up")
         await pilot.press("alt+r")
         await pilot.pause()
         assert "## archive" in app.buffer.lines
@@ -376,11 +381,12 @@ async def test_alt_r_on_an_archived_line_brings_it_back_to_today(tmp_path: Path)
         await pilot.press("alt+r")
         await pilot.pause()
         assert app.buffer.lines.count("bring me back") == 1
-        # Restored under the capture line, the newest line of today.
-        assert app.buffer.lines[2] == "bring me back"
-        # The viewport stays where the reader was standing: the neighbour of
-        # the vacated archive row, not a jump to the top.
-        assert app.buffer.cursor.line == 3
+        # Restored above the capture line, the last content line of today.
+        assert app.buffer.lines[3] == "bring me back"
+        assert app.buffer.lines[4] == ""
+        # The viewport stays where the reader was standing: the vacated archive
+        # row is gone, so the caret lands on the capture line above it.
+        assert app.buffer.cursor.line == 4
         # The empty section is dropped, not left as a stub: one writer, one note.
         assert "## archive" not in app.buffer.lines
         assert "moved back to today · ctrl-z undoes" in screen(app)
@@ -446,9 +452,9 @@ async def test_ctrl_f_with_no_match_returns_the_caret(tmp_path: Path) -> None:
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("down", "down")
+        await pilot.press("up", "up")
         origin = app.buffer.cursor
-        assert origin.line == 3
+        assert origin.line == 2
 
         await pilot.press("ctrl+f")
         await type_text(pilot, "zzzz")
@@ -483,12 +489,12 @@ async def test_ctrl_t_returns_to_the_capture_line(tmp_path: Path) -> None:
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await pilot.press("down", "down", "down")
-        assert app.buffer.cursor.line == 4
+        await pilot.press("ctrl+home")
+        assert app.buffer.cursor.line == 0
         await pilot.press("ctrl+t")
         await pilot.pause()
-        assert app.buffer.cursor.line == 1
-        assert app.buffer.lines[1] == ""
+        assert app.buffer.cursor.line == len(app.buffer.lines) - 1
+        assert app.buffer.lines[-1] == ""
 
 
 async def test_ctrl_n_jumps_to_the_next_rail_line(tmp_path: Path) -> None:
@@ -502,7 +508,7 @@ async def test_ctrl_n_jumps_to_the_next_rail_line(tmp_path: Path) -> None:
 
         await pilot.press("ctrl+t")
         await pilot.pause()
-        assert app.buffer.cursor.line == 1
+        assert app.buffer.cursor.line == len(app.buffer.lines) - 1
         await pilot.press("ctrl+n")
         await pilot.pause()
         assert app.buffer.cursor.line == target
@@ -512,16 +518,16 @@ async def test_ctrl_n_reaches_stale_rows_and_the_strip_follows(tmp_path: Path) -
     """At 80x24 the strip is a window, not the first three rail rows."""
     path = seeded(
         tmp_path,
-        today_marker(datetime.now()),
+        "## tue 24 nov",
+        "- [ ] read CSAPP",
+        "- [ ] clean desk",
         "",
+        today_marker(datetime.now()),
         "- [ ] dentist today 14:00",
         "- [ ] apply today",
         "- [ ] standup fri 10:00",
         "- [ ] passport 13 dec",
         "",
-        "## tue 24 nov",
-        "- [ ] read CSAPP",
-        "- [ ] clean desk",
     )
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
@@ -557,14 +563,14 @@ async def test_ctrl_n_walks_the_rail_in_rail_order(tmp_path: Path) -> None:
     """Overdue comes first, even when its note line is lower than today's."""
     path = seeded(
         tmp_path,
-        today_marker(datetime.now()),
-        "",
-        "- [ ] dentist today 14:00",
-        "- [ ] apply today",
-        "",
         "## tue 24 nov",
         "- [ ] read CSAPP",
         "- [ ] renew passport 2026-11-30",
+        "",
+        today_marker(datetime.now()),
+        "- [ ] dentist today 14:00",
+        "- [ ] apply today",
+        "",
     )
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
@@ -575,9 +581,7 @@ async def test_ctrl_n_walks_the_rail_in_rail_order(tmp_path: Path) -> None:
         await pilot.press("ctrl+n")
         await pilot.pause()
         assert app.buffer.cursor.line == rows[0].line
-        assert rows[0].line == path.read_text(encoding="utf-8").splitlines().index(
-            "- [ ] renew passport 2026-11-30"
-        )
+        assert rows[0].line == app.buffer.lines.index("- [ ] renew passport 2026-11-30")
 
 
 async def test_ctrl_d_says_when_it_only_promoted(tmp_path: Path) -> None:
@@ -639,7 +643,7 @@ async def test_the_ends_of_the_note_are_reachable(tmp_path: Path) -> None:
         await pilot.pause()
         await pilot.press("ctrl+end")
         await pilot.pause()
-        assert app.buffer.cursor == Pos(3, len("- [ ] two"))
+        assert app.buffer.cursor == Pos(len(app.buffer.lines) - 1, 0)
         await pilot.press("ctrl+home")
         await pilot.pause()
         assert app.buffer.cursor == Pos(0, 0)
@@ -654,6 +658,7 @@ async def test_paging_and_alt_arrows_move_the_caret(tmp_path: Path) -> None:
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
+        await pilot.press("ctrl+home")
         await pilot.press("pagedown")
         await pilot.pause()
         paged = app.buffer.cursor.line
@@ -819,7 +824,7 @@ async def test_ctrl_l_with_unsaved_edits_refuses_to_discard_them(tmp_path: Path)
         await pilot.pause()
         assert app.message == "unsaved changes · ctrl-s saves first"
         assert "unsaved changes · ctrl-s saves first" in screen(app)
-        assert app.buffer.lines[1] == "unsaved"
+        assert app.buffer.lines[-1] == "unsaved"
 
 
 async def test_ctrl_l_reloads_a_clean_buffer(tmp_path: Path) -> None:
@@ -836,7 +841,7 @@ async def test_ctrl_l_reloads_a_clean_buffer(tmp_path: Path) -> None:
             lambda: "- [ ] from another editor" in app.buffer.lines,
             "ctrl-l did not reload the file",
         )
-        assert app.buffer.cursor.line == 1
+        assert app.buffer.cursor.line == app.capture
         assert not app.dirty
 
 

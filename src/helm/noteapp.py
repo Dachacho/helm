@@ -13,13 +13,14 @@ Three pieces of state, in order of authority:
   thread and patched in; the widget never waits for it.
 * ``self.frame`` — the last composed screen, exactly the terminal's size.
 
-I/O rules: the initial load happens on mount (``Note.load`` then
-``ensure_capture``) because the note must be on screen before anything else
-runs; every later read and write goes through ``asyncio.to_thread`` so typing
-never waits on a disk. Saving is debounced 0.4 s, flushed at least every 1 s
-while the note stays dirty, and also happens on quit and on a fatal signal. The
-rail (and, when the renderer offers one, its cache) is rebuilt 0.25 s after the
-last edit, in a worker.
+I/O rules: the initial load happens on mount (``Note.load``, then a one-time
+in-memory reorder of a v0.4 newest-first note, then ``ensure_capture``) because
+the note must be on screen before anything else runs; the migration write and
+every later read and write go through ``asyncio.to_thread`` so typing never
+waits on a disk. Saving is debounced 0.4 s, flushed at least every 1 s while the
+note stays dirty, and also happens on quit and on a fatal signal. The rail (and,
+when the renderer offers one, its cache) is rebuilt 0.25 s after the last edit,
+in a worker.
 
 A note whose load failed is never editable: ``read_only`` is set from
 ``Note.load_error``, the error is the body of the screen, and only ``ctrl-l``
@@ -63,8 +64,10 @@ from .note import (
     archive_lines,
     complete_text,
     ensure_capture,
+    needs_reorder,
     parse_line,
     parse_marker,
+    reorder_lines,
     rescue_text,
     search_lines,
     stale_age,
@@ -120,6 +123,10 @@ CONFLICT_MESSAGE_NARROW = (
 )
 #: A footer answer to an action lives 1.5 s and never stacks.
 NOTICE_SECONDS = 1.5
+#: The first v0.5 open of a newest-first note rewrites it once, in a worker.
+REORDER_MESSAGE = "note reordered to read top-down"
+#: That rewrite failed: the buffer is chronological, the file is not.
+REORDER_FAILED = "note reordered in memory · not saved"
 #: ``ctrl-l`` with unsaved edits is not a reload: it is a way to lose a line.
 UNSAVED_RELOAD = "unsaved changes · ctrl-s saves first"
 
@@ -236,7 +243,8 @@ def _without_empty_archive(lines: Sequence[str], target: int) -> list[str]:
 
     Unarchiving is a move, not a stub: an empty archive is noise at the bottom
     of the note. ``target`` (the restored line) always sits above the section,
-    so its index survives the trim.
+    so its index survives the trim. The line before the marker is the capture
+    blank and is kept: the capture line stays the last line of today's block.
     """
     body = list(lines)
     archive = next(
@@ -247,10 +255,7 @@ def _without_empty_archive(lines: Sequence[str], target: int) -> list[str]:
         return body
     if any(line.strip() for line in body[archive + 1 :]):
         return body
-    kept = body[:archive]
-    while kept and not kept[-1].strip():
-        kept.pop()
-    return kept
+    return body[:archive]
 
 
 def _project(
@@ -308,6 +313,8 @@ class NoteApp(App[None]):
         self.message: str | None = None
         #: True once a fatal signal has saved (or reported) and asked to exit.
         self._signal_exit = False
+        #: True when this open reordered a newest-first note and owes one write.
+        self._reorder_pending = False
         #: A paint is already scheduled for the next event-loop turn.
         self._paint_pending = False
         #: Completed paints; the burst test counts frames, not keystrokes.
@@ -345,6 +352,10 @@ class NoteApp(App[None]):
         # The first frame is already on screen; the rail arrives when it is built.
         if not self.read_only:
             self._build_rail()
+        if self._reorder_pending:
+            # The buffer is already chronological; the one rewrite lands in a
+            # worker so the first frame never waits on the disk.
+            self._write_reorder()
 
     def on_unmount(self) -> None:
         # Last resort: a normal quit flushes in ``action_quit_note``. If the app
@@ -363,7 +374,7 @@ class NoteApp(App[None]):
             # A note that could not be read is never written, not even here;
             # and a signal that already saved or reported must not repeat it.
             return
-        if self.dirty and not self.demo:
+        if (self.dirty or self._reorder_pending) and not self.demo:
             try:
                 self.note.save(list(self.buffer.lines))
             except OSError as exc:
@@ -371,6 +382,7 @@ class NoteApp(App[None]):
                 return
             self.dirty = False
             self._dirty_since = None
+            self._reorder_pending = False
 
     def on_resize(self, event: events.Resize) -> None:
         self._paint(event.size.width, event.size.height)
@@ -436,15 +448,19 @@ class NoteApp(App[None]):
         Returns the reason the line could not be written, or None when the note
         is on disk (or there was nothing to write).
         """
-        if self.read_only or self.demo or not self.dirty:
+        if self.read_only:
             return None
-        try:
-            self.note.save(list(self.buffer.lines))
-        except OSError as exc:
-            # ``NoteChangedOnDisk`` included: the other writer keeps their file.
-            return _save_reason(exc)
-        self.dirty = False
-        self._dirty_since = None
+        if self.dirty or self._reorder_pending:
+            if self.demo:
+                return None
+            try:
+                self.note.save(list(self.buffer.lines))
+            except OSError as exc:
+                # ``NoteChangedOnDisk`` included: the other writer keeps their file.
+                return _save_reason(exc)
+            self.dirty = False
+            self._dirty_since = None
+            self._reorder_pending = False
         return None
 
     def _restore_terminal(self) -> None:
@@ -460,10 +476,13 @@ class NoteApp(App[None]):
     # ------------------------------------------------------------------ opening
 
     def _open_note(self) -> None:
-        """Load the note and put the caret on today's capture line.
+        """Load the note, make it chronological, and open on today's capture.
 
-        A note that could not be read is entered read-only: its reason is the
-        body, no capture line is invented, and nothing is ever saved over it.
+        A v0.4 note whose day markers run newest to oldest is reordered in
+        memory before the first paint; one worker write then makes the file
+        match, and the footer says so for a moment. A note that could not be
+        read is entered read-only: its reason is the body, no capture line is
+        invented, and nothing is ever reordered or saved over it.
         """
         self.now = datetime.now()
         self.read_only = False
@@ -471,6 +490,7 @@ class NoteApp(App[None]):
         self.rail = Rail(())
         self.rail_ready = False
         self._dirty_since = None
+        self._reorder_pending = False
         if self.demo:
             from .__main__ import demo_note
 
@@ -481,7 +501,10 @@ class NoteApp(App[None]):
             if _load_error(self.note) is not None:
                 self._enter_read_only()
                 return
-            lines, capture = ensure_capture(self.note.lines(), self.now)
+            loaded = self.note.lines()
+            reordered = needs_reorder(loaded, self.now)
+            lines, capture = ensure_capture(reorder_lines(loaded, self.now), self.now)
+            self._reorder_pending = reordered
             self.error = None
         self.buffer = Buffer.from_lines(lines, Pos(capture, 0))
         self.capture = capture
@@ -495,6 +518,8 @@ class NoteApp(App[None]):
         self.scroll = 0
         self.conflict = False
         self.message = None
+        if self._reorder_pending:
+            self._show_message(REORDER_MESSAGE, seconds=NOTICE_SECONDS)
 
     def _enter_read_only(self) -> None:
         """Show why the note could not be read; it is not an editor any more."""
@@ -698,23 +723,27 @@ class NoteApp(App[None]):
     # ------------------------------------------------------------------ edits
 
     def _capture_row(self) -> int | None:
-        """The line directly under today's marker, if it can hold a new line."""
+        """The last line of today's block, or None when it cannot hold a line."""
+        lines = self.buffer.lines
         today = self.now.date()
-        for index, text in enumerate(self.buffer.lines):
+        archive_at = len(lines)
+        marker_index: int | None = None
+        for index, text in enumerate(lines):
             stripped = text.strip().lower()
             if stripped == ARCHIVE_MARKER:
-                return None
-            if not stripped.startswith("#"):
-                continue
-            if parse_marker(text, today) != today:
-                continue
-            following = index + 1
-            if following >= len(self.buffer.lines):
-                return None
-            if self.buffer.lines[following].lstrip().startswith("#"):
-                return None
-            return following
-        return None
+                archive_at = index
+                break
+            if parse_marker(text, today) == today and marker_index is None:
+                marker_index = index
+        if marker_index is None:
+            return None
+        end = archive_at
+        for index in range(marker_index + 1, archive_at):
+            if parse_marker(lines[index], today) is not None:
+                end = index
+                break
+        last = end - 1
+        return last if last > marker_index else None
 
     def _changed(self) -> None:
         """Every buffer mutation lands here: revision, autosave, rail, repaint."""
@@ -964,22 +993,9 @@ class NoteApp(App[None]):
         if not event.text:
             event.stop()
             return
-        capture = self._capture_row()
-        on_capture = capture is not None and self.buffer.cursor.line == capture
-        multiline = "\n" in event.text or "\r" in event.text
-        if multiline and on_capture and capture is not None:
-            # A block pasted into the capture line is committed as a block: the
-            # empty line stays above it, so the ghost is back and the next typed
-            # line goes on top instead of below the paste. One action, one undo.
-            self.buffer.insert_block(event.text)
-            self.capture = capture
-            self.render_cache = None
-            self._changed()
-            self._show_message("pasted · ctrl-z undoes", seconds=NOTICE_SECONDS)
-            event.stop()
-            return
+        # A paste is typing at the caret: the block keeps its shape, the caret
+        # ends after it, and enter adds the next line below. One action, one undo.
         self.buffer.insert(event.text)
-        # A paste may add lines: the prefix cache is no longer a prefix.
         self.render_cache = None
         self._changed()
         event.stop()
@@ -1035,23 +1051,11 @@ class NoteApp(App[None]):
         self._paint()
 
     def _enter(self) -> None:
-        """A newline — or, on today's capture line, commit and open a fresh one.
+        """A plain newline below the caret, everywhere.
 
-        The newest line lives directly under today's marker, so committing means
-        inserting an empty line above it and keeping the caret there.
+        On the capture line the typed text stays above the caret and the new
+        blank line becomes the capture line: the note is written downward.
         """
-        capture = self._capture_row()
-        if capture is not None and self.buffer.cursor.line == capture:
-            if not self.buffer.lines[capture].strip():
-                self._paint()
-                return
-            self.buffer.goto(Pos(capture, 0))
-            self.buffer.insert("\n")
-            self.buffer.goto(Pos(capture, 0))
-            self.capture = capture
-            self.render_cache = None
-            self._changed()
-            return
         self.buffer.newline()
         self.render_cache = None
         self._changed()
@@ -1274,6 +1278,27 @@ class NoteApp(App[None]):
         # the stamp check decides whether the answer changed.
         self._save(retry=self.conflict)
 
+    def _write_reorder(self) -> None:
+        """Queue the one migration write; the first frame is already painted."""
+        self._reorder_worker()
+
+    @work(exclusive=True, group="reorder")
+    async def _reorder_worker(self) -> None:
+        """Persist a chronological buffer after a newest-first open.
+
+        The buffer, not the lines captured at open, is what lands on disk: a
+        key typed before this worker ran must not be overwritten. A refused or
+        failed write keeps the in-memory note and says so; no line is lost.
+        """
+        try:
+            async with self._save_lock:
+                await asyncio.to_thread(self.note.save, list(self.buffer.lines))
+        except OSError:
+            self._reorder_pending = False
+            self._show_message(REORDER_FAILED, seconds=NOTICE_SECONDS)
+            return
+        self._reorder_pending = False
+
     def _save(self, *, retry: bool = False) -> None:
         if self.read_only:
             return
@@ -1327,6 +1352,7 @@ class NoteApp(App[None]):
         if revision == self._revision:
             self.dirty = False
             self._dirty_since = None
+        self._reorder_pending = False
         self._schedule_rail()
 
     async def _flush(self) -> bool:
@@ -1336,11 +1362,14 @@ class NoteApp(App[None]):
         False when the save was refused, so the caller must not exit clean.
         """
         self._stop_autosave()
-        if self.read_only or not self.dirty:
+        if self.read_only:
+            return True
+        if not (self.dirty or self._reorder_pending):
             return True
         if self.demo:
             self.dirty = False
             self._dirty_since = None
+            self._reorder_pending = False
             return True
         try:
             async with self._save_lock:
@@ -1353,6 +1382,7 @@ class NoteApp(App[None]):
             return False
         self.dirty = False
         self._dirty_since = None
+        self._reorder_pending = False
         return True
 
     # ------------------------------------------------------------------ the rail
@@ -1398,7 +1428,7 @@ class NoteApp(App[None]):
             self._enter_read_only()
             self._paint()
             return
-        fresh, capture = ensure_capture(note.lines(), self.now)
+        fresh, capture = ensure_capture(reorder_lines(note.lines(), self.now), self.now)
         self.note = note
         self.capture = capture
         self._revision += 1
@@ -1410,6 +1440,8 @@ class NoteApp(App[None]):
         self.read_only = False
         self.error = None
         self.conflict = False
+        reordered = needs_reorder(note.lines(), self.now)
+        self._reorder_pending = reordered
         if fresh != self.buffer.lines:
             self._replace_lines(fresh, Pos(capture, 0), touch=False)
         else:
@@ -1417,3 +1449,5 @@ class NoteApp(App[None]):
             self._paint()
         self._show_message("reloaded from disk", seconds=NOTICE_SECONDS)
         self._schedule_rail(RAIL_NOW)
+        if reordered:
+            self._write_reorder()

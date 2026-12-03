@@ -92,7 +92,7 @@ async def test_an_outside_write_turns_the_save_into_a_prompt(tmp_path: Path) -> 
 
         await conflict_open(pilot, app)
 
-        assert app.buffer.lines[1] == "from window B"
+        assert app.buffer.lines[-1] == "from window B"
         assert app.dirty
         assert CONFLICT_MESSAGE in screen(app)
         assert path.read_text(encoding="utf-8") == theirs, "the conflict wrote the file"
@@ -136,7 +136,7 @@ async def test_escape_keeps_editing_and_quit_still_refuses(tmp_path: Path) -> No
         # Still editable, still not autosaved, still not quittable.
         await type_text(pilot, " and on")
         await asyncio.sleep(1.2)
-        assert app.buffer.lines[1] == "from window B and on"
+        assert app.buffer.lines[-1] == "from window B and on"
         assert app.dirty
         assert path.read_text(encoding="utf-8") == theirs
 
@@ -144,7 +144,7 @@ async def test_escape_keeps_editing_and_quit_still_refuses(tmp_path: Path) -> No
         await pilot.pause()
         assert app.return_code is None, "ctrl-q exited over an unwritten line"
         assert CONFLICT_MESSAGE in screen(app)
-        assert app.buffer.lines[1] == "from window B and on"
+        assert app.buffer.lines[-1] == "from window B and on"
 
 
 async def test_ctrl_s_asks_again_after_escape(tmp_path: Path) -> None:
@@ -213,7 +213,7 @@ async def test_helm_add_while_typing_is_not_lost_by_quit(tmp_path: Path) -> None
         # buffer, and the prompt is on screen.
         assert app.return_code is None
         assert "external line fri 10:00" in path.read_text(encoding="utf-8")
-        assert app.buffer.lines[1] == "typing continues after add"
+        assert app.buffer.lines[-1] == "typing continues after add"
         assert CONFLICT_MESSAGE in screen(app)
 
         await pilot.press("ctrl+o")

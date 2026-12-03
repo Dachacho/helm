@@ -196,15 +196,19 @@ def test_preview_is_exact_at_every_reference_size(size: str) -> None:
     assert "type a line" not in frame
 
     # The chrome date is unpadded; the note's own marker keeps its zero pad.
+    # At 60x18 today's block is longer than the body, so its marker has scrolled
+    # into the sticky row instead of being a note line.
     header = HEADER_RE.match(lines[0])
     assert header is not None, f"{size} header does not match: {lines[0]!r}"
     assert header["day"] == str(int(header["day"])), f"{size} zero-pads the chrome day"
-    marker = next((line for line in lines if MARKER_RE.match(line)), None)
-    assert marker is not None, f"{size} lost the note's day marker"
-    marker_day = MARKER_RE.match(marker)["day"]
-    assert marker_day == f"{int(header['day']):02d}", (
-        f"{size} rewrote the note's marker day: {marker!r} vs {lines[0]!r}"
-    )
+    marker_day = f"{int(header['day']):02d}"
+    markers = [line for line in lines if MARKER_RE.match(line)]
+    if markers:
+        assert any(MARKER_RE.match(marker)["day"] == marker_day for marker in markers), (
+            f"{size} rewrote today's marker: {markers!r} vs {lines[0]!r}"
+        )
+    else:
+        assert "ctrl-t today" in lines[2], f"{size} lost the day marker and its sticky row"
 
     # v0.4.1 rail words: an age in words, an all-day row, a stale age.
     for word in RAIL_WORDS[size]:
@@ -246,7 +250,8 @@ def test_the_three_sizes_come_from_the_same_note() -> None:
         assert "apply to one job" in text, f"{size} lost the note body"
         assert "NEXT" in text, f"{size} lost the rail"
         assert GHOST in text, f"{size} lost the capture ghost"
-        assert "## " in text, f"{size} lost the day marker"
+        # At 60 the marker is the sticky row; at 80 and 120 it is a note line.
+        assert "## " in text or "ctrl-t today" in text, f"{size} lost the day marker"
 
 
 def test_an_empty_strip_has_no_label_and_insets_its_message(tmp_path: Path) -> None:
@@ -307,7 +312,8 @@ def test_add_writes_one_marker_and_both_lines(tmp_path: Path) -> None:
     assert "- [ ] ship the note" in lines
     assert sum(1 for line in lines if line.startswith("## ")) == 1
     marker = next(index for index, line in enumerate(lines) if line.startswith("## "))
-    assert lines[marker + 1] == "- [ ] ship the note", "the newest line sits under the marker"
+    assert lines[marker + 1] == "dentist tomorrow 14:00 #health"
+    assert lines[marker + 2] == "- [ ] ship the note", "the newer line sits below the older one"
 
 
 def test_add_without_text_fails_loudly(tmp_path: Path) -> None:
@@ -391,10 +397,10 @@ def test_a_chmod_000_note_is_never_written(tmp_path: Path) -> None:
     assert note.read_bytes() == before, "an unreadable note was replaced"
 
 
-def test_version_is_the_v042_release(tmp_path: Path) -> None:
+def test_version_is_the_v050_release(tmp_path: Path) -> None:
     result = run_helm("--version", note=tmp_path / "helm.md")
     assert result.returncode == 0
-    assert result.stdout.strip() == "helm 0.4.2"
+    assert result.stdout.strip() == "helm 0.5.0"
 
 
 # --------------------------------------------------------------------------- tree

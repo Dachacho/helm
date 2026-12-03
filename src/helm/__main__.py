@@ -26,9 +26,17 @@ from typing import NoReturn
 
 from .config import note_path
 from .editor.parse import WEEKDAYS
-from .note import ARCHIVE_MARKER, LineInfo, Note, ensure_capture, parse_line, today_marker
+from .note import (
+    ARCHIVE_MARKER,
+    LineInfo,
+    Note,
+    ensure_capture,
+    parse_line,
+    reorder_lines,
+    today_marker,
+)
 
-VERSION = "0.4.2"
+VERSION = "0.5.0"
 
 #: The demo note is built relative to the clock, so it is honest on any day.
 DEMO_STALE_DAYS = 9
@@ -105,9 +113,11 @@ def build_parser() -> argparse.ArgumentParser:
 def demo_note(now: datetime) -> tuple[list[str], int]:
     """A note with every rail section, built from ``now`` rather than a date.
 
-    The shape follows the brief's 120x40 frame: an overdue stamp, a timed and an
-    all-day row today, the next ten days, something later, a stale block under a
-    marker nine days old, and an archive line that the rail must skip.
+    The note is chronological: the stale block comes first, today's block is
+    last above ``## archive``, and the capture line is the last line of today.
+    The shape follows the brief's frame: an overdue stamp, a timed and an
+    all-day row today, the next ten days, something later, a stale block under
+    a marker nine days old, and an archive line that the rail must skip.
     """
     today = today_marker(now)
     stale_marker = today_marker(now - timedelta(days=DEMO_STALE_DAYS))
@@ -117,6 +127,11 @@ def demo_note(now: datetime) -> tuple[list[str], int]:
     later_day = (now.date() + timedelta(days=DEMO_LATER_DAYS)).isoformat()
 
     lines = [
+        stale_marker,
+        "- [ ] read CSAPP ch 3",
+        "- [ ] clean the desk",
+        "- [x] reply to the recruiter",
+        "",
         today,
         "- [ ] apply to one job today",
         "- [ ] dentist today 14:00 #health",
@@ -127,11 +142,6 @@ def demo_note(now: datetime) -> tuple[list[str], int]:
         f"- [ ] standup {tomorrow_word} 10:00",
         f"- [ ] passport photo {next_day}",
         f"- [ ] taxes {later_day}",
-        "",
-        stale_marker,
-        "- [ ] read CSAPP ch 3",
-        "- [ ] clean the desk",
-        "- [x] reply to the recruiter",
         "",
         ARCHIVE_MARKER,
         "- [ ] an old thing, archived",
@@ -209,7 +219,8 @@ def preview(path: Path, args: argparse.Namespace) -> None:
                 read_only=True,
             )
         else:
-            lines, capture = ensure_capture(note.lines(), now)
+            loaded = note.lines()
+            lines, capture = ensure_capture(reorder_lines(loaded, now), now)
             text = render_text(lines, capture, now, width, height)
     sys.stdout.write(text + "\n")
 
@@ -247,10 +258,12 @@ def dump_note(path: Path, now: datetime, *, demo: bool = False) -> None:
 def add_line(path: Path, text: str, now: datetime) -> None:
     """Put ``text`` on today's capture line, then save atomically.
 
-    ``ensure_capture`` puts today's marker at the top when it is missing and
-    returns the blank line under it (reusing one that is already there). The
-    text replaces that blank slot, so the newest line is always directly under
-    the marker and the file never grows a blank line per write.
+    The note is chronological, so today's block is last. ``ensure_capture``
+    finds (or appends) that block, and the capture index is its final blank
+    line — directly above ``## archive`` when one exists. The text replaces
+    that blank slot, so the line is written at the end of the day, the file
+    never grows a blank line per write, and a newest-first note is reordered in
+    the same atomic write. The next open adds the new capture blank.
 
     A note that could not be read is never written over, and any ``OSError`` —
     a directory, a permission, a note changed underneath — is one stderr line
@@ -261,7 +274,7 @@ def add_line(path: Path, text: str, now: datetime) -> None:
     if error:
         _fail(f"cannot write {path} · {error}")
     try:
-        lines, capture = ensure_capture(note.lines(), now)
+        lines, capture = ensure_capture(reorder_lines(note.lines(), now), now)
         lines[capture] = text
         note.save(lines)
     except OSError as exc:

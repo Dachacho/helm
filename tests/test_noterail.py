@@ -1,7 +1,9 @@
 """Focused tests for the rail projection: order, sections, ages, empty states.
 
 ``now`` is a Thursday, 3 December 2026, 09:41 — the clock used by the design
-frames. Notes are written newest-day-first, as the real note is.
+frames. The rail is a pure projection of the lines and does not depend on the
+note's day order, so fixtures are written in whichever order makes a line
+index clearest.
 """
 
 from __future__ import annotations
