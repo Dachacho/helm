@@ -94,6 +94,18 @@ def test_demo_preview_is_an_exact_frame(tmp_path: Path, size: str) -> None:
 
 
 @needs_render
+def test_preview_of_an_unreadable_note_is_the_error_body(tmp_path: Path) -> None:
+    directory = tmp_path / "a-directory"
+    directory.mkdir()
+    result = run_cli("--preview", "80x24", note=directory)
+    assert result.returncode == 0, result.stderr
+    assert len(result.stdout.splitlines()) == 24
+    assert "note unavailable · ctrl-l retry" in result.stdout
+    assert "type — it goes on top" not in result.stdout
+    assert "\x1b" not in result.stdout
+
+
+@needs_render
 def test_flags_are_accepted_after_the_command(tmp_path: Path) -> None:
     note = tmp_path / "helm.md"
     before = run_cli("--demo", "--preview", "80x24", note=note)

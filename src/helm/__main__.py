@@ -144,6 +144,15 @@ def demo_note(now: datetime) -> tuple[list[str], int]:
 # ---------------------------------------------------------------------------
 
 
+def _tilde(path: Path) -> str:
+    """``/Users/me/helm.md`` -> ``~/helm.md``; anything else stays absolute."""
+    try:
+        relative = Path(path).expanduser().relative_to(Path.home())
+    except (ValueError, RuntimeError, OSError):
+        return str(path)
+    return f"~/{relative.as_posix()}" if relative.parts else "~"
+
+
 def render_text(
     lines: list[str],
     capture: int,
@@ -152,6 +161,8 @@ def render_text(
     height: int,
     *,
     demo: bool = False,
+    error: str | None = None,
+    read_only: bool = False,
 ) -> str:
     """One real frame, plain text: exactly ``height`` lines, no wider than ``width``."""
     from .notebuf import Buffer, Pos
@@ -170,6 +181,8 @@ def render_text(
         height,
         show_caret=False,
         demo=demo,
+        error=error,
+        read_only=read_only,
     )
     return "\n".join(line.plain for line in frame.lines)
 
@@ -179,9 +192,26 @@ def preview(path: Path, args: argparse.Namespace) -> None:
     now = datetime.now()
     if args.demo:
         lines, capture = demo_note(now)
+        text = render_text(lines, capture, now, width, height, demo=True)
     else:
-        lines, capture = ensure_capture(Note.load(path).lines(), now)
-    sys.stdout.write(render_text(lines, capture, now, width, height, demo=args.demo) + "\n")
+        note = Note.load(path)
+        if note.load_error is not None:
+            # The preview is a real frame: an unreadable note shows the same
+            # body the app shows, never a clean new note that hides the error.
+            message = f"note unavailable · ctrl-l retry\n{_tilde(path)}"
+            text = render_text(
+                [""],
+                0,
+                now,
+                width,
+                height,
+                error=message,
+                read_only=True,
+            )
+        else:
+            lines, capture = ensure_capture(note.lines(), now)
+            text = render_text(lines, capture, now, width, height)
+    sys.stdout.write(text + "\n")
 
 
 # ---------------------------------------------------------------------------
