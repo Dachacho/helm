@@ -252,10 +252,10 @@ def test_add_on_an_unreadable_note_fails_and_leaves_the_bytes(tmp_path: Path) ->
     try:
         result = run_cli("add", "clobber the unreadable note", note=note)
         assert_cli_failure(result)
-        # the unreadable note is never replaced by an empty one
-        assert note.read_bytes() == before
     finally:
         note.chmod(0o600)
+    # the unreadable note is never replaced by an empty one
+    assert note.read_bytes() == before
 
 
 def test_add_keeps_the_newest_line_under_the_marker(tmp_path: Path) -> None:
