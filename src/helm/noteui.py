@@ -647,6 +647,15 @@ def _anchor(lines: Sequence[str], width: int, scroll: int) -> tuple[int, int]:
     return max(0, len(lines) - 1), 0
 
 
+def _document_rows(lines: Sequence[str], width: int) -> int:
+    """Every visual row of the note, at the renderer's own wrap widths.
+
+    Only the uncached path pays for this scan; a cached frame reads the last
+    entry of ``rows_before`` in O(1).
+    """
+    return sum(_rows_of(text, width) for text in lines)
+
+
 def _anchor_from_rows(rows_before: Sequence[int], scroll: int) -> tuple[int, int]:
     """``(line, row_offset)`` for ``scroll``, by binary search in the prefix."""
     if scroll <= 0:
@@ -1336,16 +1345,21 @@ def render_frame(
     read_only: bool = False,
     message: str | None = None,
     rail_ready: bool = True,
+    margin: int = 0,
 ) -> Frame:
     """Compose one screen. Exact ``height`` rows, exact ``width`` cells each.
 
     ``anchor`` is the other end of the selection: ``(anchor, cursor)`` is
     normalised, clamped and painted with a graphite slab while the search band
     is closed. With no selection the frame is byte-identical to one composed
-    before the slab existed. ``demo`` still changes nothing: sample data is the
-    CLI's job, and the parameter stays because the contract freezes it.
-    ``rail_ready=False`` leaves the rail blank: the first frame must not claim
-    "no dates yet" about a note whose projection has not been read.
+    before the slab existed. ``margin`` is the rows of context kept between the
+    caret and the window edge while there is paper beyond it (default 0, the
+    v0.4 edge rule); the scroll is clamped to the last full window, so the
+    margin collapses at the first and last line instead of showing blank paper.
+    ``demo`` still changes nothing: sample data is the CLI's job, and the
+    parameter stays because the contract freezes it. ``rail_ready=False`` leaves
+    the rail blank: the first frame must not claim "no dates yet" about a note
+    whose projection has not been read.
     """
     if width < MIN_WIDTH or height < MIN_HEIGHT:
         return _resize_notice(width, height)
@@ -1425,7 +1439,17 @@ def render_frame(
             cursor_row = cache.rows_before[caret_pos.line] + in_line
         else:
             cursor_row, _ = _cursor_visual(body_lines, text_width, caret_pos)
-        new_scroll = scroll_for(cursor_row, scroll, body_height)
+        new_scroll = scroll_for(cursor_row, scroll, body_height, margin)
+        # The margin collapses at the end of the note rather than scrolling
+        # past the paper: no window starts after the last full one. The caret's
+        # own row bounds the total from below, so this scan only runs when the
+        # window could actually reach past the end -- a margin=0 frame with a
+        # caret on the edge never pays for it.
+        if new_scroll > 0 and new_scroll + body_height > cursor_row + 1:
+            total_rows = (
+                cache.rows_before[-1] if cached else _document_rows(body_lines, text_width)
+            )
+            new_scroll = min(new_scroll, max(0, total_rows - body_height))
         if cached:
             anchor_line, anchor_offset = _anchor_from_rows(cache.rows_before, new_scroll)
         else:
