@@ -1,9 +1,19 @@
-"""The whole visual system: one warm accent, five grays, no boxes.
+"""The whole visual system: one warm accent, four grays, no boxes.
 
-The values are the v0.4 design brief's table, unchanged: the paper is
-``#0B0C0E``, the rail band ``#16181D``, and ``#E5B567`` is the only warm thing
-on screen. ``danger`` is for the one error line. There is no status green:
-finishing a line is a strike and a dim, not a reward.
+The values are the v0.4 design brief's table: the paper is ``#0B0C0E`` and
+``#E5B567`` is the only warm thing on screen. ``danger`` is for one error line.
+There is no status green: finishing a line is a strike and a dim, not a reward.
+
+The palette is small on purpose, and every token has a job:
+
+* ``text`` -- the note body, the header, the keys card's key column;
+* ``muted`` -- metadata, labels, rail titles, done and stale text;
+* ``faint`` -- rules, the rail divider, brackets and tags, never body text;
+* ``accent`` -- the cursor gutter and today's timed rail row, nothing else;
+* ``danger`` -- one error line.
+
+``mono`` drops every colour and keeps weight and dim, so a terminal without
+colour loses hue and nothing else.
 """
 
 from __future__ import annotations
@@ -14,7 +24,6 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class Palette:
     bg: str = "#0B0C0E"
-    panel: str = "#16181D"
     text: str = "#E9E7E0"
     muted: str = "#9AA0AA"
     faint: str = "#555B66"
@@ -50,8 +59,13 @@ class Palette:
 
     @property
     def heading(self) -> str:
-        """Section labels: uppercase is the only size trick a terminal has."""
+        """Chrome labels (``KEYS``, ``NEXT``): the only uppercase on screen."""
         return self.style(self.muted, bold=True)
+
+    @property
+    def rail_heading(self) -> str:
+        """Rail section labels: muted and unemphatic -- the note comes first."""
+        return self.style(self.muted)
 
     @property
     def quiet(self) -> str:
@@ -66,11 +80,8 @@ class Palette:
         return self.style(self.accent)
 
     @property
-    def warm_bold(self) -> str:
-        return self.style(self.accent, bold=True)
-
-    @property
     def strong(self) -> str:
+        """Body weight, bold: the keys in the footer and the keys card."""
         return self.style(self.text, bold=True)
 
     @property
@@ -78,16 +89,18 @@ class Palette:
         return self.style(self.danger)
 
     @property
-    def on_panel(self) -> str:
-        return self.style(bg=self.panel)
-
-    @property
-    def panel_bg(self) -> str:
-        return self.style(bg=self.panel)
-
-    @property
     def done(self) -> str:
-        return self.style(self.faint, dim=True)
+        """Done text: muted and dimmed, struck by the caller.
+
+        ``muted`` is 7.45:1 against the paper, so the dimmed pair stays readable
+        (>= 4.5:1) instead of disappearing into the background.
+        """
+        return self.style(self.muted, dim=True)
+
+    @property
+    def stale(self) -> str:
+        """Stale text: muted -- a step under body, never below 4.5:1."""
+        return self.style(self.muted)
 
 
 DARK = Palette()
