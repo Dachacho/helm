@@ -968,6 +968,8 @@ def test_read_only_frame_is_the_error_body():
     assert "│" not in frame_text
     assert "NEXT" not in frame_text
     assert "ctrl-q quit" in frame_text
+    assert "ctrl-l retry" in frame_text
+    assert "ctrl-d done" not in frame_text
     assert result.caret is None
 
 

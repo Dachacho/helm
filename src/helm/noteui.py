@@ -698,7 +698,19 @@ def _keys(
     return out
 
 
-def _footer_rows(width: int, palette: Palette) -> list[Text]:
+_FOOT_READ_ONLY: tuple[tuple[str, str], ...] = (
+    ("ctrl-l", "retry"),
+    ("ctrl-q", "quit"),
+)
+
+
+def _footer_rows(width: int, palette: Palette, *, read_only: bool = False) -> list[Text]:
+    if read_only:
+        # Only these two keys do anything: saying `ctrl-d done` here would be a
+        # false instruction above a file helm cannot write.
+        out = Text(" " * PAD)
+        out.append_text(_keys(_FOOT_READ_ONLY, palette))
+        return [out]
     if width >= STRIP_MIN_WIDTH:
         pairs = _FOOT_FULL if width >= PANEL_MIN_WIDTH else _FOOT_MID
         one = _keys(pairs, palette)
@@ -1189,7 +1201,7 @@ def render_frame(
         rows.extend(strip)
 
     rows.append(_rule(width, palette))
-    rows.extend(_footer_rows(width, palette))
+    rows.extend(_footer_rows(width, palette, read_only=read_only))
 
     if len(rows) < height:
         rows.extend(Text(" " * width) for _ in range(height - len(rows)))
