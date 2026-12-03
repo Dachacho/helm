@@ -2,14 +2,16 @@
 
 ``NOW`` is the clock used by the design frames — Thursday 3 December 2026,
 09:41. Every assertion here is about what a person sees: the line count, the
-cell width of each line, the words in each band, and the palette token that
-colours them.
+cell width of each line, the words in each band, the palette token that colours
+them, and — since v0.4.1 — that the frame is identical with and without the
+render cache, that a wide line wraps by cells instead of being cut, and that the
+accent is spent on two things and nothing else.
 """
 
 from __future__ import annotations
 
 import time
-from datetime import datetime
+from datetime import date, datetime
 
 from rich.cells import cell_len
 from rich.text import Text
@@ -17,7 +19,18 @@ from rich.text import Text
 from helm.note import stale_age
 from helm.notebuf import Pos
 from helm.noterail import Rail, RailRow, RailSection, build_rail, empty_message
-from helm.noteui import GHOST, render_frame
+from helm.noteui import (
+    GHOST,
+    GUTTER,
+    NO_WRAP,
+    PAD,
+    PANEL_MIN_WIDTH,
+    PANEL_WIDTH,
+    STRIP_MIN_WIDTH,
+    WHEN_COLUMN,
+    RenderCache,
+    render_frame,
+)
 from helm.theme import DARK
 
 NOW = datetime(2026, 12, 3, 9, 41)
@@ -45,6 +58,18 @@ STALE_NOTE = [
     "- [ ] dentist tomorrow 14:00",
     "- [x] reply to the recruiter",
 ]
+
+#: One line that is wider than the note column at every reference size, mixing
+#: two-cell CJK, two-cell emoji and one-cell latin, with no spaces (so a visual
+#: row's trailing padding can never be mistaken for content).
+WIDE = "日本語のテキスト" * 6 + "🚀🧪" + "end"
+
+SIZES = ((60, 18), (80, 24), (120, 40))
+
+
+# ---------------------------------------------------------------------------
+# helpers
+# ---------------------------------------------------------------------------
 
 
 def rail_with_cached_message(message: str) -> Rail:
@@ -106,13 +131,82 @@ def plain_rows(result) -> list[str]:
     return [line.plain for line in result.lines]
 
 
+def text_width(width: int) -> int:
+    """The note's text column in cells, mirroring the renderer's budget."""
+    content = width - 2 * PAD
+    if width >= PANEL_MIN_WIDTH:
+        content -= PANEL_WIDTH + 1 + 2
+    return max(1, max(8, content) - GUTTER)
+
+
+def divider_index(width: int) -> int:
+    """Where the ``│`` sits at 120 (kept where it always was)."""
+    return 2 + (width - 4 - (PANEL_WIDTH + 1))
+
+
 def rail_text(result, width: int) -> str:
+    """The rail panel's body rows, read from the right margin."""
     padded = plain_rows(result)
-    if width >= 108:
-        note_width = width - 4 - 37
-        start = 2 + note_width + 1
-        return " ".join(row[start : start + 36].strip() for row in padded)
+    if width >= PANEL_MIN_WIDTH:
+        divider = divider_index(width)
+        start = divider + 1
+        return " ".join(
+            row[start : start + PANEL_WIDTH].strip()
+            for row in padded
+            if row[divider] == "│"
+        )
     return " ".join(row.strip() for row in padded if "NEXT" in row)
+
+
+def note_column(rows: list[str], width: int) -> list[str]:
+    """The note's own cells of a row, outer padding and rail margin cut away.
+
+    Split on the divider rather than slicing by index: a row holding CJK or
+    emoji has fewer code points than cells, so an index slice would land in the
+    wrong cell (and quietly hide exactly the bug these tests exist to catch).
+    """
+    if width >= PANEL_MIN_WIDTH:
+        return [row.split("│")[0][PAD:] for row in rows]
+    return [row[PAD:] for row in rows]
+
+
+def strip_rows(result, width: int) -> list[str]:
+    """The `NEXT` strip rows: the two or three rows above the footer rule."""
+    rows = plain_rows(result)
+    rule = max(
+        index for index, row in enumerate(rows) if row.strip() and set(row.strip()) == {"─"}
+    )
+    count = 3 if width >= STRIP_MIN_WIDTH else 2
+    return rows[rule - count : rule]
+
+
+def strip_text(result, width: int) -> str:
+    return " ".join(strip_rows(result, width))
+
+
+def accent_runs(result) -> list[str]:
+    """Every run of text painted with the one accent colour (trimmed)."""
+    runs: list[str] = []
+    for line in result.lines:
+        for span in line.spans:
+            if DARK.accent in str(span.style):
+                runs.append(line.plain[span.start : span.end].strip())
+    return runs
+
+
+def _luminance(color: str) -> float:
+    value = color.lstrip("#")
+    channels = [int(value[index : index + 2], 16) / 255 for index in (0, 2, 4)]
+    linear = [
+        channel / 12.92 if channel <= 0.03928 else ((channel + 0.055) / 1.055) ** 2.4
+        for channel in channels
+    ]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def contrast(foreground: str, background: str) -> float:
+    high, low = sorted((_luminance(foreground), _luminance(background)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
 
 
 # ---------------------------------------------------------------------------
@@ -121,17 +215,22 @@ def rail_text(result, width: int) -> str:
 
 
 def test_exact_dimensions_at_three_sizes():
-    for width, height in ((60, 18), (80, 24), (120, 40)):
+    for width, height in SIZES:
         assert_exact(frame(width, height), width, height)
 
 
 def test_minimum_size_is_still_a_complete_frame():
     result = frame(60, 18)
     assert_exact(result, 60, 18)
-    # Header, rule, sticky marker, ten note rows, spacer, two strip rows, two
-    # footer rows — nothing is missing and nothing overflows.
-    assert plain_rows(result)[0].startswith("  helm")
-    assert plain_rows(result)[-2].startswith("  ctrl-d done")
+    rows = plain_rows(result)
+    # Header, rule, sticky marker, ten note rows, two strip rows, one rule,
+    # two footer rows — nothing is missing and nothing overflows.
+    assert rows[0].startswith("  helm")
+    assert set(rows[1].strip()) == {"─"}
+    assert rows[13].rstrip().endswith("NEXT")
+    assert set(rows[15].strip()) == {"─"}
+    assert rows[16].startswith("  ctrl-d done")
+    assert rows[17].startswith("  ctrl-n next")
     assert result.scroll == 0
 
 
@@ -141,7 +240,8 @@ def test_below_minimum_is_the_padded_resize_notice():
     rows = plain_rows(result)
     assert rows[0].startswith("  helm")
     assert "needs 60x18 · this is 50x16" in rows[1]
-    assert "resize the window or press q" in rows[2]
+    assert "resize the window or press ctrl-q" in rows[2]
+    assert "press q" not in "\n".join(rows)
     assert result.caret is None
 
 
@@ -171,6 +271,22 @@ def test_marker_row_says_top_without_a_marker():
     assert plain_rows(result)[2].startswith("  top")
 
 
+def test_sticky_marker_drops_the_date_it_would_repeat():
+    """At the top of the note the marker row would repeat the body's first line."""
+    result = frame(60, 18)
+    rows = plain_rows(result)
+    assert rows[2].strip() == "ctrl-t today"
+    assert rows[3].startswith("    ## thu 03 dec")
+    assert rows[2].count("dec") == 0
+
+    # Scrolled away from the top, the full sticky row returns — and it is the
+    # chrome's own label, so a single-digit day is not zero-padded.
+    lines = ["## thu 03 dec"] + [f"line {index}" for index in range(40)]
+    scrolled = frame(60, 18, lines=lines, cursor=Pos(30, 0))
+    assert plain_rows(scrolled)[2].startswith("  thu 3 dec")
+    assert "ctrl-t today" in plain_rows(scrolled)[2]
+
+
 # ---------------------------------------------------------------------------
 # the note body
 # ---------------------------------------------------------------------------
@@ -181,10 +297,18 @@ def test_capture_line_shows_the_ghost_and_the_caret():
     ghost_row = row_with(result, GHOST)
     assert ghost_row.plain.startswith("  ▌ ")
     assert ghost_row.plain[4:].startswith(GHOST)
-    assert DARK.faint in styles_for(ghost_row, GHOST)
+    assert DARK.muted in styles_for(ghost_row, GHOST)
     # The caret sits on the first ghost cell: two pad + gutter.
     assert result.caret == (4, 4)
-    assert any("reverse" in str(span.style) for span in ghost_row.spans)
+    # One caret, not two: the reverse-video cell is gone.
+    assert not any("reverse" in str(span.style) for span in ghost_row.spans)
+
+
+def test_frame_has_no_reverse_video_cell():
+    result = frame(60, 18, show_caret=True)
+    for line in result.lines:
+        for span in line.spans:
+            assert "reverse" not in str(span.style), span
 
 
 def test_ghost_disappears_when_the_cursor_moves_away():
@@ -221,6 +345,19 @@ def test_cursor_gutter_marks_only_the_current_line():
     assert has_token(marked[0], "▌", DARK.accent)
 
 
+def test_cursor_gutter_marks_only_the_caret_visual_row():
+    """One caret on screen even when the caret's line is wrapped over rows."""
+    lines = ["## thu 03 dec", "", "word " * 40]
+    result = frame(60, 18, lines=lines, cursor=Pos(2, 60), show_caret=True)
+    marked = [index for index, line in enumerate(result.lines) if "▌" in line.plain]
+    assert marked == [result.caret[0]], (marked, result.caret)
+    # The wrapped line's other rows carry the blank gutter, not a second caret.
+    wrapped = [index for index in range(5, 10) if plain_rows(result)[index].strip()]
+    others = [index for index in wrapped if index != marked[0]]
+    assert len(wrapped) >= 3, wrapped
+    assert all(plain_rows(result)[index][2:4] == "  " for index in others)
+
+
 def test_scroll_is_minimal_and_the_caret_lands_on_screen():
     lines = [f"line {index}" for index in range(200)]
     result = frame(80, 24, lines=lines, cursor=Pos(100, 0), show_caret=True)
@@ -236,8 +373,10 @@ def test_done_line_is_faint_and_struck():
     result = frame(60, 18)
     done = row_with(result, "ship the parser fix")
     styles = styles_for(done, "ship the parser fix")
-    assert any(DARK.faint in style and "strike" in style for style in styles)
-    assert has_token(done, "- [x]", DARK.faint)
+    assert any(DARK.muted in style and "dim" in style for style in styles)
+    assert any("strike" in style for style in styles)
+    # The box is dimmed with the text: one done treatment, not two.
+    assert has_token(done, "- [x]", DARK.muted)
 
 
 def test_dates_are_muted_and_tags_are_faint():
@@ -253,7 +392,8 @@ def test_stale_line_is_faint_with_its_age():
     result = frame(80, 24, lines=STALE_NOTE, cursor=Pos(1, 0))
     stale_row = row_with(result, "clean the desk")
     assert "· 11d" in stale_row.plain
-    assert has_token(stale_row, "clean the desk", DARK.faint)
+    assert has_token(stale_row, "clean the desk", DARK.stale)
+    assert has_token(stale_row, "· 11d", DARK.muted)
     # A dated line under the same old marker is not stale.
     dentist = row_with(result, "dentist tomorrow")
     assert "·" not in dentist.plain.split("dentist")[0]
@@ -267,6 +407,98 @@ def test_stale_rendering_agrees_with_note_stale_age():
     assert "· 11d" in row_with(result, "read CSAPP chapter 3").plain
 
 
+def test_done_and_stale_are_readable_against_the_paper():
+    """Done is dimmed, never gone; stale is one step under body, not invisible."""
+    assert contrast(DARK.muted, DARK.bg) >= 4.5
+    # `done` is the muted tone plus the terminal's dim attribute: the colour it
+    # dims is already far above the floor, so the pair stays readable.
+    assert DARK.muted in DARK.done
+    assert "dim" in DARK.done
+    assert DARK.stale == DARK.muted
+    # faint belongs to rules and brackets only: it is below the text floor.
+    assert contrast(DARK.faint, DARK.bg) < 4.5
+    # The body and the accent are the two bright ends.
+    assert contrast(DARK.text, DARK.bg) > contrast(DARK.muted, DARK.bg)
+    assert contrast(DARK.accent, DARK.bg) >= 4.5
+
+
+# ---------------------------------------------------------------------------
+# wide glyphs wrap by cells
+# ---------------------------------------------------------------------------
+
+
+def test_wide_line_wraps_by_cells_and_loses_nothing():
+    """A 90-cell CJK/emoji line is wrapped, not truncated, at every size."""
+    lines = ["## thu 03 dec", "", WIDE, "- [ ] after the wide line"]
+    for width, height in SIZES:
+        result = frame(width, height, lines=lines, cursor=Pos(1, 0))
+        assert_exact(result, width, height)
+        rows = plain_rows(result)
+        sentinel = next(
+            index for index, row in enumerate(rows) if "after the wide line" in row
+        )
+        wrapped = note_column(rows[5:sentinel], width)
+        assert len(wrapped) >= 2, (width, wrapped)
+
+        texts = [row[GUTTER:].rstrip() for row in wrapped]
+        joined = "".join(texts)
+        assert joined == WIDE, (width, joined)
+        for text in texts:
+            assert cell_len(text) <= text_width(width)
+
+        # Every code point appears exactly once: no truncation, no duplication.
+        assert joined.count("日") == WIDE.count("日")
+        assert joined.count("🚀") == WIDE.count("🚀") == 1
+        assert joined.count("🧪") == 1
+
+
+def test_caret_and_gutter_line_up_after_a_wrapped_line():
+    lines = ["## thu 03 dec", "", WIDE, "- [ ] after the wide line"]
+    for width, height in SIZES:
+        result = frame(
+            width, height, lines=lines, cursor=Pos(2, len(WIDE)), show_caret=True
+        )
+        assert_exact(result, width, height)
+        marked = [index for index, row in enumerate(plain_rows(result)) if "▌" in row]
+        assert len(marked) == 1, (width, marked)
+        assert result.caret is not None
+        assert result.caret[0] == marked[0]
+        # On the caret's own row, and inside the text column.
+        assert PAD + GUTTER <= result.caret[1] <= PAD + GUTTER + text_width(width)
+        sentinel = next(
+            index for index, row in enumerate(plain_rows(result)) if "after the wide line" in row
+        )
+        assert marked[0] == sentinel - 1
+
+
+def test_wide_line_keeps_the_sticky_marker_honest():
+    lines = ["## mon 23 nov"] + [WIDE] * 8 + ["## tue 24 nov"] + [WIDE] * 8
+    result = frame(60, 18, lines=lines, cursor=Pos(len(lines) - 1, 0))
+    assert result.scroll > 0
+    assert plain_rows(result)[2].startswith("  tue 24 nov")
+    assert "ctrl-t today" in plain_rows(result)[2]
+    assert_exact(result, 60, 18)
+
+
+def test_cjk_and_emoji_never_overflow():
+    lines = [
+        "## thu 03 dec",
+        "",
+        "- [ ] " + "日本語のテキスト" * 8 + " 🚀🧪",
+        "見出し " * 20,
+    ]
+    rail = build_rail(lines, NOW)
+    for width, height in SIZES:
+        result = frame(width, height, lines=lines, rail=rail)
+        assert_exact(result, width, height)
+
+
+def test_long_wide_title_is_truncated_in_the_rail():
+    lines = ["## thu 03 dec", "", "- [ ] " + "😀" * 40 + " 14:00"]
+    result = frame(120, 40, lines=lines, cursor=Pos(0, 0))
+    assert_exact(result, 120, 40)
+
+
 # ---------------------------------------------------------------------------
 # rail panel and NEXT strip
 # ---------------------------------------------------------------------------
@@ -275,19 +507,19 @@ def test_stale_rendering_agrees_with_note_stale_age():
 def test_wide_frame_has_the_rail_panel_with_a_divider():
     result = frame(120, 40)
     padded = plain_rows(result)
-    divider = 2 + (120 - 4 - 37)
+    divider = divider_index(120)
     assert all(row[divider] == "│" for row in padded[3:38])
     assert DARK.faint in styles_for(result.lines[3], "│")
     rail = rail_text(result, 120)
     for label in ("OVERDUE", "TODAY", "NEXT", "LATER"):
         assert label in rail
     assert "renew passport" in rail
-    assert "! 3d" in rail
+    assert "3d late" in rail
 
 
 def test_rail_times_are_accent_and_titles_body():
     result = frame(120, 40)
-    rail_start = 2 + (120 - 4 - 37) + 1
+    rail_start = divider_index(120) + 1
     timed = [
         line
         for line in result.lines
@@ -295,7 +527,16 @@ def test_rail_times_are_accent_and_titles_body():
     ]
     assert timed, "the rail should show dentist at 14:00"
     assert has_token(timed[0], "14:00", DARK.accent)
-    assert has_token(timed[0], "dentist", DARK.text)
+    # v0.4.1: rail titles are muted; the note is the only body-weight text.
+    assert has_token(timed[0], "dentist", DARK.muted)
+
+
+def test_120_keeps_two_cells_before_the_divider():
+    result = frame(120, 40)
+    divider = divider_index(120)
+    for row in plain_rows(result)[3:38]:
+        assert row[divider - 1] == " " and row[divider - 2] == " ", row
+        assert row[divider] == "│"
 
 
 def test_medium_frame_uses_the_strip_not_the_panel():
@@ -306,17 +547,42 @@ def test_medium_frame_uses_the_strip_not_the_panel():
 
 def test_strip_has_two_rows_at_60_and_three_at_80():
     small = plain_rows(frame(60, 18))
-    assert small[14].startswith("  NEXT")
-    assert "renew passport" in small[14]
-    assert "NEXT" not in small[15]
-    assert "dentist" in small[15]
+    assert small[13].rstrip().endswith("NEXT")
+    assert "renew passport" in small[13]
+    assert "NEXT" not in small[14]
+    assert "dentist" in small[14]
 
     medium = plain_rows(frame(80, 24))
-    assert medium[19].startswith("  NEXT")
+    assert medium[19].rstrip().endswith("NEXT")
     assert "renew passport" in medium[19]
     assert "dentist" in medium[20]
     assert "apply to one job" in medium[21]
     assert "NEXT" not in medium[21]
+
+
+def test_the_strip_when_column_matches_the_note_column():
+    """`when` starts where the note's text starts, and titles share a column."""
+    for width, height in ((60, 18), (80, 24)):
+        rows = strip_rows(frame(width, height), width)
+        when_at = PAD + GUTTER
+        title_at = when_at + WHEN_COLUMN + 2
+        assert when_at == 4, "when must line up with the note's first text cell"
+        for row in rows:
+            assert row[:when_at].strip() == ""
+            # The when column itself is 10 cells, then two spaces.
+            assert row[title_at - 1] == " " and row[title_at - 2] == " "
+        titles = [row[when_at:title_at].strip() for row in rows if row[when_at:].strip()]
+        assert titles, "the strip should show at least one when"
+        assert all(cell_len(when) <= WHEN_COLUMN for when in titles)
+
+
+def test_empty_strip_has_no_label_and_the_message_after_the_gutter():
+    lines = ["## thu 03 dec", "", "read the attention paper, take notes"]
+    result = frame(80, 24, lines=lines, rail=Rail(()))
+    strip = strip_rows(result, 80)
+    assert all("NEXT" not in row for row in strip)
+    assert strip[0].startswith(" " * (PAD + GUTTER))
+    assert strip[0].strip() == "nothing dated · the note is the list"
 
 
 def test_rail_rows_are_when_then_title():
@@ -324,8 +590,8 @@ def test_rail_rows_are_when_then_title():
     panel = rail_text(result, 120)
     assert "14:00" in panel and "dentist" in panel
     row = row_with(result, "renew passport")
-    # `  when  title`, with the overdue age in the when column.
-    assert "  ! 3d" in row.plain
+    # `  when  title`, with the overdue age as words in the when column.
+    assert "  3d late" in row.plain
 
 
 # ---------------------------------------------------------------------------
@@ -339,8 +605,7 @@ def test_empty_message_prose_only():
     message = empty_message(lines)
     assert message == "nothing dated · ctrl-d turns a line into a task"
     result = frame(80, 24, lines=lines, rail=rail_with_cached_message(message))
-    text = " ".join(row for row in plain_rows(result) if "NEXT" in row)
-    assert message in text
+    assert message in strip_text(result, 80)
 
 
 def test_empty_message_no_dates_anywhere():
@@ -349,8 +614,7 @@ def test_empty_message_no_dates_anywhere():
     message = empty_message(lines)
     assert message == "nothing dated · the note is the list"
     result = frame(80, 24, lines=lines, rail=rail_with_cached_message(message))
-    text = " ".join(row for row in plain_rows(result) if "NEXT" in row)
-    assert message in text
+    assert message in strip_text(result, 80)
 
 
 def test_empty_message_nothing_waiting():
@@ -359,15 +623,13 @@ def test_empty_message_nothing_waiting():
     message = empty_message(lines)
     assert message == "nothing waiting · the note is the record"
     result = frame(80, 24, lines=lines, rail=rail_with_cached_message(message))
-    text = " ".join(row for row in plain_rows(result) if "NEXT" in row)
-    assert message in text
+    assert message in strip_text(result, 80)
 
 
 def test_empty_rail_without_a_cached_message_uses_the_generic_line():
     lines = ["## thu 03 dec", "", "read the attention paper, take notes"]
     result = frame(80, 24, lines=lines, rail=Rail(()))
-    text = " ".join(row for row in plain_rows(result) if "NEXT" in row)
-    assert "nothing dated · the note is the list" in text
+    assert "nothing dated · the note is the list" in strip_text(result, 80)
 
 
 def test_empty_message_in_the_wide_panel_wraps_without_overflow():
@@ -417,11 +679,49 @@ def test_footer_at_120_adds_today_and_undo():
         assert key in footer
 
 
+def test_the_80_footer_never_overhangs_the_rule():
+    """Six pairs with two-cell gaps are 78 cells; at 80 the rule is 76."""
+    for width, height in SIZES:
+        rows = plain_rows(frame(width, height))
+        rule = next(
+            index
+            for index in range(len(rows) - 1, 0, -1)
+            if rows[index].strip() and set(rows[index].strip()) == {"─"}
+        )
+        for row in rows[rule + 1 :]:
+            assert cell_len(row.rstrip()) <= width - PAD, row
+        assert rows[rule].rstrip().endswith("─")
+
+
 def test_rule_above_the_footer_only_from_80_columns():
-    medium = plain_rows(frame(80, 24))
-    assert set(medium[-2].strip()) == {"─"}
+    """v0.4.1: one rule above the footer at every size, 60 included."""
+    for width, height in SIZES:
+        rows = plain_rows(frame(width, height))
+        rule = next(
+            index
+            for index in range(len(rows) - 1, 0, -1)
+            if rows[index].strip() and set(rows[index].strip()) == {"─"}
+        )
+        assert cell_len(rows[rule].rstrip()) == width - PAD, (width, rows[rule])
+        assert rule == height - 2 or rule == height - 3, (width, rule)
+    # At 60 the rule took the strip's spacer row: the frame is still 18 rows.
     small = plain_rows(frame(60, 18))
-    assert not any(set(row.strip()) == {"─"} for row in small[-4:])
+    assert len(small) == 18
+    assert set(small[15].strip()) == {"─"}
+
+
+# ---------------------------------------------------------------------------
+# accent budget
+# ---------------------------------------------------------------------------
+
+
+def test_accent_budget_is_the_caret_and_todays_time():
+    for width, height in SIZES:
+        result = frame(width, height)
+        runs = accent_runs(result)
+        assert runs.count("▌") == 1, (width, runs)
+        assert len(runs) == 2, (width, runs)
+        assert [run for run in runs if run != "▌"] == ["14:00"]
 
 
 # ---------------------------------------------------------------------------
@@ -430,7 +730,7 @@ def test_rule_above_the_footer_only_from_80_columns():
 
 
 def test_search_band_sits_under_the_header():
-    result = frame(60, 18, query="dentist", hits=[3], hit_index=0)
+    result = frame(60, 18, query="dentist", hits=[3], hit_index=0, search_open=True)
     band = result.lines[2]
     assert "find dentist" in band.plain
     assert band.plain.rstrip().endswith("1/1")
@@ -450,20 +750,69 @@ def test_search_band_reports_no_match():
 
 def test_search_open_without_a_query_still_shows_the_band():
     result = frame(80, 24, search_open=True)
-    assert plain_rows(result)[2].startswith("  find ")
-    assert "no match · esc" in plain_rows(result)[2]
+    band = plain_rows(result)[2]
+    assert band.startswith("  find ")
+    # Under three characters nothing has been searched: no counter, no scolding.
+    assert "no match" not in band
+    assert band.rstrip() == "  find █"
+    # ... and the note is painted exactly as it was.
+    assert "apply to one job" in "".join(plain_rows(result))
 
 
 def test_search_dims_non_matches_and_marks_the_hit():
+    """v0.4.1: search narrows the note to its hits; the current hit is bold.
+
+    The contract's ``test_search_narrows_the_wide_rail_to_the_hits`` asserts a
+    non-matching note line is absent from the frame, so a search is a results
+    view rather than a dim-in-place pass. The hit itself stays body weight.
+    """
     lines = ["## thu 03 dec", "", "call the dentist", "buy milk"]
     rail = build_rail(lines, NOW)
     result = frame(
         80, 24, lines=lines, cursor=Pos(2, 0), rail=rail, query="dentist", hits=[2], hit_index=0
     )
+    assert "call the dentist" in "".join(plain_rows(result))
+    assert "buy milk" not in "".join(plain_rows(result))
     hit = row_with(result, "call the dentist")
-    other = row_with(result, "buy milk")
-    assert has_token(hit, "call the dentist", DARK.accent)
-    assert has_token(other, "buy milk", DARK.faint)
+    assert has_token(hit, "call the dentist", DARK.text)
+    assert has_token(hit, "call the dentist", "bold")
+
+
+def test_search_narrows_the_strip_to_the_hits():
+    lines = [
+        "## thu 03 dec",
+        "",
+        "- [ ] dentist today 14:00",
+        "- [ ] pay rent today",
+    ]
+    rail = build_rail(lines, NOW)
+    result = frame(
+        80, 24, lines=lines, cursor=Pos(1, 0), rail=rail, query="dentist",
+        hits=[2], hit_index=0, search_open=True,
+    )
+    strip = strip_text(result, 80)
+    assert "dentist" in strip
+    assert "pay rent" not in strip
+    assert "pay rent" not in "".join(plain_rows(result))
+
+
+def test_search_with_no_hits_paints_nothing_in_the_rail():
+    lines = [
+        "## thu 03 dec",
+        "",
+        "- [ ] dentist today 14:00",
+        "- [ ] pay rent today",
+    ]
+    rail = build_rail(lines, NOW)
+    result = frame(
+        120, 40, lines=lines, cursor=Pos(1, 0), rail=rail, query="zzz",
+        hits=(), hit_index=-1, search_open=True,
+    )
+    assert_exact(result, 120, 40)
+    rail_part = rail_text(result, 120)
+    assert rail_part.strip() == ""
+    # Nothing dated leaks into the body either: the band owns the message.
+    assert "dentist" not in "".join(plain_rows(result)[3:38])
 
 
 # ---------------------------------------------------------------------------
@@ -477,8 +826,9 @@ def test_keys_card_replaces_the_body():
     text = " ".join(plain_rows(result))
     assert "KEYS" in text
     assert "ctrl-d" in text
-    assert "ctrl-shift-r/alt-r" in text
+    assert "ctrl-shift-r" in text
     assert "ctrl-q" in text
+    assert "any key closes" in text
     assert "- [ ] apply to one job" not in text
     assert plain_rows(result)[-2].startswith("  ctrl-d done")
 
@@ -486,7 +836,81 @@ def test_keys_card_replaces_the_body():
 def test_keys_card_is_readable_at_120_too():
     result = frame(120, 40, card=True)
     assert_exact(result, 120, 40)
-    assert "ctrl-shift-r/alt-r" in " ".join(plain_rows(result))
+    text = " ".join(plain_rows(result))
+    assert "ctrl-shift-r" in text
+    # The rail is still visible beside the card.
+    assert "│" in "".join(plain_rows(result)[3:38])
+    assert "OVERDUE" in rail_text(result, 120)
+
+
+def test_keys_card_lists_every_key_aligned_in_a_column():
+    """Every key from the brief, a fixed key column, one label column."""
+    result = frame(80, 24, card=True)
+    rows = [row for row in note_column(plain_rows(result)[3:22], 80) if row.strip()]
+    text = " ".join(rows)
+    for key in (
+        "enter",
+        "ctrl-d",
+        "ctrl-r",
+        "ctrl-shift-r",
+        "ctrl-f",
+        "ctrl-t",
+        "ctrl-n",
+        "ctrl-z",
+        "ctrl-shift-z",
+        "alt-r",
+        "ctrl-g",
+        "alt-z",
+        "ctrl-y",
+        "ctrl-a",
+        "shift-arrow",
+        "home/end",
+        "pgup/pgdn",
+        "ctrl-s",
+        "ctrl-l",
+        "ctrl-/",
+        "ctrl-q",
+        "esc",
+    ):
+        assert key in text, f"the card is missing {key}"
+
+    entries = [
+        row for row in rows if not row.startswith("KEYS") and "any key closes" not in row
+    ]
+    # Two columns at 80 hold the whole card on twelve rows.
+    assert len(entries) == 12, entries
+    # Two columns at 80: each is 37 cells, the key column is 13, so column 0's
+    # labels start at cell 13 and column 1's at 52. Never anywhere else.
+    for row in entries:
+        assert row[12] == " ", row
+        assert row[13] != " ", row
+        if row[52:].strip():
+            assert row[51] == " ", row
+            assert row[52] != " ", row
+
+    # One column at 60: the key column is 18 cells, so every label starts at
+    # the same cell (index 20 on screen: two pad, eighteen key cells).
+    narrow = frame(60, 18, card=True)
+    narrow_rows = [
+        row
+        for row in note_column(plain_rows(narrow)[3:15], 60)
+        if row.strip() and not row.startswith("KEYS")
+    ]
+    assert narrow_rows
+    for row in narrow_rows[:-1]:
+        # Pad every key to 18 cells: the label starts at column 20 on screen
+        # (two pad cells plus eighteen key cells) on every row.
+        assert row[17] == " ", row
+        assert row[18] != " ", row
+
+
+def test_keys_card_last_row_any_key_closes():
+    for width, height in SIZES:
+        rows = plain_rows(frame(width, height, card=True))
+        # A card replaces the body *and* the strip, so it gets those rows back.
+        body = 12 if width < STRIP_MIN_WIDTH else 19 if width < PANEL_MIN_WIDTH else 35
+        card = [row for row in note_column(rows[3 : 3 + body], width) if row.strip()]
+        assert "any key closes" in card[-1], (width, card[-2:])
 
 
 def test_error_line_is_danger_under_the_rule():
@@ -495,36 +919,144 @@ def test_error_line_is_danger_under_the_rule():
     error_row = result.lines[2]
     assert message in error_row.plain
     assert DARK.danger in styles_for(error_row, message)
-    assert plain_rows(result)[3].startswith("  thu 03 dec")
+    # The note's own first row already says the day, so the sticky row is the
+    # hint alone; the body still starts with the marker.
+    assert plain_rows(result)[3].strip() == "ctrl-t today"
+    assert plain_rows(result)[4].startswith("    ## thu 03 dec")
     assert_exact(result, 80, 24)
 
 
+def test_read_only_frame_is_the_error_body():
+    message = "note unavailable · ctrl-l retry\n~/helm.md"
+    result = render_frame(
+        [], Pos(0, 0), None, Rail(()), NOW, 80, 24, error=message, read_only=True
+    )
+    assert_exact(result, 80, 24)
+    rows = plain_rows(result)
+    assert rows[0].startswith("  helm")
+    assert "note unavailable · ctrl-l retry" in rows[3]
+    assert rows[4].strip() == "~/helm.md"
+    assert DARK.danger in styles_for(result.lines[3], "note unavailable")
+    assert DARK.faint in styles_for(result.lines[4], "~/helm.md")
+    frame_text = "\n".join(rows)
+    assert GHOST not in frame_text
+    assert "▌" not in frame_text
+    assert "│" not in frame_text
+    assert "NEXT" not in frame_text
+    assert "ctrl-q quit" in frame_text
+    assert result.caret is None
+
+
 # ---------------------------------------------------------------------------
-# wide glyphs
+# the render cache
 # ---------------------------------------------------------------------------
 
 
-def test_cjk_and_emoji_never_overflow():
-    lines = [
-        "## thu 03 dec",
-        "",
-        "- [ ] " + "日本語のテキスト" * 8 + " 🚀🧪",
-        "見出し " * 20,
+def test_render_cache_build_matches_the_note_rules():
+    cache = RenderCache.build(NOTE, NOW, width=text_width(80))
+    assert isinstance(cache, RenderCache)
+    assert len(cache.rows_before) == len(NOTE) + 1
+    assert cache.rows_before[0] == 0
+    assert cache.rows_before[-1] == len(NOTE)  # nothing wraps at 80
+    assert cache.capture == 1
+    assert cache.markers == (date(2026, 12, 3), date(2026, 12, 3), *(
+        date(2026, 12, 3) for _ in NOTE[2:9]
+    ), *(
+        date(2026, 12, 2) for _ in NOTE[9:]
+    ))
+    assert cache.stale == {}
+    assert cache.width == text_width(80)
+
+
+def test_render_cache_matches_the_stale_and_capture_rules():
+    cache = RenderCache.build(STALE_NOTE, NOW, width=74)
+    assert cache.capture is None  # no today marker in that note
+    assert cache.stale == {1: 11, 2: 11}
+    assert set(cache.markers) == {date(2026, 11, 22)}
+
+    archive = ["## thu 03 dec", "", "- [ ] keep", "## archive", "- [ ] gone"]
+    hidden = RenderCache.build(archive, NOW, width=74)
+    assert hidden.markers[3:] == (None, None)
+    assert hidden.capture == 1
+
+
+def test_render_cache_counts_wrapped_rows_in_cells():
+    lines = ["## thu 03 dec", "", WIDE, "short"]
+    for width, height in SIZES:
+        tw = text_width(width)
+        cache = RenderCache.build(lines, NOW, width=tw)
+        assert cache.width == tw
+        assert len(cache.rows_before) == len(lines) + 1
+        assert cache.rows_before[0] == 0
+        # The wide line takes more than one row; "short" takes exactly one.
+        assert cache.rows_before[3] - cache.rows_before[2] > 1
+        assert cache.rows_before[4] - cache.rows_before[3] == 1
+        # No line is measured by code points: 40 CJK characters are 80 cells.
+        assert cache.rows_before[-1] == len(lines) + (cache.rows_before[3] - cache.rows_before[2]) - 1
+        # The frame agrees: the caret on the last line lands on the row the
+        # cache predicts.
+        result = frame(width, height, lines=lines, cursor=Pos(3, 0), show_caret=True, cache=cache)
+        assert result.caret is not None
+        assert result.caret[0] == 3 + (cache.rows_before[3] - result.scroll)
+
+
+def test_render_cache_falls_back_when_the_width_changes():
+    cache = RenderCache.build(NOTE, NOW)  # no width: one row per line
+    assert cache.width == NO_WRAP
+    assert cache.fits(NOTE, 74)
+    assert cache.fits(NOTE, 20) is False
+    assert cache.fits(NOTE + ["one more line"], 74) is False
+    narrow = RenderCache.build(NOTE, NOW, width=10)
+    assert narrow.fits(NOTE, 74) is False
+
+
+def test_cached_and_uncached_frames_are_identical():
+    notes = (
+        NOTE,
+        STALE_NOTE,
+        ["## thu 03 dec", "", WIDE, "- [ ] after the wide line", "plain line"],
+    )
+    for lines in notes:
+        for width, height in SIZES:
+            for cursor in (Pos(1, 0), Pos(len(lines) - 1, 0), Pos(0, 0)):
+                rail = build_rail(lines, NOW)
+                lazy = render_frame(lines, cursor, None, rail, NOW, width, height, show_caret=True)
+                for cache in (
+                    RenderCache.build(lines, NOW, width=text_width(width)),
+                    RenderCache.build(lines, NOW),
+                ):
+                    cached = render_frame(
+                        lines, cursor, None, rail, NOW, width, height, show_caret=True, cache=cache
+                    )
+                    assert plain_rows(cached) == plain_rows(lazy), (width, cursor, lines[0])
+                    assert cached.scroll == lazy.scroll
+                    assert cached.caret == lazy.caret
+
+
+def test_50k_cached_render_is_under_budget():
+    lines = ["## thu 03 dec", ""] + [
+        f"line {index} of a very long note" for index in range(50_000)
     ]
-    rail = build_rail(lines, NOW)
-    for width, height in ((60, 18), (80, 24), (120, 40)):
-        result = frame(width, height, lines=lines, rail=rail)
-        assert_exact(result, width, height)
+    cache = RenderCache.build(lines, NOW, width=text_width(80))
+    rail = Rail(())
+    assert cache.rows_before[-1] == len(lines)
 
-
-def test_long_wide_title_is_truncated_in_the_rail():
-    lines = ["## thu 03 dec", "", "- [ ] " + "😀" * 40 + " 14:00"]
-    result = frame(120, 40, lines=lines, cursor=Pos(0, 0))
-    assert_exact(result, 120, 40)
+    for cursor in (Pos(len(lines) - 1, 0), Pos(1, 0)):
+        samples: list[float] = []
+        for _ in range(40):
+            started = time.perf_counter()
+            result = render_frame(
+                lines, cursor, None, rail, NOW, 80, 24, show_caret=True, cache=cache
+            )
+            samples.append(time.perf_counter() - started)
+        assert_exact(result, 80, 24)
+        samples.sort()
+        p95 = samples[int(len(samples) * 0.95) - 1]
+        assert p95 < 0.003, f"p95 {p95 * 1e3:.2f} ms at line {cursor.line}"
 
 
 # ---------------------------------------------------------------------------
-# 50k lines
+# 50k lines, lazy path
 # ---------------------------------------------------------------------------
 
 
@@ -591,7 +1123,7 @@ def test_50k_empty_rail_composes_without_scanning_the_note():
             times.append(time.perf_counter() - start)
 
         assert_exact(result, 60, 18)
-        assert fallback in " ".join(plain_rows(result))
+        assert fallback in strip_text(result, 60)
         times.sort()
         p95 = times[int(len(times) * 0.95) - 1]
         assert p95 < 0.003, f"p95 {p95 * 1e3:.2f} ms"
@@ -604,5 +1136,4 @@ def test_50k_empty_rail_keeps_the_designed_message_when_cached():
         lines, Pos(1, 0), None, rail_with_cached_message(message), NOW, 60, 18
     )
     assert_exact(result, 60, 18)
-    strip = " ".join(row for row in plain_rows(result) if "NEXT" in row)
-    assert message in strip
+    assert message in strip_text(result, 60)
