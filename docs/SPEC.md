@@ -222,7 +222,9 @@ metadata, titles are body; the accent appears only on the cursor bar and times.
 
 ### Anatomy
 
-- **Header.** `helm` bold left; `thu 03 dec · 09:41` muted right. One faint rule.
+- **Header.** `helm` bold left; `thu 3 dec · 09:41` muted right (the
+  chrome date is unpadded; the note's `## thu 03 dec` is not). One faint
+  rule.
 - **Sticky marker.** The day of the section at the top of the viewport, plus
   `ctrl-t today` on the right. It never scrolls.
 - **Note.** One column with a one-cell cursor gutter (`▌` accent on the current
@@ -241,8 +243,10 @@ muted. Done lines are muted and dimmed and stale lines are muted — never below
 tags only. Rail `when` is words, never punctuation: `all day`, `3d late`, `9d`.
 The ghost is `type — it goes on top`; an unreadable note paints
 `note unavailable · ctrl-l retry` and the `~`-shortened path as the body, with
-no ghost, no caret and no rail. A search narrows the note and the rail to its
-hit lines, and a search under three characters narrows nothing.
+no ghost, no caret and no rail. The header date is unpadded (`thu 3 dec ·
+09:41`); the note's own `## thu 03 dec` keeps the bytes the user typed. A search
+dims a non-matching note line in place and narrows only the rail to its hit
+lines; under three characters nothing dims and nothing narrows.
 
 Every empty state is written:
 

@@ -300,7 +300,9 @@ rules than v0.3.
 
 ### Anatomy
 
-- **Header.** `helm` bold left; `thu 03 dec · 09:41` muted right. One faint rule.
+- **Header.** `helm` bold left; `thu 3 dec · 09:41` muted right (the
+  chrome date is unpadded; the note's `## thu 03 dec` is not). One faint
+  rule.
 - **Sticky marker.** The day of the section at the top of the viewport, plus
   `ctrl-t today` on the right. It never scrolls, so a 4,000-line note always
   says when you are.
