@@ -60,8 +60,8 @@ def foreground(style: str) -> str:
 def frame(width: int, height: int, lines: list[str], **kwargs) -> object:
     return render_frame(
         lines,
-        Pos(1, 0),
-        None,
+        kwargs.pop("cursor", Pos(1, 0)),
+        kwargs.pop("anchor", None),
         kwargs.pop("rail", build_rail(lines, NOW)),
         NOW,
         width,
@@ -79,6 +79,24 @@ def styles_for(line: Text, needle: str) -> list[str]:
         if span.start < end and span.end > start:
             styles.append(str(span.style))
     return styles
+
+
+def background(style: str) -> str:
+    """The true RGB behind a style, as a hex string."""
+    color = Style.parse(style).bgcolor
+    assert isinstance(color, Color), f"no background in {style!r}"
+    triple = color.get_truecolor()
+    return f"#{triple.red:02x}{triple.green:02x}{triple.blue:02x}"
+
+
+def selected_style(line: Text, needle: str) -> str:
+    """The style a cell of ``needle`` carries, which must include the slab."""
+    index = line.plain.index(needle)
+    for span in line.spans:
+        style = str(span.style)
+        if span.start <= index < span.end and f"on {DARK.select}" in style:
+            return style
+    raise AssertionError(f"{needle!r} is not on the selection slab")
 
 
 def row_with(result: object, needle: str) -> Text:
@@ -145,3 +163,52 @@ def test_the_unreadable_note_path_is_body_text() -> None:
         assert ratio >= 4.5, f"the path is {ratio:.2f}:1 ({style})"
         assert "dim" not in style
     assert any(DARK.muted in style or DARK.text in style for style in styles)
+
+
+# ---------------------------------------------------------------------------
+# the selection slab (P0.1)
+# ---------------------------------------------------------------------------
+
+
+def test_selected_body_and_done_stay_at_least_four_point_five_to_one() -> None:
+    """The slab is read from the frame's own background, not from the palette."""
+    lines = [
+        "## thu 03 dec",
+        "",
+        "read the attention paper, take notes",
+        "- [x] ship the parser fix",
+        "",
+    ]
+    assert contrast(DARK.faint, DARK.select) < 3  # the reason faint is lifted
+    assert contrast(DARK.muted, DARK.select) >= 4.5
+    assert contrast(DARK.text, DARK.select) >= 4.5
+
+    for width, height in SIZES:
+        result = frame(
+            width,
+            height,
+            lines,
+            cursor=Pos(3, len(lines[3])),
+            anchor=Pos(0, 0),
+        )
+        body = selected_style(row_with(result, "read the attention paper"), "attention")
+        assert background(body) == DARK.select.lower()
+        ratio = contrast(foreground(body), background(body))
+        assert ratio >= 4.5, f"{width}x{height}: selected body is {ratio:.2f}:1 ({body})"
+
+        done = selected_style(row_with(result, "ship the parser fix"), "ship")
+        assert "strike" in done
+        ratio = contrast(foreground(done), background(done))
+        assert ratio >= 4.5, f"{width}x{height}: selected done is {ratio:.2f}:1 ({done})"
+
+
+def test_a_selected_tag_is_lifted_from_faint_to_muted() -> None:
+    lines = ["## thu 03 dec", "- [ ] dentist today 14:00 #health", ""]
+    result = frame(80, 24, lines, cursor=Pos(1, len(lines[1])), anchor=Pos(1, 0))
+    tag = selected_style(row_with(result, "#health"), "#health")
+    assert DARK.faint not in tag, "a selected tag must not stay at 1.88:1"
+    assert DARK.muted in tag
+    assert background(tag) == DARK.select.lower()
+    ratio = contrast(foreground(tag), background(tag))
+    assert ratio >= 3.0, f"selected faint-turned-muted is {ratio:.2f}:1"
+    assert ratio >= 4.5, f"selected tag should stay body-readable, got {ratio:.2f}:1"

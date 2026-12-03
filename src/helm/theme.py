@@ -10,7 +10,8 @@ The palette is small on purpose, and every token has a job:
 * ``text`` -- the note body, the header, the keys card's key column;
 * ``muted`` -- metadata, labels, rail titles, done and stale text;
 * ``faint`` -- rules, the rail divider, brackets and tags, never body text;* ``accent`` -- the cursor gutter and today's timed rail row, nothing else;
-* ``danger`` -- one error line.
+* ``danger`` -- one error line;
+* ``select`` -- the selection background, a graphite gray, never a hue.
 
 ``mono`` drops every colour and keeps weight and dim, so a terminal without
 colour loses hue and nothing else.
@@ -30,6 +31,8 @@ class Palette:
     accent: str = "#E5B567"
     danger: str = "#E06C75"
     mono: bool = False
+    #: The selection slab. A gray on purpose: the accent stays the caret's.
+    select: str = "#2E323A"
 
     def style(
         self,
@@ -103,6 +106,21 @@ class Palette:
     def stale(self) -> str:
         """Stale text: muted -- a step under body, never below 4.5:1."""
         return self.style(self.muted)
+
+    @property
+    def selection(self) -> str:
+        """The selection as a background only: ``on #2E323A``, empty in mono.
+
+        A selection keeps every token's foreground, so the slab is the whole
+        treatment. It is a gray, not a hue, because the accent belongs to the
+        caret and to nothing else on the note.
+        """
+        return self.style(bg=self.select)
+
+    @property
+    def selected(self) -> str:
+        """Body text on the selection slab: 10.39:1 at the shipped palette."""
+        return self.style(self.text, bg=self.select)
 
 
 DARK = Palette()

@@ -113,11 +113,18 @@ _STRIKE = " strike"
 
 @dataclass
 class Frame:
-    """One composed screen: exact rows, the adjusted scroll, the caret cell."""
+    """One composed screen: exact rows, the adjusted scroll, the caret cell.
+
+    ``selection`` is the buffer's selection as ``(start, end)``, normalised and
+    clamped into the note, or ``None``. It is reported even while a transient
+    owns the keyboard and the slab is not painted, so the shell always knows
+    what a copy would take.
+    """
 
     lines: list[Text]
     scroll: int
     caret: tuple[int, int] | None
+    selection: tuple[Pos, Pos] | None = None
 
 
 @dataclass(frozen=True)
@@ -400,6 +407,122 @@ def _styled_slice(
         index = cut_end
     if index < end:
         out.append(_clean(text[index:end]), style=base)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# the selection
+# ---------------------------------------------------------------------------
+
+
+def _clamp_pos(pos: Pos, lines: Sequence[str]) -> Pos:
+    """``pos`` inside the document, never raising."""
+    if not lines:
+        return Pos(0, 0)
+    line = max(0, min(pos.line, len(lines) - 1))
+    return Pos(line, max(0, min(pos.col, len(lines[line]))))
+
+
+def _normalise_selection(
+    anchor: Pos | None,
+    cursor: Pos,
+    lines: Sequence[str],
+) -> tuple[Pos, Pos] | None:
+    """The ordered, clamped selection, or ``None`` when nothing is selected."""
+    if anchor is None or not lines:
+        return None
+    start = _clamp_pos(anchor, lines)
+    end = _clamp_pos(cursor, lines)
+    if start == end:
+        return None
+    return (start, end) if start < end else (end, start)
+
+
+def _selection_span(
+    selection: tuple[Pos, Pos] | None,
+    line: int,
+    start: int,
+    end: int,
+    length: int,
+) -> tuple[int, int] | None:
+    """The selected code points inside one visual row's ``(start, end)`` span.
+
+    The same maths for a whole line, one wrapped row, a CJK row or a row that
+    starts mid-line: intersect the selection with the row and paint nothing if
+    the intersection is empty. A selected empty line paints nothing, and a
+    selection that reaches the end of a line never paints its newline.
+    """
+    if selection is None:
+        return None
+    first, last = selection
+    if line < first.line or line > last.line:
+        return None
+    left = first.col if line == first.line else 0
+    right = last.col if line == last.line else length
+    low = max(start, left)
+    high = min(end, right)
+    if high <= low:
+        return None
+    return low, high
+
+
+def _selected_style(style: str, palette: Palette) -> str:
+    """A token's style on the selection slab: foreground kept, faint lifted.
+
+    ``faint`` is 1.88:1 on the slab, so a selected bracket or tag is painted
+    ``muted`` (4.89:1) instead: selected text is read, not merely marked. In
+    mono there is no slab and no lift beyond the styles that exist.
+    """
+    foreground = palette.quiet if style == palette.whisper else style
+    return f"{foreground} {palette.selection}".strip()
+
+
+def _selected_slice(
+    text: str,
+    start: int,
+    end: int,
+    base: str,
+    spans: Sequence[tuple[int, int, str]],
+    selected: tuple[int, int],
+    palette: Palette,
+) -> Text:
+    """One visual row with the selected cells carrying the slab.
+
+    Built the same way as :func:`_styled_slice` — same order, same runs — so a
+    row with a selection differs from a row without one only in the styles of
+    the cells inside the selection.
+    """
+    sel_start, sel_end = selected
+    out = Text()
+
+    def paint(piece_start: int, piece_end: int, style: str) -> None:
+        if piece_end <= piece_start:
+            return
+        low = max(piece_start, sel_start)
+        high = min(piece_end, sel_end)
+        if high <= low:
+            out.append(_clean(text[piece_start:piece_end]), style=style)
+            return
+        if low > piece_start:
+            out.append(_clean(text[piece_start:low]), style=style)
+        out.append(_clean(text[low:high]), style=_selected_style(style, palette))
+        if high < piece_end:
+            out.append(_clean(text[high:piece_end]), style=style)
+
+    index = start
+    for span_start, span_end, style in spans:
+        if span_end <= start:
+            continue
+        if span_start >= end:
+            break
+        cut_start = max(span_start, start)
+        cut_end = min(span_end, end)
+        if cut_start > index:
+            paint(index, cut_start, base)
+        paint(cut_start, cut_end, style)
+        index = cut_end
+    if index < end:
+        paint(index, end, base)
     return out
 
 
@@ -1149,11 +1272,13 @@ def render_frame(
 ) -> Frame:
     """Compose one screen. Exact ``height`` rows, exact ``width`` cells each.
 
-    ``anchor`` (the selection end) and ``demo`` do not change the frame today:
-    selection is painted by the app, and sample data is the CLI's job. They stay
-    in the signature because the contract freezes it. ``rail_ready=False``
-    leaves the rail blank: the first frame must not claim "no dates yet" about a
-    note whose projection has not been read.
+    ``anchor`` is the other end of the selection: ``(anchor, cursor)`` is
+    normalised, clamped and painted with a graphite slab while the search band
+    is closed. With no selection the frame is byte-identical to one composed
+    before the slab existed. ``demo`` still changes nothing: sample data is the
+    CLI's job, and the parameter stays because the contract freezes it.
+    ``rail_ready=False`` leaves the rail blank: the first frame must not claim
+    "no dates yet" about a note whose projection has not been read.
     """
     if width < MIN_WIDTH or height < MIN_HEIGHT:
         return _resize_notice(width, height)
@@ -1169,9 +1294,13 @@ def render_frame(
     cursor_line = min(max(cursor.line, 0), line_count - 1)
     cursor_col = min(max(cursor.col, 0), len(body_lines[cursor_line]))
     caret_pos = Pos(cursor_line, cursor_col)
+    selection = _normalise_selection(anchor, caret_pos, body_lines)
 
     # -- layout budget --------------------------------------------------------
     show_card = bool(card) and not read_only
+    if read_only or show_card:
+        # No note is on screen: there is nothing a selection could take.
+        selection = None
     # At 60 the card needs the sticky-marker row too: 23 keys in two columns
     # plus the title is 13 rows, and hiding a key is worse than hiding a hint
     # that the card itself replaces.
@@ -1269,6 +1398,9 @@ def render_frame(
 
         hit_lines = set(hits)
         current_hit = hits[hit_index] if 0 <= hit_index < len(hits) else None
+        # The search band owns the keyboard while it is open, so the slab is
+        # not painted then; the selection itself survives and returns on esc.
+        painted = None if with_search else selection
         kind_cache: dict[int, str] = {}
         span_cache: dict[int, list[tuple[int, int, str]]] = {}
         for body_index, (line_index, start, end) in enumerate(visible):
@@ -1303,7 +1435,15 @@ def render_frame(
             if line_index == ghost_line:
                 piece = Text(_clean(GHOST), style=palette.quiet)
             else:
-                piece = _styled_slice(text, start, end, base, spans)
+                row_selection = _selection_span(
+                    painted, line_index, start, end, len(text)
+                )
+                if row_selection is None:
+                    piece = _styled_slice(text, start, end, base, spans)
+                else:
+                    piece = _selected_slice(
+                        text, start, end, base, spans, row_selection, palette
+                    )
                 if age is not None and end == len(text):
                     piece.append(f" · {age}d", style=palette.quiet)
 
@@ -1394,4 +1534,4 @@ def render_frame(
     ):
         caret = (body_start + caret_row_in_body, caret_col)
 
-    return Frame(lines=rows, scroll=new_scroll, caret=caret)
+    return Frame(lines=rows, scroll=new_scroll, caret=caret, selection=selection)
