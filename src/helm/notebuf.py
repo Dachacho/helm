@@ -734,16 +734,27 @@ class Buffer:
         self.anchor = None
         self._close_run()
 
-    def newline(self) -> None:
-        """Split the current line at the caret; the caret starts the new line."""
+    def newline(self, indent: bool = False) -> None:
+        """Split the current line at the caret; the caret starts the new line.
+
+        ``indent=True`` copies the split line's leading spaces onto the new
+        line, so ``enter`` continues an indent; the caret lands after those
+        spaces. Spaces only — a tab is never copied (it is two spaces already
+        by the time the buffer sees it) and nothing else is added. The split and
+        the indent are one undo step. A blank line and a line with no leading
+        spaces copy nothing, so the capture line stays in column 0.
+        """
         self._push_undo()
         self._delete_selection()
         line_number = self.cursor.line
         col = self.cursor.col
         line = self.lines[line_number]
+        prefix = ""
+        if indent:
+            prefix = line[: len(line) - len(line.lstrip(" "))]
         self.lines[line_number] = line[:col]
-        self.lines.insert(line_number + 1, line[col:])
-        self.cursor = Pos(line_number + 1, 0)
+        self.lines.insert(line_number + 1, prefix + line[col:])
+        self.cursor = Pos(line_number + 1, len(prefix))
         self.anchor = None
         self._close_run()
 
