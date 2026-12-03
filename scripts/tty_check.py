@@ -9,7 +9,13 @@ Per size it launches ``python -m helm`` with ``HELM_NOTE`` in a temp directory,
 waits for the first frame, then types two real lines, completes one, undoes it,
 searches, returns to today and quits. After exit it reads the note the app wrote
 and checks the raw stream restored the terminal: alt-screen off, cursor shown,
-no traceback. It exits 0 only when every size passes.
+no traceback. The first frame is checked against the v0.4.1 copy: the ghost is
+``type — it goes on top``, the chrome date is unpadded, the footer names the six
+keys, and no cut v0.3 surface appears. It exits 0 only when every size passes.
+
+The four boundary repros the reviews demanded (alt chords, SIGTERM mid-typing,
+control bytes and a chmod-000 note) live in ``scripts/repro_v041.py``; this
+script stays the everyday story.
 """
 
 from __future__ import annotations
@@ -18,6 +24,7 @@ import codecs
 import fcntl
 import os
 import pty
+import re
 import select
 import struct
 import sys
@@ -36,6 +43,11 @@ CUT_WORDS = ("receipt", "weather", "palette")
 #: Terminal sequences a clean exit must emit.
 ALT_SCREEN_OFF = "\x1b[?1049l"
 CURSOR_SHOW = "\x1b[?25h"
+
+#: v0.4.1 copy, spelled out here on purpose: the check asserts what a user sees,
+#: not what ``helm.noteui`` happens to export.
+GHOST = "type — it goes on top"
+FOOTER_KEYS = ("ctrl-d", "ctrl-f", "ctrl-r", "ctrl-n", "ctrl-/", "ctrl-q")
 
 FIRST_LINE = "dentist tomorrow 14:00 #health"
 SECOND_LINE = "- [ ] ship the note"
@@ -357,14 +369,35 @@ def run(width: int, height: int) -> list[str]:
     start = captures.get("start", "")
     if "helm" not in start:
         failures.append("first frame has no `helm` header")
-    if "type a line" not in start:
-        failures.append("first frame has no capture ghost line")
+    if GHOST not in start:
+        failures.append(f"first frame has no capture ghost line ({GHOST!r})")
+    if "type a line" in start:
+        failures.append("first frame still shows the v0.4.0 ghost copy")
     if "NOW" in start:
         failures.append("first frame still shows the v0.3 NOW hero")
     lowered = start.lower()
     for word in CUT_WORDS:
         if word in lowered:
             failures.append(f"first frame still shows the cut v0.3 word {word!r}")
+    if "note unavailable" in lowered:
+        failures.append("a fresh note opened read-only")
+    if "ctrl-t today" not in start:
+        failures.append("first frame has no `ctrl-t today` hint")
+
+    # The chrome clock is unpadded (`thu 3 dec · 16:49`); the note's own marker
+    # keeps `## thu 03 dec`. Both are on the first frame, one above the other.
+    head = start.splitlines()[0] if start else ""
+    clock = re.search(r"\b([a-z]{3}) (\d{1,2}) ([a-z]{3}) · (\d{2}:\d{2})", head)
+    if clock is None:
+        failures.append(f"first frame header has no unpadded clock: {head!r}")
+    elif clock.group(2) != str(int(clock.group(2))):
+        failures.append(f"the chrome day is zero-padded: {head!r}")
+    if not any(line.strip().startswith("## ") for line in start.splitlines()):
+        failures.append("first frame has no day marker in the note")
+
+    for key in FOOTER_KEYS:
+        if key not in start:
+            failures.append(f"first frame footer lost {key!r}")
 
     committed = captures.get("committed", "")
     if FIRST_LINE not in committed:
@@ -384,7 +417,7 @@ def run(width: int, height: int) -> list[str]:
     today = captures.get("today", "")
     if "## " not in today:
         failures.append("ctrl-t did not return to a day marker")
-    if "type a line" not in today:
+    if GHOST not in today:
         failures.append("ctrl-t did not land on today's capture line")
 
     if status != 0:
