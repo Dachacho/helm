@@ -645,32 +645,28 @@ def test_collapsed_anchor_is_not_a_selection() -> None:
 
 
 def test_undo_and_redo_walk_the_edit_stack() -> None:
+    # v0.5: undo is by action. A typed run is one step, a newline is one, and
+    # the next typed run is one — not one step per character.
     buf = Buffer.from_lines([""])
-    buf.insert("a")
-    buf.insert("b")
+    buf.insert("a", run=True)
+    buf.insert("b", run=True)
     buf.newline()
-    buf.insert("c")
+    buf.insert("c", run=True)
     assert buf.lines == ["ab", "c"]
     assert buf.cursor == Pos(1, 1)
 
-    buf.undo()
+    buf.undo()  # the typed "c"
     assert buf.lines == ["ab", ""]
     assert buf.cursor == Pos(1, 0)
-    buf.undo()
+    buf.undo()  # the newline
     assert buf.lines == ["ab"]
     assert buf.cursor == Pos(0, 2)
-    buf.undo()
-    assert buf.lines == ["a"]
-    assert buf.cursor == Pos(0, 1)
-    buf.undo()
+    buf.undo()  # the run "ab", not "b"
     assert buf.lines == [""]
     assert buf.cursor == Pos(0, 0)
     buf.undo()  # nothing left
     assert buf.lines == [""]
 
-    buf.redo()
-    assert buf.lines == ["a"]
-    assert buf.cursor == Pos(0, 1)
     buf.redo()
     assert buf.lines == ["ab"]
     assert buf.cursor == Pos(0, 2)
@@ -682,6 +678,19 @@ def test_undo_and_redo_walk_the_edit_stack() -> None:
     assert buf.cursor == Pos(1, 1)
     buf.redo()  # nothing left
     assert buf.lines == ["ab", "c"]
+
+
+def test_a_non_run_insert_is_still_one_step_per_call() -> None:
+    # The default path the shell does not use for typing: a paste, a tab, a
+    # test. One call, one snapshot — the v0.4 behaviour, kept for every caller
+    # that does not ask for a run.
+    buf = Buffer.from_lines([""])
+    buf.insert("a")
+    buf.insert("b")
+    buf.undo()
+    assert buf.lines == ["a"]
+    buf.undo()
+    assert buf.lines == [""]
 
 
 def test_a_new_edit_clears_redo() -> None:

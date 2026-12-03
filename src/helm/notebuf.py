@@ -82,6 +82,16 @@ def _is_extender(ch: str) -> bool:
     return _is_mark(ch) or _is_variation_selector(ch) or _is_skin_tone(ch)
 
 
+def _is_word_char(ch: str) -> bool:
+    """True for the characters a typing run and a word are made of.
+
+    ASCII letters, digits and the underscore: the seam rule uses it, and word
+    motion uses the same definition so undo and motion cannot disagree about
+    where a word ends.
+    """
+    return ch.isascii() and (ch.isalnum() or ch == "_")
+
+
 def _cluster_end(text: str, start: int) -> int:
     """End of the grapheme-ish cluster that begins at ``start``.
 
@@ -364,6 +374,11 @@ class Buffer:
     The model is modeless: ``insert`` replaces the selection, ``backspace`` and
     ``delete`` delete it, and every other method is a movement. Text mutations
     push an undo snapshot first; movements do not.
+
+    Undo is by action, not by character: ``insert``/``backspace``/``delete``
+    take ``run=True`` when the key is a typed character, and consecutive
+    word-character keys on an unmoved caret collapse into one snapshot. The run
+    state lives here, so the shell needs no clock and no app-side bookkeeping.
     """
 
     lines: list[str]
@@ -371,6 +386,9 @@ class Buffer:
     anchor: Pos | None = None
     _undo: list[_Snapshot] = field(default_factory=list, repr=False, compare=False)
     _redo: list[_Snapshot] = field(default_factory=list, repr=False, compare=False)
+    _run: str | None = field(default=None, repr=False, compare=False)
+    _run_char: str = field(default="", repr=False, compare=False)
+    _run_pos: Pos | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not self.lines:
@@ -441,10 +459,43 @@ class Buffer:
         self.cursor = snapshot.cursor
         self.anchor = snapshot.anchor
 
+    # -- typing runs --------------------------------------------------------
+
+    def _close_run(self) -> None:
+        """End the open typing run: the next ``run=True`` edit starts a step."""
+        self._run = None
+        self._run_char = ""
+        self._run_pos = None
+
+    def _run_continues(self, kind: str, other: str) -> bool:
+        """True when a ``kind`` edit of ``other`` continues the open run.
+
+        Nothing but the seam decides: the last edit of this kind must have left
+        the caret exactly here, nothing may be selected, and the characters on
+        both sides of the seam must be ASCII word characters. A combining mark,
+        variation selector, skin tone or ZWJ rides on the character before it and
+        extends the step without asking; a ZWJ still waiting for its base lets
+        the base join too. No clock, no timer.
+        """
+        if self._run != kind or self._run_pos != self.cursor or self.anchor is not None:
+            return False
+        if not self._run_char or not other:
+            return False
+        if other == _ZWJ or _is_extender(other) or self._run_char == _ZWJ:
+            return True
+        return _is_word_char(self._run_char) and _is_word_char(other)
+
+    def _open_run(self, kind: str, char: str) -> None:
+        """Remember the seam this edit leaves open."""
+        self._run = kind
+        self._run_char = char
+        self._run_pos = self.cursor
+
     def undo(self) -> None:
         """Restore the state before the last text mutation; no-op when empty."""
         if not self._undo:
             return
+        self._close_run()
         self._redo.append(self._snapshot())
         self._restore(self._undo.pop())
 
@@ -452,6 +503,7 @@ class Buffer:
         """Re-apply the last undone mutation; no-op when nothing was undone."""
         if not self._redo:
             return
+        self._close_run()
         self._undo.append(self._snapshot())
         self._trim_undo()
         self._restore(self._redo.pop())
@@ -474,7 +526,7 @@ class Buffer:
 
     # -- writing ------------------------------------------------------------
 
-    def insert(self, text: str) -> None:
+    def insert(self, text: str, *, run: bool = False) -> None:
         """Insert ``text`` at the caret, replacing the selection.
 
         Newlines in ``text`` split lines, so a pasted block keeps its shape.
@@ -483,12 +535,23 @@ class Buffer:
         types. Joiners (U+200C/U+200D) and U+2028 are text, not controls, and
         survive untouched. A CRLF or a lone CR is a line break, as it is in any
         paste from another app.
+
+        ``run=True`` is one typed character joining a typing run: it takes no
+        snapshot while the seam is a word character (see ``_run_continues``).
+        The default, ``run=False``, is one snapshot per call — a paste, a tab, a
+        structural insert.
         """
         clean = sanitize_text(text.replace("\r\n", "\n").replace("\r", "\n"), keep_newlines=True)
         if not clean:
             return
-        self._push_undo()
+        if not (run and self._run_continues("insert", clean[0])):
+            self._push_undo()
         self._insert_clean(clean)
+        if run:
+            # The character now left of the caret is the run's seam.
+            self._open_run("insert", "" if clean.endswith("\n") else clean[-1])
+        else:
+            self._close_run()
 
     def insert_block(self, text: str) -> None:
         """Insert a multi-line block and leave a blank line above it, as one step.
@@ -507,6 +570,7 @@ class Buffer:
         self._insert_clean("\n")
         self.cursor = Pos(first, 0)
         self.anchor = None
+        self._close_run()
 
     def _insert_clean(self, clean: str) -> None:
         """Insert already-sanitised text; the caller owns the undo snapshot."""
@@ -554,6 +618,7 @@ class Buffer:
             column = self.cursor.col if caret is None else caret
             self.cursor = Pos(index, max(0, min(column, len(clean))))
         self.anchor = None
+        self._close_run()
 
     def replace_all(self, lines: Sequence[str], cursor: Pos | None = None) -> None:
         """Replace the whole buffer atomically, in one undo step.
@@ -571,6 +636,7 @@ class Buffer:
         self.lines[:] = data
         self.cursor = _clamp_pos(self.lines, cursor if cursor is not None else self.cursor)
         self.anchor = None
+        self._close_run()
 
     def newline(self) -> None:
         """Split the current line at the caret; the caret starts the new line."""
@@ -583,24 +649,35 @@ class Buffer:
         self.lines.insert(line_number + 1, line[col:])
         self.cursor = Pos(line_number + 1, 0)
         self.anchor = None
+        self._close_run()
 
-    def backspace(self) -> None:
+    def backspace(self, *, run: bool = False) -> None:
         """Delete the selection, else the character before the caret.
 
-        At the start of a line this joins it onto the previous one.
+        At the start of a line this joins it onto the previous one, which is a
+        structural edit and always its own undo step. ``run=True`` deletes one
+        typed character and joins a backspace run while the seam stays word
+        characters; ``run=False`` takes a snapshot per call.
         """
         if self.selection() is not None:
             self._push_undo()
             self._delete_selection()
+            self._close_run()
             return
         line_number = self.cursor.line
         col = self.cursor.col
         if col > 0:
-            self._push_undo()
             line = self.lines[line_number]
+            deleted = line[col - 1]
+            if not (run and self._run_continues("backspace", deleted)):
+                self._push_undo()
             self.lines[line_number] = line[: col - 1] + line[col:]
             self.cursor = Pos(line_number, col - 1)
             self.anchor = None
+            if run:
+                self._open_run("backspace", deleted)
+            else:
+                self._close_run()
         elif line_number > 0:
             self._push_undo()
             previous = self.lines[line_number - 1]
@@ -608,33 +685,50 @@ class Buffer:
             del self.lines[line_number]
             self.cursor = Pos(line_number - 1, len(previous))
             self.anchor = None
+            self._close_run()
+        else:
+            self._close_run()
 
-    def delete(self) -> None:
+    def delete(self, *, run: bool = False) -> None:
         """Delete the selection, else the character after the caret.
 
-        At the end of a line this joins the next line onto this one.
+        At the end of a line this joins the next line onto this one, which is a
+        structural edit and always its own undo step. ``run=True`` deletes one
+        typed character and joins a forward-delete run while the seam stays word
+        characters; ``run=False`` takes a snapshot per call.
         """
         if self.selection() is not None:
             self._push_undo()
             self._delete_selection()
+            self._close_run()
             return
         line_number = self.cursor.line
         col = self.cursor.col
         line = self.lines[line_number]
         if col < len(line):
-            self._push_undo()
+            deleted = line[col]
+            if not (run and self._run_continues("delete", deleted)):
+                self._push_undo()
             self.lines[line_number] = line[:col] + line[col + 1 :]
             self.anchor = None
+            if run:
+                self._open_run("delete", deleted)
+            else:
+                self._close_run()
         elif line_number < len(self.lines) - 1:
             self._push_undo()
             self.lines[line_number] = line + self.lines[line_number + 1]
             del self.lines[line_number + 1]
             self.anchor = None
+            self._close_run()
+        else:
+            self._close_run()
 
     # -- movement -----------------------------------------------------------
 
     def _begin_move(self, extend: bool) -> None:
         """Start a movement: keep the anchor when extending, drop it otherwise."""
+        self._close_run()
         if extend:
             if self.anchor is None:
                 self.anchor = self.cursor
@@ -651,6 +745,7 @@ class Buffer:
 
     def left(self) -> None:
         """Move one code point left; a selection collapses to its start."""
+        self._close_run()
         selected = self.selection()
         self.anchor = None
         if selected is not None:
@@ -665,6 +760,7 @@ class Buffer:
 
     def right(self) -> None:
         """Move one code point right; a selection collapses to its end."""
+        self._close_run()
         selected = self.selection()
         self.anchor = None
         if selected is not None:
@@ -771,17 +867,20 @@ class Buffer:
 
     def select_all(self) -> None:
         """Select the whole note, caret at the end."""
+        self._close_run()
         self.anchor = Pos(0, 0)
         line_number = len(self.lines) - 1
         self.cursor = Pos(line_number, len(self.lines[line_number]))
 
     def select_line(self) -> None:
         """Select the current line's text, caret at its end."""
+        self._close_run()
         self.anchor = Pos(self.cursor.line, 0)
         self.cursor = Pos(self.cursor.line, len(self.lines[self.cursor.line]))
 
     def clear_selection(self) -> None:
         """Drop the selection without moving the caret or touching text."""
+        self._close_run()
         self.anchor = None
 
 
