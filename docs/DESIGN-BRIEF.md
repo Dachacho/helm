@@ -316,8 +316,8 @@ rules than v0.3.
 - **Footer.** Keys in bold body, labels muted. The accent belongs to the
   cursor and today's time. At 60 the footer is two lines:
   `ctrl-d done  ctrl-f find  ctrl-r rescue` and `ctrl-n next  ctrl-/ keys
-  ctrl-q quit`. At 80 the same six keys fit on one line. At 120, add `ctrl-t
-  today  ctrl-z undo`. The sticky marker carries `ctrl-t today` at every size.
+  ctrl-q quit`. At 80 the same six keys fit on one line. At 120, add `ctrl-g
+  archive  ctrl-z undo`. The sticky marker carries `ctrl-t today` at every size.
 
 No boxes inside boxes. No centered text. No animation. Every empty state is
 written:

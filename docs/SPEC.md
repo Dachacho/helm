@@ -233,8 +233,8 @@ metadata, titles are body; the accent appears only on the cursor bar and times.
 - **Rail.** `OVERDUE` / `TODAY` / `NEXT` / `LATER` / `STALE` labels in uppercase
   muted; rows are `when  title` with the time in accent. Below 108 columns it is
   a `NEXT` strip instead of a panel.
-- **Footer.** Keys in accent bold, labels muted: six keys at 60 and 80, eight at
-  120.
+- **Footer.** Keys in bold body, labels muted: six keys at 60 and 80, eight at
+  120 (`ctrl-g archive` replaces `ctrl-t today`, which the sticky marker keeps).
 
 **v0.4.1.** Rows are dim metadata, titles muted; the accent appears only on the
 cursor bar and today's timed rail row. Footer keys are bold body weight, labels
