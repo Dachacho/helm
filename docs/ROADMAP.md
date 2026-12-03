@@ -31,6 +31,18 @@ Measured at 50,000 lines: note open ~25 ms, frame compose 0.68 ms p95, RSS
 ~40 MB, rail build ~0.5 s in a worker. The budgets are < 350 ms open, < 3 ms p95
 compose, < 80 MB RSS.
 
+## v0.4.1 — the boundary release (shipped)
+
+- [x] A failed load is read-only; it is never written, and `ctrl-l` retries
+- [x] `NoteChangedOnDisk`: a save refuses to clobber another writer
+- [x] Autosave flushes on a one-second maximum and on TERM/HUP/INT
+- [x] Control bytes and tabs never reach a frame; joiners and U+2028 survive
+- [x] `alt+r`/`alt+z` plus terminal-proof `ctrl-g`/`ctrl-y`
+- [x] Bracketed paste keeps its shape; `ctrl-d` replaces a line atomically
+- [x] `RenderCache`: typing is O(visible) at the first and last line of 50k
+- [x] Wide lines wrap by cells; the design pass (accent, contrast, alignment)
+- [x] The four repros, the gate assertions and the 50k last-line bench
+
 ## Next — only if it serves the brief
 
 Nothing here is promised. Each item must earn its place by making it easier to

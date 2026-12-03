@@ -1,6 +1,6 @@
-# helm — Spec (v0.4)
+# helm — Spec (v0.4.1)
 
-**Status:** shipped. This document describes v0.4 only. The v0.3 agenda, NOW
+**Status:** shipped as v0.4.1. This document describes v0.4 only. The v0.3 agenda, NOW
 hero, focus timer, receipt, weather and command palette are gone; anything in
 older commits that describes them is history, not behaviour.
 
@@ -49,7 +49,7 @@ read the attention paper, take notes
 
 - **Newest day at the top; newest line at the top of its day.** Append is a
   cursor at the top, not a command. On open the cursor sits on a fresh line
-  under today's marker; the `type a line — it sorts itself` row is a ghost
+  under today's marker; the `type — it goes on top` row is a ghost
   placeholder, never file content.
 - `enter` on that fresh top line commits it and opens a new one above, so the
   newest line is always first. `enter` anywhere else is an ordinary newline.
@@ -95,7 +95,7 @@ Order: **overdue** (oldest first) → **today** (timed before all-day) → **nex
 (dated items in the next 14 days, soonest first) → **later** → **stale**
 (undated open lines under a marker older than 7 days, oldest first).
 
-- Overdue is a muted `!` and an age, never a red badge.
+- Overdue is a muted age in words (`3d late`), never a red badge.
 - Rows are pointers to lines, not copies. `ctrl-n` walks them and puts the cursor
   on the line. The rail never takes focus and is never editable in place.
 - No counts, no badges, no scores, no "23 more". A section with nothing is
@@ -115,11 +115,11 @@ below is real output of `helm --demo --preview WxH` with the padding trimmed.
 ### 60×18
 
 ```text
-  helm                                  thu 03 dec · 14:11
+  helm                                   thu 3 dec · 16:49
   ────────────────────────────────────────────────────────
-  thu 03 dec                                  ctrl-t today
+                                              ctrl-t today
     ## thu 03 dec
-  ▌ type a line — it sorts itself
+  ▌ type — it goes on top
     - [ ] apply to one job today
     - [ ] dentist today 14:00 #health
     read the attention paper, take notes
@@ -128,9 +128,9 @@ below is real output of `helm --demo --preview WxH` with the padding trimmed.
     - [ ] gym every mon,wed 18:00
     - [ ] standup fri 10:00
     - [ ] passport photo 2026-12-13
-
-  NEXT  ! 3d        renew passport
-        14:00       dentist
+    3d late     renew passport                        NEXT
+    14:00       dentist
+  ────────────────────────────────────────────────────────
   ctrl-d done  ctrl-f find  ctrl-r rescue
   ctrl-n next  ctrl-/ keys  ctrl-q quit
 ```
@@ -142,11 +142,11 @@ scrolled-away section label.
 ### 80×24
 
 ```text
-  helm                                                      thu 03 dec · 14:11
+  helm                                                       thu 3 dec · 16:49
   ────────────────────────────────────────────────────────────────────────────
-  thu 03 dec                                                      ctrl-t today
+                                                                  ctrl-t today
     ## thu 03 dec
-  ▌ type a line — it sorts itself
+  ▌ type — it goes on top
     - [ ] apply to one job today
     - [ ] dentist today 14:00 #health
     read the attention paper, take notes
@@ -161,11 +161,11 @@ scrolled-away section label.
     - [ ] read CSAPP ch 3 · 9d
     - [ ] clean the desk · 9d
 
-  NEXT  ! 3d        renew passport
-        14:00       dentist
-        ·           apply to one job
+    3d late     renew passport                                            NEXT
+    14:00       dentist
+    all day     apply to one job
   ────────────────────────────────────────────────────────────────────────────
-  ctrl-d done  ctrl-f find  ctrl-r rescue  ctrl-n next  ctrl-/ keys  ctrl-q quit
+  ctrl-d done ctrl-f find ctrl-r rescue ctrl-n next ctrl-/ keys ctrl-q quit
 ```
 
 This is the reference size: one screen, one column, the note obviously first.
@@ -174,15 +174,15 @@ The note gets 15 lines and the strip grows to three rows.
 ### 120×40
 
 ```text
-  helm                                                                                              thu 03 dec · 14:11
+  helm                                                                                               thu 3 dec · 16:49
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  thu 03 dec                                                                                              ctrl-t today
+                                                                                                          ctrl-t today
     ## thu 03 dec                                                                │  OVERDUE
-  ▌ type a line — it sorts itself                                                │  ! 3d        renew passport
+  ▌ type — it goes on top                                                        │  3d late     renew passport
     - [ ] apply to one job today                                                 │
     - [ ] dentist today 14:00 #health                                            │  TODAY
     read the attention paper, take notes                                         │  14:00       dentist
-    - [ ] renew passport 2026-11-30                                              │  ·           apply to one job
+    - [ ] renew passport 2026-11-30                                              │  all day     apply to one job
     - [x] ship the parser fix                                                    │
     - [ ] gym every mon,wed 18:00                                                │  NEXT
     - [ ] standup fri 10:00                                                      │  fri 10:00   standup
@@ -193,8 +193,8 @@ The note gets 15 lines and the strip grows to three rows.
     - [ ] read CSAPP ch 3 · 9d                                                   │  jan         taxes
     - [ ] clean the desk · 9d                                                    │
     - [x] reply to the recruiter                                                 │  STALE
-                                                                                 │  · 9d        read CSAPP ch 3
-    ## archive                                                                   │  · 9d        clean the desk
+                                                                                 │  9d          read CSAPP ch 3
+    ## archive                                                                   │  9d          clean the desk
     - [ ] an old thing, archived                                                 │
                                                                                  │
                                                                                  │
@@ -252,11 +252,11 @@ Every empty state is written:
 
 | State | What the screen says |
 |---|---|
-| no note yet | cursor on line 1, ghost `type a line — it sorts itself`; rail `nothing dated · the note is the list` |
+| no note yet | cursor on line 1, ghost `type — it goes on top`; rail `nothing dated · the note is the list` |
 | prose only | rail `nothing dated · ctrl-d turns a line into a task` |
 | nothing left today | rail `nothing waiting · the note is the record` |
-| no search hits | `no match · esc` |
-| file unreadable | one danger line: `note unavailable · <path> · ctrl-l retry` |
+| no search hits | `no match · esc`; under three characters, no message |
+| file unreadable | body is `note unavailable · ctrl-l retry` and the `~`-shortened path; no ghost, no caret, no rail |
 | below 60×18 | the resize notice, padded to the real size |
 
 ---
@@ -278,10 +278,10 @@ normal, or command mode, and no `:` prompt.
 | `shift-arrow` / `ctrl-a` | extend selection / select the line |
 | `ctrl-d` | complete / uncomplete; on a plain line, promote to `- [ ]` first |
 | `ctrl-r` | rescue: move a stale line to today and add `today`; re-date a future line to today |
-| `ctrl-shift-r` / `alt-r` | archive / unarchive under `## archive` |
+| `ctrl-shift-r` / `alt-r` / `ctrl-g` | archive / unarchive under `## archive` |
 | `ctrl-f` | find; `enter` next, `shift-enter` previous, `esc` close and select the hit |
 | `ctrl-t` `ctrl-n` | jump to today's capture line / next rail row |
-| `ctrl-z` `ctrl-shift-z` / `alt-z` | undo / redo |
+| `ctrl-z` `ctrl-shift-z` / `alt-z` / `ctrl-y` | undo / redo |
 | `ctrl-s` `ctrl-q` | save now (autosave is on) / quit |
 | `ctrl-l` | reload the file when it changed on disk and the buffer is clean |
 | `ctrl-/` / `F1` | one static keys card; any key closes it |
@@ -325,7 +325,7 @@ else.
 | `helm add "dentist fri 14:00"` | Write the same line the TUI writes, at today's capture line |
 | `helm --demo --preview 60x18\|80x24\|120x40` | Print a real frame and exit: exactly 18/24/40 plain lines, none wider than the width |
 | `helm --dump-note` | Print the note model as JSON: `path` plus every line's raw text and parsed fields |
-| `helm --version` | `helm 0.4.0` |
+| `helm --version` | `helm 0.4.1` |
 
 `--demo` never reads or writes the real note; it builds a sample note relative
 to the clock, so the frame is honest on any day. `--no-color` is accepted and
@@ -380,11 +380,11 @@ Measured on the build machine at 50,000 lines:
 
 | Metric | Budget | Measured |
 |---|---|---|
-| Note open (`bench_note.py`) | < 350 ms | ~25 ms |
-| Frame compose | < 3 ms p95 | 0.65–0.68 ms p50, 0.68 ms p95 |
-| RSS after open | < 80 MB | ~40 MB |
-| Rail build, 50k lines | off the UI thread | ~0.5 s, in a worker |
-| Typing echo | < 16.7 ms | in-process, no I/O on the key path |
+| Note open (`bench_note.py`) | < 350 ms | ~20–25 ms |
+| Frame compose | < 3 ms p95 | ~0.5 ms p95 |
+| RSS after open | < 80 MB | ~36–40 MB |
+| Rail build, 50k lines | off the UI thread | ~0.3–0.5 s, in a worker |
+| Typing echo, line 1 and last line | < 16.7 ms p95 | O(visible); `bench_note.py` gates both |
 
 Cold process start is ~280–290 ms wall, of which ~108 ms is Python + Textual
 import. The honest budget is < 350 ms to first frame, not 150 ms.
@@ -401,6 +401,16 @@ terminal cells, not code points. The terminal is restored on every exit path.
 projection, exact frames at 60×18 / 80×24 / 120×40, search, rescue, archive,
 recurrence via `@done`, autosave, the real-TTY check, the 50k bench, and a
 three-command CLI.
+
+**v0.4.1 (this release):** the boundary release from the four human reviews.
+A failed load is read-only and never written; a changed file is refused before
+a byte is replaced; autosave flushes on a one-second maximum and on
+`SIGTERM`/`SIGHUP`/`SIGINT`; control bytes and tabs never reach a frame; ZWJ,
+ZWNJ, U+2028 and combining text round-trip; `alt+r`/`alt+z` work on ordinary
+terminals beside `ctrl-g`/`ctrl-y`; bracketed paste keeps its shape; typing at
+50k lines is O(visible); wide lines wrap by cells; and the design pass gives
+the note the only body-weight text while the accent lives on the cursor and
+today's time.
 
 **Cut and never coming back by the back door:** timer, focus score, NOW hero,
 and never a receipt, a sparkline, a week chart, weather or a command palette;

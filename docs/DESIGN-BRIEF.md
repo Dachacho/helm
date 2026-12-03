@@ -1,4 +1,4 @@
-# helm v0.4 — Design Brief
+# helm v0.4.1 — Design Brief
 
 **Status:** design gate. No product code has been written. This document decides
 what v0.4 is, what it refuses, and what the screen looks like at three sizes.
@@ -91,7 +91,7 @@ read the attention paper, take notes
 
 - **Newest day at the top. Newest line at the top of its day.** Append is a
   cursor at the top, not a command. On open the cursor sits on a fresh line
-  under today's marker; the `type a line — it sorts itself` row in the frames is
+  under today's marker; the `type — it goes on top` row in the frames is
   a ghost placeholder, not file content. It disappears on the first keystroke
   or when the cursor moves away without typing.
 - **`enter` on that fresh top line commits it and opens a new one above**, so
@@ -168,22 +168,22 @@ full of dated lines is not evidence that the rail will always be full.
 ### 60×18
 
 ```text
-  helm                                    thu 03 dec · 09:41
+  helm                                   thu 3 dec · 16:49
   ────────────────────────────────────────────────────────
-  thu 03 dec                                    ctrl-t today
-  ▌ type a line — it sorts itself
+                                              ctrl-t today
+    ## thu 03 dec
+  ▌ type — it goes on top
     - [ ] apply to one job today
     - [ ] dentist today 14:00 #health
     read the attention paper, take notes
-    - [ ] renew passport 30 nov
+    - [ ] renew passport 2026-11-30
     - [x] ship the parser fix
     - [ ] gym every mon,wed 18:00
-    - [ ] taxes 2027-03-01
-    ## wed 02 dec
-    - [x] draft the v0.4 brief
-
-  NEXT  ! 3d      renew passport
-        14:00     dentist
+    - [ ] standup fri 10:00
+    - [ ] passport photo 2026-12-13
+    3d late     renew passport                        NEXT
+    14:00       dentist
+  ────────────────────────────────────────────────────────
   ctrl-d done  ctrl-f find  ctrl-r rescue
   ctrl-n next  ctrl-/ keys  ctrl-q quit
 ```
@@ -196,30 +196,30 @@ There is no hero, no receipt, no weather.
 ### 80×24
 
 ```text
-  helm                                                        thu 03 dec · 09:41
+  helm                                                       thu 3 dec · 16:49
   ────────────────────────────────────────────────────────────────────────────
-  thu 03 dec                                                        ctrl-t today
-  ▌ type a line — it sorts itself
+                                                                  ctrl-t today
+    ## thu 03 dec
+  ▌ type — it goes on top
     - [ ] apply to one job today
     - [ ] dentist today 14:00 #health
     read the attention paper, take notes
-    - [ ] renew passport 30 nov
+    - [ ] renew passport 2026-11-30
     - [x] ship the parser fix
     - [ ] gym every mon,wed 18:00
-    - [ ] taxes 2027-03-01
-    ## wed 02 dec
-    - [ ] call nika about the referral
-    - [x] draft the v0.4 brief
     - [ ] standup fri 10:00
-    the note sorts by date, then by age
-    - [ ] email the recruiter back
-    - [ ] update the README screenshot
+    - [ ] passport photo 2026-12-13
+    - [ ] taxes 2027-01-12
 
-  NEXT  ! 3d      renew passport
-        14:00     dentist
-        fri 10:00 standup
+    ## tue 24 nov
+    - [ ] read CSAPP ch 3 · 9d
+    - [ ] clean the desk · 9d
+
+    3d late     renew passport                                            NEXT
+    14:00       dentist
+    all day     apply to one job
   ────────────────────────────────────────────────────────────────────────────
-  ctrl-d done  ctrl-f find  ctrl-r rescue  ctrl-n next  ctrl-/ keys  ctrl-q quit
+  ctrl-d done ctrl-f find ctrl-r rescue ctrl-n next ctrl-/ keys ctrl-q quit
 ```
 
 At 80×24 the note gets 15 lines and the strip grows to three rows. This is the
@@ -228,44 +228,44 @@ reference size: one screen, one column, the note obviously first.
 ### 120×40
 
 ```text
-  helm                                                                                                thu 03 dec · 09:41
+  helm                                                                                               thu 3 dec · 16:49
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  thu 03 dec                                                                                                ctrl-t today
-  ▌ type a line — it sorts itself                                               │   OVERDUE
-    - [ ] apply to one job today                                                │     ! 3d      renew passport
-    - [ ] dentist today 14:00 #health                                           │
-    read the attention paper, take notes                                        │   TODAY
-    - [ ] renew passport 30 nov                                                 │     14:00     dentist
-    - [x] ship the parser fix                                                   │     ·         apply to one job
-    - [ ] gym every mon,wed 18:00                                               │
-    call nika about the referral                                                │   NEXT
-    - [ ] taxes 2027-03-01                                                      │     fri 10:00 standup
-                                                                                │     mon 18:00 gym
-    ## wed 02 dec                                                               │     12 dec    dentist follow-up
-    - [x] draft the v0.4 brief                                                  │     17 dec    passport photo
-    - [ ] standup fri 10:00                                                     │
-    the note sorts by date, then by age                                         │   LATER
-    - [ ] email the recruiter back                                              │     jan       review the year
-    - [ ] book the dentist for real                                             │     mar       taxes
-    - [ ] dentist follow-up 12 dec                                              │
-    standup: parser merged, tests green                                         │   STALE
-    - [ ] read the parser diff again                                            │     · 9d      read CSAPP ch 3
-    - [ ] update the README screenshot                                          │     · 10d     clean the desk
-    - [ ] fix the ctrl-n jump                                                   │     · 9d      review the tty check
-    wrote: keep the rail minimal at 60                                          │
-                                                                                │
-    ## tue 24 nov                                                               │
-    - [x] reply to the recruiter                                                │
-    - [ ] check the parser edge cases                                           │
-    - [ ] review the year 2027-01-02                                            │
-    - [ ] review the tty check                                                  │
-    idea: the note is the app                                                   │
-    - [ ] read CSAPP ch 3                                                       │
-    - [ ] clean the desk                                                        │
-                                                                                │
-    ## mon 23 nov                                                               │
-    - [x] post the design brief                                                 │
-    - [ ] passport photo 17 dec                                                 │
+                                                                                                          ctrl-t today
+    ## thu 03 dec                                                                │  OVERDUE
+  ▌ type — it goes on top                                                        │  3d late     renew passport
+    - [ ] apply to one job today                                                 │
+    - [ ] dentist today 14:00 #health                                            │  TODAY
+    read the attention paper, take notes                                         │  14:00       dentist
+    - [ ] renew passport 2026-11-30                                              │  all day     apply to one job
+    - [x] ship the parser fix                                                    │
+    - [ ] gym every mon,wed 18:00                                                │  NEXT
+    - [ ] standup fri 10:00                                                      │  fri 10:00   standup
+    - [ ] passport photo 2026-12-13                                              │  mon 18:00   gym
+    - [ ] taxes 2027-01-12                                                       │  13 dec      passport photo
+                                                                                 │
+    ## tue 24 nov                                                                │  LATER
+    - [ ] read CSAPP ch 3 · 9d                                                   │  jan         taxes
+    - [ ] clean the desk · 9d                                                    │
+    - [x] reply to the recruiter                                                 │  STALE
+                                                                                 │  9d          read CSAPP ch 3
+    ## archive                                                                   │  9d          clean the desk
+    - [ ] an old thing, archived                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   ctrl-d done  ctrl-f find  ctrl-r rescue  ctrl-t today  ctrl-n next  ctrl-z undo  ctrl-/ keys  ctrl-q quit
 ```
@@ -328,7 +328,7 @@ written:
 | prose only | rail `nothing dated · ctrl-d turns a line into a task` |
 | nothing left today | rail `nothing waiting · the note is the record` |
 | no search hits | `no match · esc` |
-| file unreadable | one danger line: `note unavailable · <path> · ctrl-l retry` |
+| file unreadable | body is `note unavailable · ctrl-l retry` and the `~`-shortened path; no ghost, no caret, no rail |
 
 ---
 

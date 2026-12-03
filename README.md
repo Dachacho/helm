@@ -27,18 +27,20 @@ Python 3.12+. The only dependency is `textual`. The note defaults to
 Type. `enter` commits the line and opens a fresh one above, so the newest line
 is always at the top of today. `ctrl-d` completes a task or promotes the line
 under the cursor into one. `ctrl-t` comes back to today from anywhere in the
-note. Autosave is on; `ctrl-q` quits.
+note. Autosave is on, and a dirty note is flushed at least once a second even
+while you keep typing; `ctrl-q` quits. An unreadable note opens read-only — it
+shows the path and `ctrl-l retry`, and no key can overwrite it.
 
 ### 80×24
 
 Real output of `helm --demo --preview 80x24`:
 
 ```text
-  helm                                                      thu 03 dec · 14:11
+  helm                                                       thu 3 dec · 16:49
   ────────────────────────────────────────────────────────────────────────────
-  thu 03 dec                                                      ctrl-t today
+                                                                  ctrl-t today
     ## thu 03 dec
-  ▌ type a line — it sorts itself
+  ▌ type — it goes on top
     - [ ] apply to one job today
     - [ ] dentist today 14:00 #health
     read the attention paper, take notes
@@ -53,11 +55,11 @@ Real output of `helm --demo --preview 80x24`:
     - [ ] read CSAPP ch 3 · 9d
     - [ ] clean the desk · 9d
 
-  NEXT  ! 3d        renew passport
-        14:00       dentist
-        ·           apply to one job
+    3d late     renew passport                                            NEXT
+    14:00       dentist
+    all day     apply to one job
   ────────────────────────────────────────────────────────────────────────────
-  ctrl-d done  ctrl-f find  ctrl-r rescue  ctrl-n next  ctrl-/ keys  ctrl-q quit
+  ctrl-d done ctrl-f find ctrl-r rescue ctrl-n next ctrl-/ keys ctrl-q quit
 ```
 
 ### 60×18
@@ -65,11 +67,11 @@ Real output of `helm --demo --preview 80x24`:
 The minimum. The note keeps 10 rows and the rail becomes a two-row strip:
 
 ```text
-  helm                                  thu 03 dec · 14:11
+  helm                                   thu 3 dec · 16:49
   ────────────────────────────────────────────────────────
-  thu 03 dec                                  ctrl-t today
+                                              ctrl-t today
     ## thu 03 dec
-  ▌ type a line — it sorts itself
+  ▌ type — it goes on top
     - [ ] apply to one job today
     - [ ] dentist today 14:00 #health
     read the attention paper, take notes
@@ -78,9 +80,9 @@ The minimum. The note keeps 10 rows and the rail becomes a two-row strip:
     - [ ] gym every mon,wed 18:00
     - [ ] standup fri 10:00
     - [ ] passport photo 2026-12-13
-
-  NEXT  ! 3d        renew passport
-        14:00       dentist
+    3d late     renew passport                        NEXT
+    14:00       dentist
+  ────────────────────────────────────────────────────────
   ctrl-d done  ctrl-f find  ctrl-r rescue
   ctrl-n next  ctrl-/ keys  ctrl-q quit
 ```
@@ -109,12 +111,12 @@ insert mode and no normal mode.
 | `tab` | two spaces, never focus |
 | `ctrl-d` | done / undone; on a plain line, promote it to `- [ ]` first |
 | `ctrl-r` | rescue: move a stale or future line to today and add `today` |
-| `ctrl-shift-r` / `alt-r` | archive / unarchive under `## archive` |
+| `ctrl-shift-r` / `alt-r` / `ctrl-g` | archive / unarchive under `## archive` |
 | `ctrl-f` | find; `enter` next, `shift-enter` previous, `esc` close and select |
 | `ctrl-t` `ctrl-n` | today's capture line / next rail row |
-| `ctrl-z` `ctrl-shift-z` / `alt-z` | undo / redo |
+| `ctrl-z` / `ctrl-shift-z` / `alt-z` / `ctrl-y` | undo / redo |
 | `ctrl-s` `ctrl-q` | save now / quit |
-| `ctrl-l` | reload when the file changed on disk and the buffer is clean |
+| `ctrl-l` | reload the file; retry after `note unavailable` |
 | `ctrl-/` / `F1` | the keys card; any key closes it |
 | `esc` | close the transient, clear the selection |
 
@@ -172,9 +174,12 @@ no database. `helm` without a TTY prints the note path and a hint.
   wide sizes. Uppercase only for rail section labels.
 - Metadata is dim, content is body, rules are faint. Done lines are struck
   through, never green.
-- Every empty state is written: `type a line — it sorts itself`,
+- Every empty state is written: `type — it goes on top`,
   `nothing dated · the note is the list`, `no match · esc`,
-  `note unavailable · <path> · ctrl-l retry`.
+  `note unavailable · ctrl-l retry` with the path on the next row.
+- Done lines are muted and struck, stale lines are muted, and neither drops
+  below 4.5:1. The accent belongs to the cursor and today's time, not the
+  footer.
 - No animation, no spinners, no network. Widths are measured in terminal cells,
   so CJK and emoji never shift a column.
 
@@ -196,7 +201,8 @@ buffer; `noterail.py` is the pure projection; `noteui.py` is the exact renderer;
 the note path; `theme.py` holds the colours. `docs/SPEC.md` is the behaviour spec,
 `docs/DESIGN-BRIEF.md` is authoritative where they differ.
 
-Measured at 50,000 lines: open ~25 ms, frame compose 0.68 ms p95, RSS ~40 MB.
+Measured at 50,000 lines: open ~20–25 ms, frame compose ~0.5 ms p95, typing
+echo under 16.7 ms p95 at the first and last line, RSS ~36–40 MB.
 `tests/test_gate.py` runs the fast gate; the 50k bench is run by hand.
 
 ## What it refuses
