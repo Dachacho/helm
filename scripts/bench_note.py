@@ -3,12 +3,14 @@
     PYTHONPATH=src python scripts/bench_note.py --lines 50000
     PYTHONPATH=src python scripts/bench_note.py --lines 200
 
-Two numbers decide whether the note is usable:
+Three numbers decide whether the note is usable:
 
 | path | budget at 50k lines |
 |---|---|
 | ``open`` — load + buffer + first 60x18 frame, wall clock | < 350 ms |
 | ``compose`` — ``render_frame`` at 60x18, p95 over 30 runs | < 3 ms |
+| ``keystroke`` — ``render_frame`` with a :class:`RenderCache`, caret at line 1 | < 16.7 ms p95 |
+| ``keystroke_last`` — the same with the caret on the last line | < 16.7 ms p95 |
 
 ``open`` is what the user waits for: the note is loaded, buffered and painted
 before the rail exists. The rail is a worker projection in the app (design
@@ -17,11 +19,21 @@ first frame hostage to a 50k-line projection would be the wrong budget. The
 first frame is composed against an empty rail, which is exactly the state the
 screen is in before the worker patches it in.
 
-The script prints one JSON object (``lines``, ``open_ms``, ``rail_ms``,
-``compose_p50_ms``, ``compose_p95_ms``, ``rss_mb``) and exits non-zero when a
-budget is exceeded, so the gate can read it without parsing prose. It never
-touches the network and never reads or writes the real note: the fixture lives in
-a temp directory.
+The keystroke runs are the v0.4.1 latency contract: ``RenderCache.build`` is the
+worker-side O(n) pass (its cost is reported as ``cache_ms``, also never gated),
+and every keystroke afterwards must be O(visible) at the *first* and the *last*
+line of the note. The caret sits on line 1 and then on the final line, the frame
+is painted with ``show_caret=True`` (the app's path), and every row must still
+be exactly 60x18 cells so a resize notice can never be what was measured.
+
+The script prints one JSON object on stdout (``lines``, ``open_ms``,
+``rail_ms``, ``compose_p50_ms``, ``compose_p95_ms``, ``rss_mb``) and exits
+non-zero when a budget is exceeded, so the gate can read it without parsing
+prose. The keystroke and cache numbers are a second JSON object on stderr: the
+stdout schema is pinned by ``tests/test_cli_v04.py`` (an exact key set), and
+adding keys there is that test's owner's call, not a bench change made behind
+its back. It never touches the network and never reads or writes the real note:
+the fixture lives in a temp directory.
 
 The fixture follows the usage audit (``docs/v04/06``): mostly prose, a minority
 of checkboxes, a handful of dated lines per day, one marker per day. A note that
@@ -47,8 +59,10 @@ from helm.noterail import Rail, build_rail
 WIDTH = 60
 HEIGHT = 18
 COMPOSE_RUNS = 31  # one discarded warmup, 30 measured
+KEYSTROKE_RUNS = 41  # one discarded warmup, 40 measured
 COMPOSE_BUDGET_MS = 3.0
 OPEN_BUDGET_MS = 350.0
+KEYSTROKE_BUDGET_MS = 16.7
 
 BLOCK = 50  # one day marker every 50 lines -> 1000 days for a 50k note
 
@@ -92,6 +106,14 @@ def write_fixture(count: int, now: datetime, path: Path) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def text_width(width: int) -> int:
+    """The note's text column in cells, mirroring ``render_frame``'s budget."""
+    from helm.noteui import GUTTER, PAD
+
+    content = max(4, width - 2 * PAD)
+    return max(1, max(8, content) - GUTTER)
+
+
 def measure_open(path: Path, now: datetime) -> tuple[float, float, Buffer, Rail, object]:
     """First paint: load, buffer, first frame. The rail is not on this path.
 
@@ -126,6 +148,63 @@ def _render(buffer: Buffer, rail: object, now: datetime) -> object:
     )
 
 
+def measure_cache(buffer: Buffer, now: datetime) -> tuple[float, object]:
+    """The worker-side O(n) pass: the row prefix, capture line, stale ages."""
+
+    from helm.noteui import RenderCache
+
+    started = time.perf_counter_ns()
+    cache = RenderCache.build(buffer.lines, now, text_width(WIDTH))
+    cache_ms = (time.perf_counter_ns() - started) / 1_000_000
+    if not cache.fits(buffer.lines, text_width(WIDTH)):
+        raise SystemExit("the render cache does not fit the frame it was built for")
+    return cache_ms, cache
+
+
+def measure_keystrokes(
+    buffer: Buffer,
+    rail: object,
+    cache: object,
+    now: datetime,
+    cursor: Pos,
+) -> tuple[float, float]:
+    """p50/p95 of one cached repaint with the caret on ``cursor``, in ms.
+
+    Measured with the caret drawn and the real 60x18 frame in hand: if the
+    renderer fell back to the resize notice or a lazy scan, the row check fails
+    instead of reporting a fast number for the wrong screen.
+    """
+    from rich.cells import cell_len
+
+    from helm.noteui import render_frame
+
+    def paint() -> object:
+        return render_frame(
+            buffer.lines,
+            cursor,
+            None,
+            rail,
+            now,
+            WIDTH,
+            HEIGHT,
+            cache=cache,
+            show_caret=True,
+        )
+
+    sample = paint()  # warmup, not measured
+    if len(sample.lines) != HEIGHT:
+        raise SystemExit(f"the keystroke frame has {len(sample.lines)} rows, not {HEIGHT}")
+    if any(cell_len(line.plain) != WIDTH for line in sample.lines):
+        raise SystemExit("a keystroke frame row is not exactly the terminal width")
+
+    samples: list[float] = []
+    for _ in range(KEYSTROKE_RUNS - 1):
+        started = time.perf_counter_ns()
+        paint()
+        samples.append((time.perf_counter_ns() - started) / 1_000_000)
+    return percentile(samples, 0.50), percentile(samples, 0.95)
+
+
 def percentile(samples: list[float], fraction: float) -> float:
     ordered = sorted(samples)
     return ordered[min(len(ordered) - 1, round(fraction * (len(ordered) - 1)))]
@@ -152,6 +231,12 @@ def run(count: int) -> dict[str, object]:
             _render(buffer, rail, now)
             samples.append((time.perf_counter_ns() - started) / 1_000_000)
 
+        cache_ms, cache = measure_cache(buffer, now)
+        keystroke_p50, keystroke_p95 = measure_keystrokes(buffer, rail, cache, now, Pos(1, 0))
+        keystroke_last_p50, keystroke_last_p95 = measure_keystrokes(
+            buffer, rail, cache, now, Pos(len(buffer.lines) - 1, 0)
+        )
+
     return {
         "lines": count,
         "open_ms": round(open_ms, 1),
@@ -159,6 +244,11 @@ def run(count: int) -> dict[str, object]:
         "compose_p50_ms": round(percentile(samples, 0.50), 3),
         "compose_p95_ms": round(percentile(samples, 0.95), 3),
         "rss_mb": rss_mb(),
+        "_keystroke_p50_ms": keystroke_p50,
+        "_keystroke_p95_ms": keystroke_p95,
+        "_keystroke_last_p50_ms": keystroke_last_p50,
+        "_keystroke_last_p95_ms": keystroke_last_p95,
+        "_cache_ms": cache_ms,
     }
 
 
@@ -180,11 +270,31 @@ def main(argv: list[str] | None = None) -> int:
     except ImportError as exc:  # render lives in noteui; be explicit, not a traceback
         raise SystemExit(f"bench needs helm.noteui: {exc}") from exc
 
+    keystroke_p50 = float(result.pop("_keystroke_p50_ms"))
+    keystroke_p95 = float(result.pop("_keystroke_p95_ms"))
+    keystroke_last_p50 = float(result.pop("_keystroke_last_p50_ms"))
+    keystroke_last_p95 = float(result.pop("_keystroke_last_p95_ms"))
+    cache_ms = float(result.pop("_cache_ms"))
+
+    # The stdout schema is pinned by tests/test_cli_v04.py; the keystroke detail
+    # is a JSON line on stderr with the same names the contract uses.
+    detail = {
+        "keystroke_p50_ms": round(keystroke_p50, 3),
+        "keystroke_p95_ms": round(keystroke_p95, 3),
+        "keystroke_last_p50_ms": round(keystroke_last_p50, 3),
+        "keystroke_last_p95_ms": round(keystroke_last_p95, 3),
+        "cache_ms": round(cache_ms, 1),
+        "keystroke_samples": KEYSTROKE_RUNS - 1,
+        "text_width": text_width(WIDTH),
+        "keystroke_budget_ms": KEYSTROKE_BUDGET_MS,
+    }
+    print(json.dumps(detail), file=sys.stderr)
     print(json.dumps(result, indent=2))
 
     over_compose = float(result["compose_p95_ms"]) >= COMPOSE_BUDGET_MS
     over_open = float(result["open_ms"]) >= OPEN_BUDGET_MS
-    return 1 if over_compose or over_open else 0
+    over_keys = max(keystroke_p95, keystroke_last_p95) >= KEYSTROKE_BUDGET_MS
+    return 1 if over_compose or over_open or over_keys else 0
 
 
 if __name__ == "__main__":

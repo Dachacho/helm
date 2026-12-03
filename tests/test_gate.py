@@ -3,6 +3,12 @@
 Every test here runs a real subprocess or reads the tree, the way the gate in
 ``docs/SPEC.md`` runs. Nothing is mocked, and nothing here takes longer than a
 second or two: the 50,000-line bench is run by hand, not by pytest.
+
+The v0.4.1 gate adds the boundary assertions from the four human reviews: exact
+cell widths (not merely "not wider"), no ESC in a frame, the new ghost and rail
+words, a failed load that is never written, a bad ``add`` path, the release
+version, and a cached 1000-line keystroke budget. The 50k last-line number stays
+in ``scripts/bench_note.py``.
 """
 
 from __future__ import annotations
@@ -10,8 +16,10 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -25,6 +33,26 @@ SIZES = {
     "60x18": (60, 18),
     "80x24": (80, 24),
     "120x40": (120, 40),
+}
+
+#: v0.4.1 copy: the ghost names where the line goes, not what typing does.
+GHOST = "type — it goes on top"
+
+#: The chrome clock is unpadded: `thu 3 dec · 16:49`. The note's own marker is
+#: `## thu 03 dec` and keeps the bytes the user typed.
+HEADER_RE = re.compile(
+    r"^\s*helm\s+(?P<weekday>[a-z]{3}) (?P<day>\d{1,2}) (?P<month>[a-z]{3}) · "
+    r"(?P<clock>\d{2}:\d{2})\s*$"
+)
+MARKER_RE = re.compile(
+    r"^\s*## (?P<weekday>[a-z]{3}) (?P<day>\d{2}) (?P<month>[a-z]{3})(?=\s|$)"
+)
+
+#: Rail rows say `when` in words: `3d late`, `all day`, `9d`.
+RAIL_WORDS = {
+    "60x18": ("3d late", "14:00"),
+    "80x24": ("3d late", "14:00", "all day", "9d"),
+    "120x40": ("OVERDUE", "3d late", "TODAY", "all day", "NEXT", "LATER", "STALE", "9d"),
 }
 
 #: The v0.3 product tree. These files were deleted, not parked.
@@ -156,12 +184,54 @@ def test_preview_is_exact_at_every_reference_size(size: str) -> None:
     lines = result.stdout.splitlines()
     assert len(lines) == height, f"{size} printed {len(lines)} lines"
     for number, line in enumerate(lines, start=1):
-        assert cell_len(line) <= width, f"{size} line {number} is {cell_len(line)} cells"
+        assert cell_len(line) == width, (
+            f"{size} line {number} is {cell_len(line)} cells, not {width}: {line!r}"
+        )
     assert "\x1b" not in result.stdout, "the plain preview must not contain ANSI"
 
     frame = "\n".join(lines)
     assert "helm" in lines[0]
-    assert "type a line" in frame
+    # v0.4.1: the ghost is `type — it goes on top`; the old sentence is gone.
+    assert f"▌ {GHOST}" in frame, f"{size} lost the v0.4.1 ghost line"
+    assert "type a line" not in frame
+
+    # The chrome date is unpadded; the note's own marker keeps its zero pad.
+    header = HEADER_RE.match(lines[0])
+    assert header is not None, f"{size} header does not match: {lines[0]!r}"
+    assert header["day"] == str(int(header["day"])), f"{size} zero-pads the chrome day"
+    marker = next((line for line in lines if MARKER_RE.match(line)), None)
+    assert marker is not None, f"{size} lost the note's day marker"
+    marker_day = MARKER_RE.match(marker)["day"]
+    assert marker_day == f"{int(header['day']):02d}", (
+        f"{size} rewrote the note's marker day: {marker!r} vs {lines[0]!r}"
+    )
+
+    # v0.4.1 rail words: an age in words, an all-day row, a stale age.
+    for word in RAIL_WORDS[size]:
+        assert word in frame, f"{size} lost the v0.4.1 rail word {word!r}"
+    assert "! 3d" not in frame, f"{size} still paints the old `! 3d` badge"
+
+    # One rule under the header and one above the footer, at every size, and no
+    # footer glyph past the rule it sits under.
+    rules = [line for line in lines if "─" in line]
+    assert len(rules) == 2, f"{size} has {len(rules)} rules, not 2"
+    rule_end = max(cell_len(line.rstrip()) for line in rules)
+    footers = lines[-2:] if size == "60x18" else lines[-1:]
+    for footer in footers:
+        assert cell_len(footer.rstrip()) <= rule_end, (
+            f"{size} footer overhangs its rule: {footer!r}"
+        )
+
+    # v0.4.1: at 120 no body cell touches the divider; the gutter is two cells.
+    if size == "120x40":
+        for number, line in enumerate(lines, start=1):
+            if "│" not in line:
+                continue
+            before = line[: line.index("│")]
+            assert before.endswith("  "), (
+                f"{size} line {number} touches the divider: {line!r}"
+            )
+
     for cut in ("NOW", "receipt", "weather", "palette"):
         assert cut not in frame
 
@@ -175,6 +245,27 @@ def test_the_three_sizes_come_from_the_same_note() -> None:
     for size, text in rendered.items():
         assert "apply to one job" in text, f"{size} lost the note body"
         assert "NEXT" in text, f"{size} lost the rail"
+        assert GHOST in text, f"{size} lost the capture ghost"
+        assert "## " in text, f"{size} lost the day marker"
+
+
+def test_an_empty_strip_has_no_label_and_insets_its_message(tmp_path: Path) -> None:
+    """v0.4.1: an empty NEXT strip drops its label and starts at the note's cell."""
+    note = tmp_path / "helm.md"
+    note.write_text("read the attention paper, take notes\n", encoding="utf-8")
+
+    result = run_helm("--preview", "80x24", note=note)
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert len(lines) == 24
+    for line in lines:
+        assert cell_len(line) == 80
+
+    assert "NEXT" not in result.stdout, "an empty strip must not be labelled NEXT"
+    message = "nothing dated · ctrl-d turns a line into a task"
+    row = next((line for line in lines if message in line), None)
+    assert row is not None, result.stdout
+    assert row.startswith("    " + message), f"the message is out of column: {row!r}"
 
 
 # --------------------------------------------------------------------------- dump
@@ -229,6 +320,81 @@ def test_an_unknown_command_is_refused(tmp_path: Path) -> None:
     result = run_helm("receipt", note=tmp_path / "helm.md")
     assert result.returncode == 2
     assert "unknown command" in result.stderr
+
+
+def test_add_on_a_directory_exits_2_with_one_line(tmp_path: Path) -> None:
+    """v0.4.1: a bad note path is a CLI error, not an ``IsADirectoryError``."""
+    directory = tmp_path / "a-directory"
+    directory.mkdir()
+
+    result = run_helm("add", "one line", note=directory)
+    assert result.returncode == 2
+    assert result.stdout == ""
+    errors = [line for line in result.stderr.splitlines() if line.strip()]
+    assert len(errors) == 1, f"expected one stderr line, got {errors!r}"
+    assert "cannot write" in errors[0]
+    assert str(directory) in errors[0]
+    assert "Traceback" not in result.stderr
+    assert directory.is_dir()
+    assert list(directory.iterdir()) == [], "a failed add wrote something"
+
+
+#: The load/save guard, exercised in a fresh interpreter exactly as a shell would.
+UNREADABLE_PROBE = """
+import sys
+from pathlib import Path
+
+from helm.note import Note
+
+note = Note.load(Path(sys.argv[1]))
+print("load_error", note.load_error is not None)
+try:
+    note.save(["clobber the unreadable note"])
+except OSError as exc:
+    print("save_refused", type(exc).__name__)
+else:
+    print("save_refused False")
+"""
+
+
+def test_a_chmod_000_note_is_never_written(tmp_path: Path) -> None:
+    """v0.4.1 P0: an unreadable note is refused, not replaced by an empty one."""
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root can read a chmod 000 file; the guard cannot be reproduced")
+
+    note = tmp_path / "helm.md"
+    note.write_text("## thu 03 dec\n- [ ] keep this line\n", encoding="utf-8")
+    before = note.read_bytes()
+    note.chmod(0o000)
+    try:
+        probe = subprocess.run(
+            [sys.executable, "-c", UNREADABLE_PROBE, str(note)],
+            cwd=str(ROOT),
+            env=cli_env(note),
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        assert probe.returncode == 0, probe.stderr
+        assert probe.stdout.splitlines() == ["load_error True", "save_refused OSError"]
+
+        added = run_helm("add", "clobber the unreadable note", note=note)
+        assert added.returncode == 2
+        assert added.stdout == ""
+        assert "Traceback" not in added.stderr
+        assert len([line for line in added.stderr.splitlines() if line.strip()]) == 1
+        assert "cannot write" in added.stderr
+    finally:
+        note.chmod(0o600)
+
+    assert note.read_bytes() == before, "an unreadable note was replaced"
+
+
+def test_version_is_the_v041_release(tmp_path: Path) -> None:
+    result = run_helm("--version", note=tmp_path / "helm.md")
+    assert result.returncode == 0
+    assert result.stdout.strip() == "helm 0.4.1"
 
 
 # --------------------------------------------------------------------------- tree
@@ -355,3 +521,69 @@ def test_the_small_bench_runs_and_reports_every_phase(tmp_path: Path) -> None:
     for key in ("open_ms", "rail_ms", "compose_p95_ms"):
         assert key in payload, f"the bench does not report {key}"
     assert payload["compose_p95_ms"] < 3.0
+
+    # The keystroke numbers ride beside the pinned stdout schema, one JSON line
+    # on stderr: the 50k last-line budget is the one that decides the release.
+    report = json.loads(result.stderr.strip().splitlines()[-1])
+    for key in ("keystroke_p95_ms", "keystroke_last_p95_ms"):
+        assert key in report, f"the bench does not report {key}"
+        assert report[key] < 16.7, f"{key} is {report[key]} ms"
+
+
+def test_a_thousand_line_note_types_under_the_keystroke_budget() -> None:
+    """The small, fast version of the 50k bench: no scan, in-process, p95 only."""
+    from datetime import datetime as clock
+
+    from helm.note import today_marker
+    from helm.notebuf import Buffer, Pos
+    from helm.noterail import build_rail
+    from helm.noteui import GUTTER, PAD, RenderCache, render_frame
+
+    width, height = SIZES["80x24"]
+    now = clock.now().replace(second=0, microsecond=0)
+    lines = [today_marker(now), ""] + [
+        f"line {index:04d} of a thousand-line note, the rail is a projection"
+        for index in range(1000)
+    ]
+    buffer = Buffer.from_lines(lines, Pos(1, 0))
+    rail = build_rail(buffer.lines, now)
+    text_width = width - 2 * PAD - GUTTER
+    cache = RenderCache.build(buffer.lines, now, text_width)
+    assert cache.fits(buffer.lines, text_width)
+
+    for label, cursor in (
+        ("line 1", Pos(1, 0)),
+        ("last line", Pos(len(buffer.lines) - 1, 0)),
+    ):
+        render_frame(
+            buffer.lines,
+            cursor,
+            None,
+            rail,
+            now,
+            width,
+            height,
+            cache=cache,
+            show_caret=True,
+        )
+        samples: list[float] = []
+        for _ in range(40):
+            started = time.perf_counter_ns()
+            frame = render_frame(
+                buffer.lines,
+                cursor,
+                None,
+                rail,
+                now,
+                width,
+                height,
+                cache=cache,
+                show_caret=True,
+            )
+            samples.append((time.perf_counter_ns() - started) / 1_000_000)
+        samples.sort()
+        p95 = samples[int(len(samples) * 0.95) - 1]
+        assert len(frame.lines) == height
+        for line in frame.lines:
+            assert cell_len(line.plain) == width
+        assert p95 < 16.7, f"{label}: p95 {p95:.2f} ms"
