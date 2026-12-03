@@ -106,16 +106,15 @@ async def test_a_chmod_000_note_is_read_only_and_unchanged(tmp_path: Path) -> No
             await pilot.press("x")
             await pilot.press("ctrl+s")
             await pilot.pause()
-            assert path.read_bytes() == before
             frame = app.painted()
             assert "note unavailable" in frame
             assert GHOST not in frame
             assert "▌" not in frame
             await pilot.press("ctrl+q")
             await pilot.pause()
-        assert path.read_bytes() == before
     finally:
         path.chmod(0o600)
+    assert path.read_bytes() == before
 
 
 def test_note_load_records_the_error_instead_of_inventing_content(tmp_path: Path) -> None:
@@ -409,8 +408,13 @@ def test_search_narrows_the_wide_rail_to_the_hits() -> None:
         search_open=True,
     )
     text = plain(frame)
-    assert "dentist" in text
-    assert "pay rent" not in text
+    # The body still shows the non-match (dimmed in place); the rail is the
+    # projection that narrows to the hit.
+    assert "pay rent" in text
+    panel_start = 2 + (120 - 4 - 37)
+    panel = "\n".join(line.plain[panel_start:] for line in frame.lines[3:38])
+    assert "dentist" in panel
+    assert "pay rent" not in panel
 
 
 # ---------------------------------------------------------------------------
