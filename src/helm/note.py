@@ -561,23 +561,57 @@ def search_lines(lines: Sequence[str], query: str) -> list[int]:
 # ---------------------------------------------------------------------------
 
 
+def _is_broken_link(path: Path) -> bool:
+    """True for a symlink whose target does not exist (a link cannot be a note)."""
+    try:
+        return path.is_symlink() and not path.exists()
+    except OSError:
+        return False
+
+
+def _one_line(text: str) -> str:
+    """The first non-empty line of ``text``, so a reason can never grow rows."""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped:
+            return stripped
+    return "unknown error"
+
+
+def _load_error(error: OSError, path: Path) -> str:
+    """One human line for a failed read: the reason, never a traceback."""
+    if _is_broken_link(path):
+        return "broken symlink"
+    return _one_line(error.strerror or str(error) or type(error).__name__)
+
+
 @dataclass
 class Note:
-    """``helm.md``: UTF-8, LF on disk, missing files read as empty."""
+    """``helm.md``: UTF-8, LF on disk, missing files read as empty.
+
+    ``load_error`` is the one-line reason a load failed and is ``None`` when the
+    load was honest. A note carrying one is never written: an unreadable file
+    must not be replaced by the empty buffer a failed read leaves behind.
+    """
 
     path: Path
     _lines: list[str] = field(default_factory=list, repr=False)
+    load_error: str | None = None
 
     def __post_init__(self) -> None:
         self.path = Path(self.path)
 
     @classmethod
     def load(cls, path: Path) -> Note:
+        """Read the note; a missing file is a new note, a bad one is an error."""
         target = Path(path)
         try:
             data = target.read_bytes()
-        except OSError:
-            return cls(path=target, _lines=[])
+        except OSError as error:
+            if isinstance(error, FileNotFoundError) and not _is_broken_link(target):
+                # No file yet: that is a new note, not a failed load.
+                return cls(path=target, _lines=[])
+            return cls(path=target, _lines=[], load_error=_load_error(error, target))
         # A note with one bad byte still opens; the byte becomes U+FFFD rather
         # than taking the whole file down.
         text = data.decode("utf-8", errors="replace")
@@ -590,8 +624,11 @@ class Note:
         """Write atomically: a temp file in the same directory, then rename.
 
         The old note is either fully replaced or untouched. No CRLF and no
-        stray temporary file is left behind.
+        stray temporary file is left behind. A note that failed to load is
+        refused before a byte is written: the other writer's bytes survive.
         """
+        if self.load_error is not None:
+            raise OSError(f"note unavailable · {self.path} · {self.load_error}")
         body = list(lines)
         parent = self.path.parent
         parent.mkdir(parents=True, exist_ok=True)
