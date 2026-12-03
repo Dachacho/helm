@@ -338,9 +338,10 @@ def test_caret_column_is_cells_not_code_points():
 
 def test_caret_on_a_soft_wrapped_row():
     lines = ["## thu 03 dec", "", "word " * 40]
-    # text_width is 54 at 60 columns; column 60 is six cells into row two.
+    # text_width is 54 at 60 columns. v0.5 wraps prose at the space, so row two
+    # starts at column 50 and code point 60 is ten cells into it.
     result = frame(60, 18, lines=lines, cursor=Pos(2, 60), show_caret=True)
-    assert result.caret == (6, 10)
+    assert result.caret == (6, 14)
 
 
 def test_cursor_gutter_marks_only_the_current_line():

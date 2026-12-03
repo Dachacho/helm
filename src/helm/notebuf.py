@@ -5,7 +5,8 @@ printable key inserts at that caret — there is no mode to enter and none to
 leave. Positions are code points (``Pos``), never bytes and never cells, so
 emoji and CJK move the caret one character at a time. Display width is the
 wrapping helpers' problem: they measure with ``rich.cells.cell_len``, count a
-wide glyph as two cells, and never split a grapheme cluster.
+wide glyph as two cells, never split a grapheme cluster, and break prose at a
+space rather than inside a word.
 
 Everything here is pure with respect to the filesystem, the clock and the
 screen. The only writer of a real note file is ``note.Note``; this module just
@@ -34,6 +35,7 @@ __all__ = [
     "Buffer",
     "Pos",
     "pos_to_visual",
+    "row_count",
     "scroll_for",
     "visual_rows",
     "visual_to_pos",
@@ -143,40 +145,106 @@ def _clamp_pos(lines: Sequence[str], pos: Pos) -> Pos:
 def wrap_line(text: str, width: int) -> list[tuple[int, int]]:
     """Split ``text`` into ``(start, end)`` code-point spans, one per row.
 
+    Prose breaks at a space, not inside a word: a row fills greedily up to
+    ``width`` cells and then ends at the last space in it, so that space is the
+    row's final character (it paints as one blank cell at the edge) and the next
+    row starts on the next word. The only word ever split is one wider than the
+    whole column, which is hard-split at the width. A run of spaces that lands
+    at a row edge keeps its own row: the spans tile the line, so no whitespace
+    is dropped and no row is a cell wider than the column.
+
     ``width`` is in terminal cells; a CJK character or an emoji counts as two.
     A cluster wider than ``width`` still gets a row of its own rather than an
     infinite loop, and a non-positive width behaves like one cell. The spans
     always tile the line: the first starts at 0, every end is the next start,
     and the last ends at ``len(text)``. An empty line is one empty span.
 
-    ASCII is one cell per character and one character per cluster, so it is
-    sliced arithmetically: the common case must not pay for a grapheme scan on
-    every visible wrapped row of a 50,000-line note.
+    ASCII is one cell per character and one character per cluster, so it takes
+    a bounded backward search per row instead of a grapheme walk: the common
+    case must not pay for a cluster scan on every visible row of a 50,000-line
+    note. Both paths return the same spans.
     """
     if not text:
         return [(0, 0)]
     width = max(1, width)
     if text.isascii():
-        return [
-            (start, min(start + width, len(text)))
-            for start in range(0, len(text), width)
-        ]
+        return _wrap_ascii(text, width)
+    return _wrap_clusters(text, width)
+
+
+def row_count(text: str, width: int) -> int:
+    """How many visual rows ``text`` occupies at ``width`` cells.
+
+    Exactly ``len(wrap_line(text, width))`` — one wrap rule, so the renderer's
+    row arithmetic and the caret's row can never disagree. An empty line is one
+    row.
+    """
+    return len(wrap_line(text, width))
+
+
+def _wrap_ascii(text: str, width: int) -> list[tuple[int, int]]:
+    """Word wrap for text where one character is one cell and one cluster.
+
+    Each row is one bounded search backwards for a space and one slice, so the
+    pass is linear in the line and never rescans what it already crossed.
+    """
     spans: list[tuple[int, int]] = []
-    start = 0
-    cells = 0
-    index = 0
     length = len(text)
-    while index < length:
-        end = _cluster_end(text, index)
-        size = cell_len(text[index:end])
-        if cells + size > width and index > start:
+    start = 0
+    while start < length:
+        limit = start + width
+        if limit >= length:
+            spans.append((start, length))
+            break
+        space = text.rfind(" ", start, limit)
+        if space >= start:
+            # The space ends this row; the next row starts on the next word.
+            spans.append((start, space + 1))
+            start = space + 1
+        else:
+            # No space to break on: a word wider than the column is split.
+            spans.append((start, limit))
+            start = limit
+    return spans
+
+
+def _wrap_clusters(text: str, width: int) -> list[tuple[int, int]]:
+    """Word wrap for text that may contain wide glyphs or clusters.
+
+    Every cluster is measured once, so the pass is linear in the line: the
+    backward search for the last space is the walk just made, remembered as
+    ``last_space``, not a second scan.
+    """
+    spans: list[tuple[int, int]] = []
+    length = len(text)
+    start = 0
+    while start < length:
+        index = start
+        cells = 0
+        last_space = -1
+        while index < length:
+            end = _cluster_end(text, index)
+            size = cell_len(text[index:end])
+            if cells + size > width and index > start:
+                break
+            cells += size
+            if text[index] == " ":
+                last_space = end
+            index = end
+        if index >= length:
+            spans.append((start, length))
+            break
+        if last_space > start:
+            spans.append((start, last_space))
+            start = last_space
+        elif index > start:
             spans.append((start, index))
             start = index
-            cells = 0
-            continue
-        cells += size
-        index = end
-    spans.append((start, length))
+        else:
+            # One cluster wider than the whole column: give it its own row.
+            end = _cluster_end(text, start)
+            spans.append((start, end))
+            start = end
     return spans
 
 
