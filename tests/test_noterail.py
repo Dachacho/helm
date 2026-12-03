@@ -59,7 +59,7 @@ def test_overdue_oldest_first_with_age():
     assert [s.label for s in rail.sections] == ["OVERDUE"]
     rows = rows_of(rail, "overdue")
     assert [row.title for row in rows] == ["pay rent", "renew passport", "dentist"]
-    assert [row.when for row in rows] == ["! 5d", "! 3d", "! 1d"]
+    assert [row.when for row in rows] == ["5d late", "3d late", "1d late"]
     assert [row.age_days for row in rows] == [5, 3, 1]
     assert all(row.section == "overdue" and row.overdue for row in rows)
     assert [row.line for row in rows] == [3, 4, 5]
@@ -78,7 +78,7 @@ def test_today_timed_rows_come_before_all_day():
 
     rows = rows_of(rail, "today")
     assert [row.title for row in rows] == ["standup", "dentist", "write the brief"]
-    assert [row.when for row in rows] == ["10:00", "14:00", "·"]
+    assert [row.when for row in rows] == ["10:00", "14:00", "all day"]
     assert [row.all_day for row in rows] == [False, False, True]
     assert [row.age_days for row in rows] == [0, 0, 0]
     assert all(row.due is not None and row.due.date() == NOW.date() for row in rows)
@@ -133,7 +133,7 @@ def test_stale_boundary_is_older_than_seven_days_and_oldest_first():
     assert [s.label for s in rail.sections] == ["STALE"]
     rows = rows_of(rail, "stale")
     assert [row.title for row in rows] == ["ten days", "nine days", "eight days"]
-    assert [row.when for row in rows] == ["· 10d", "· 9d", "· 8d"]
+    assert [row.when for row in rows] == ["10d", "9d", "8d"]
     assert [row.age_days for row in rows] == [10, 9, 8]
     assert [row.line for row in rows] == [10, 8, 6]
     assert all(row.due is None and not row.overdue for row in rows)
@@ -188,7 +188,7 @@ def test_repeating_done_long_ago_returns_as_overdue_not_done():
 
     rows = rows_of(rail, "overdue")
     assert [row.title for row in rows] == ["water plants"]
-    assert rows[0].when == "! 16d"
+    assert rows[0].when == "16d late"
     assert rows[0].repeating is True
     assert rows[0].overdue is True
 
@@ -300,3 +300,31 @@ def test_empty_rail_default_has_no_message_and_rows_suppress_it():
     rail = build_rail(["## thu 03 dec", "- [ ] dentist today 14:00"], NOW)
     assert not rail.is_empty()
     assert rail.message == ""
+
+
+def test_when_is_words_that_fit_the_column():
+    """`when` is a short phrase: no `!`, no `·`, and inside the 10-cell column."""
+    from rich.cells import cell_len
+
+    from helm.noteui import WHEN_COLUMN
+
+    rail = build_rail(
+        [
+            "## thu 03 dec",
+            "- [ ] all day thing",
+            "- [ ] dentist today 14:00",
+            "## mon 23 nov",
+            "- [ ] overdue 2026-11-20",
+            "- [ ] stale undated",
+            "- [ ] next 2026-12-07",
+            "- [ ] later 2027-03-01",
+        ],
+        NOW,
+    )
+
+    whens = [row.when for row in rail.rows]
+    assert whens, "the note should project at least one row"
+    for when in whens:
+        assert "·" not in when, f"the middot belongs to the note body, not {when!r}"
+        assert "!" not in when, f"overdue is words now, not {when!r}"
+        assert cell_len(when) <= WHEN_COLUMN, f"{when!r} overflows the when column"

@@ -142,7 +142,9 @@ Order: **overdue** (oldest first) → **today** (timed before all-day) →
 that) → **stale** (undated open lines under a marker older than 7 days, oldest
 first).
 
-- Overdue is a muted `!` and an age, never a red badge.
+- Overdue is a muted age in words (`3d late`), never a red badge and never
+  punctuation the reader has to decode. Rail `when` is words throughout:
+  `14:00`, `fri 10:00`, `12 dec`, `jan`, `all day`, `3d late`, `9d`.
 - Rows are pointers to lines, not copies. `ctrl-n` walks them and puts the
   cursor on the line. The rail itself never takes focus.
 - No counts, no badges, no scores, no "23 more". A section that has nothing is
@@ -270,8 +272,8 @@ reference size: one screen, one column, the note obviously first.
 
 At 120×40 the rail becomes a 36-column right margin with labelled sections, and
 the note gets 35 lines. The divider is one faint `│`, not a border. The rail is
-still a projection: rows are dim metadata, titles are body, overdue keeps its
-muted `!`, and the accent appears only on the cursor bar and times.
+still a projection: rows are dim metadata, titles muted, overdue keeps its
+muted age, and the accent appears only on the cursor bar and today's time.
 
 These frames were built by adapting the nine explored in `01-visual.md`, not by
 copying them. Two things in that exploration are rejected here: the counts
@@ -285,12 +287,11 @@ recommendation in `01`; the details are the brief's.
 | Token | Hex | Use |
 |---|---|---|
 | `bg` | `#0B0C0E` | the paper |
-| `panel` | `#16181D` | the rail band only, never a box |
 | `text` | `#E9E7E0` | note lines, titles |
 | `muted` | `#9AA0AA` | times, dates, section labels |
-| `faint` | `#555B66` | rules, `│`, done text, tags |
+| `faint` | `#555B66` | rules, `│`, brackets, tags |
 | `accent` | `#E5B567` | cursor bar, times, the one warm thing |
-| `danger` | `#E06C75` | the error line only; overdue is a muted `!` plus an age |
+| `danger` | `#E06C75` | the error line only; overdue is a muted age |
 
 `success` is dropped from v0.3. Finishing is a `✓` glyph, a strike and a dim,
 not a green reward; a second status colour made done look like a score. The
@@ -299,17 +300,21 @@ rules than v0.3.
 
 ### Anatomy
 
-- **Header.** `helm` bold left; `thu 03 dec · 09:41` muted right. One faint rule.
+- **Header.** `helm` bold left; `thu 3 dec · 09:41` muted right (the
+  chrome date is unpadded; the note's `## thu 03 dec` is not). One faint
+  rule.
 - **Sticky marker.** The day of the section at the top of the viewport, plus
   `ctrl-t today` on the right. It never scrolls, so a 4,000-line note always
   says when you are.
 - **Note.** One column of text with a one-cell cursor gutter (`▌` accent on the
   current line). Checkbox brackets are faint, titles body, dates muted, tags
-  faint, done lines struck and dim. No line numbers, no fold markers.
+  faint, done lines struck and dim, stale lines muted — never below 4.5:1
+  against the paper. No line numbers, no fold markers.
 - **Rail.** `OVERDUE` / `TODAY` / `NEXT` / `LATER` / `STALE` in uppercase muted; rows
   are `when  title` with the time in accent. Below 108 terminal columns it is a
   two- or three-row `NEXT` strip instead of a panel.
-- **Footer.** Keys in accent bold, labels muted. At 60 the footer is two lines:
+- **Footer.** Keys in bold body, labels muted. The accent belongs to the
+  cursor and today's time. At 60 the footer is two lines:
   `ctrl-d done  ctrl-f find  ctrl-r rescue` and `ctrl-n next  ctrl-/ keys
   ctrl-q quit`. At 80 the same six keys fit on one line. At 120, add `ctrl-t
   today  ctrl-z undo`. The sticky marker carries `ctrl-t today` at every size.
