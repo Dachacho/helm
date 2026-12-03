@@ -11,6 +11,11 @@ before all-day) -> next (the coming 14 days, soonest first) -> later -> stale
 Only lines that can ask something of the reader enter the rail: open tasks and
 dated reminders. Prose dims in place when it grows old (``stale_age``) but is
 not a rail row; a plain bullet is prose until ``ctrl-d`` promotes it.
+
+``when`` is words, never punctuation: ``14:00``, ``fri 10:00``, ``12 dec``,
+``jan``, ``all day``, ``3d late``, ``9d``. The middot belongs to the note body,
+where it separates a line from its tag or its age; a rail row has no room for a
+sentence and no need for one.
 """
 
 from __future__ import annotations
@@ -45,7 +50,7 @@ class RailRow:
     section: str  # overdue | today | next | later | stale
     line: int
     title: str
-    when: str  # "14:00" | "fri 10:00" | "12 dec" | "jan" | "· 9d"
+    when: str  # "14:00" | "fri 10:00" | "12 dec" | "jan" | "all day" | "9d" | "3d late"
     due: datetime | None
     all_day: bool
     age_days: int
@@ -148,10 +153,10 @@ def build_rail(lines: Sequence[str], now: datetime) -> Rail:
         if delta < 0:
             age = -delta
             buckets["overdue"].append(
-                _row("overdue", index, info, f"! {age}d", due, info.all_day, age, True)
+                _row("overdue", index, info, f"{age}d late", due, info.all_day, age, True)
             )
         elif delta == 0:
-            when = "·" if info.all_day else due.strftime("%H:%M")
+            when = "all day" if info.all_day else due.strftime("%H:%M")
             buckets["today"].append(_row("today", index, info, when, due, info.all_day, 0, False))
         elif delta <= _NEXT_DAYS:
             when = _future_when(due, info.all_day, today)
@@ -266,7 +271,7 @@ def _stale_row(
     age = cache[marker]
     if age is None:
         return None
-    return _row("stale", index, info, f"· {age}d", None, False, age, False)
+    return _row("stale", index, info, f"{age}d", None, False, age, False)
 
 
 def _future_when(due: datetime, all_day: bool, today: date) -> str:
