@@ -23,6 +23,7 @@ __all__ = [
     "humanize_minutes",
     "pad_right",
     "plural",
+    "sanitize_text",
     "strip_ansi",
     "truncate",
 ]
@@ -48,6 +49,35 @@ def strip_ansi(text: str) -> str:
     if not text:
         return ""
     return _ANSI_RE.sub("", text)
+
+
+# C0 controls except tab (``\x09``) and newline (``\x0a``), plus DEL and the C1
+# block. A note is data, not a terminal stream: an ESC or a BEL that survives a
+# load, a paste or a save can wipe the screen from inside a line.
+_CONTROL_RE: re.Pattern[str] = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def sanitize_text(text: str, *, keep_newlines: bool = True) -> str:
+    """Drop C0/C1 controls, expand tabs to two spaces, keep joiners.
+
+    The removed bytes are ``\\x00-\\x08``, ``\\x0b-\\x1f`` and
+    ``\\x7f-\\x9f``. The tab becomes the two spaces the ``tab`` key types.
+    Everything else is preserved: U+200B/U+200C/U+200D/U+200E, U+2028/U+2029,
+    combining marks and emoji ZWJ sequences are text, not control.
+
+    ``keep_newlines`` defaults to True for a buffer or a paste; pass ``False``
+    for one note line, where a newline would silently become a second line.
+    """
+    if not text:
+        return ""
+    # A plain printable line is the common case on load and on save; one C-level
+    # scan keeps a 50k-line note's open cost where it was.
+    if text.isprintable():
+        return text
+    cleaned = _CONTROL_RE.sub("", text)
+    if not keep_newlines:
+        cleaned = cleaned.replace("\n", "")
+    return cleaned.replace("\t", "  ")
 
 
 def cell_width(text: str) -> int:

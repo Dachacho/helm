@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -42,6 +43,7 @@ from .editor.parse import (
     parse_quick_add,
     parse_weekday,
 )
+from .textutil import sanitize_text
 
 MARKER_PREFIX = "## "
 ARCHIVE_MARKER = "## archive"
@@ -561,27 +563,118 @@ def search_lines(lines: Sequence[str], query: str) -> list[int]:
 # ---------------------------------------------------------------------------
 
 
+class NoteChangedOnDisk(OSError):
+    """The file changed since load/last save; the save must not clobber it."""
+
+
+def _stamp(info: os.stat_result) -> tuple[int, int]:
+    """The identity of a file version: its mtime in ns plus its size."""
+    return (info.st_mtime_ns, info.st_size)
+
+
+def _stamp_of(path: Path) -> tuple[int, int] | None:
+    """``(st_mtime_ns, st_size)`` of a regular file, ``None`` when there is none."""
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return _stamp(info)
+
+
+def _is_broken_link(path: Path) -> bool:
+    """True for a symlink whose target does not exist (a link cannot be a note)."""
+    try:
+        return path.is_symlink() and not path.exists()
+    except OSError:
+        return False
+
+
+def _one_line(text: str) -> str:
+    """The first non-empty line of ``text``, so a reason can never grow rows."""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped:
+            return stripped
+    return "unknown error"
+
+
+def _load_error(error: OSError, path: Path) -> str:
+    """One human line for a failed read: the reason, never a traceback."""
+    if _is_broken_link(path):
+        return "broken symlink"
+    return _one_line(error.strerror or str(error) or type(error).__name__)
+
+
+def _not_regular(info: os.stat_result) -> str:
+    """The reason a path that exists is still not a note."""
+    if stat.S_ISDIR(info.st_mode):
+        return "is a directory"
+    return "not a regular file"
+
+
+def _split_lines(text: str) -> list[str]:
+    """Normalise CRLF/CR, split on LF only, sanitise every line.
+
+    ``str.splitlines`` also breaks on U+2028/U+2029 and the C1 separators, so a
+    line that legitimately holds one would come back as two lines and the whole
+    note would be rewritten on the next save. A single trailing newline is the
+    file ending, not an empty last line.
+    """
+    body = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if body and body[-1] == "":
+        body.pop()
+    return [sanitize_text(line, keep_newlines=False) for line in body]
+
+
 @dataclass
 class Note:
-    """``helm.md``: UTF-8, LF on disk, missing files read as empty."""
+    """``helm.md``: UTF-8, LF on disk, missing files read as empty.
+
+    ``load_error`` is the one-line reason a load failed and is ``None`` when the
+    load was honest. A note carrying one is never written: an unreadable file
+    must not be replaced by the empty buffer a failed read leaves behind.
+    ``stamp`` is the ``(st_mtime_ns, st_size)`` this object last saw, so a
+    whole-file save can tell "the same file" from "someone else wrote it".
+    """
 
     path: Path
     _lines: list[str] = field(default_factory=list, repr=False)
+    load_error: str | None = None
+    stamp: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         self.path = Path(self.path)
+        if self.stamp is None:
+            # A note built without a load still remembers the file it was built
+            # beside: a file that appears later is a change, a new file is not.
+            self.stamp = _stamp_of(self.path)
 
     @classmethod
     def load(cls, path: Path) -> Note:
+        """Read the note; a missing file is a new note, a bad one is an error."""
         target = Path(path)
         try:
+            info = target.stat()
+        except OSError as error:
+            if isinstance(error, FileNotFoundError) and not _is_broken_link(target):
+                # No file yet: that is a new note, not a failed load.
+                return cls(path=target, _lines=[], stamp=None)
+            return cls(path=target, _lines=[], load_error=_load_error(error, target))
+        if not stat.S_ISREG(info.st_mode):
+            # A directory, a FIFO, a socket or a device is never a note. Stat is
+            # the only call made, so a FIFO with no writer cannot block forever.
+            return cls(path=target, _lines=[], load_error=_not_regular(info))
+        try:
             data = target.read_bytes()
-        except OSError:
-            return cls(path=target, _lines=[])
+        except OSError as error:
+            return cls(path=target, _lines=[], load_error=_load_error(error, target))
         # A note with one bad byte still opens; the byte becomes U+FFFD rather
-        # than taking the whole file down.
-        text = data.decode("utf-8", errors="replace")
-        return cls(path=target, _lines=text.splitlines())
+        # than taking the whole file down. ``utf-8-sig`` drops the one leading
+        # BOM a Windows editor writes, so ``## thu 03 dec`` is still a marker.
+        text = data.decode("utf-8-sig", errors="replace")
+        return cls(path=target, _lines=_split_lines(text), stamp=_stamp(info))
 
     def lines(self) -> list[str]:
         return list(self._lines)
@@ -590,9 +683,18 @@ class Note:
         """Write atomically: a temp file in the same directory, then rename.
 
         The old note is either fully replaced or untouched. No CRLF and no
-        stray temporary file is left behind.
+        stray temporary file is left behind. A note that failed to load, or a
+        file that changed since this object last saw it, is refused before a
+        byte is written: the other writer's bytes survive and the caller decides
+        what to do.
         """
-        body = list(lines)
+        if self.load_error is not None:
+            raise OSError(f"note unavailable · {self.path} · {self.load_error}")
+        if _stamp_of(self.path) != self.stamp:
+            raise NoteChangedOnDisk(
+                f"note changed on disk · {self.path} · reload before saving",
+            )
+        body = [sanitize_text(line, keep_newlines=False) for line in lines]
         parent = self.path.parent
         parent.mkdir(parents=True, exist_ok=True)
         text = "\n".join(body)
@@ -622,3 +724,4 @@ class Note:
                 pass
             raise
         self._lines = body
+        self.stamp = _stamp_of(self.path)
