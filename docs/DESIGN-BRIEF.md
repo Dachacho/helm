@@ -228,7 +228,7 @@ reference size: one screen, one column, the note obviously first.
 ### 120×40
 
 ```text
-  helm                                                                                               thu 3 dec · 16:49
+  helm                                                                                               thu 3 dec · 17:25
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
                                                                                                           ctrl-t today
     ## thu 03 dec                                                                │  OVERDUE
@@ -267,7 +267,7 @@ reference size: one screen, one column, the note obviously first.
                                                                                  │
                                                                                  │
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  ctrl-d done  ctrl-f find  ctrl-r rescue  ctrl-t today  ctrl-n next  ctrl-z undo  ctrl-/ keys  ctrl-q quit
+  ctrl-d done  ctrl-f find  ctrl-r rescue  ctrl-g archive  ctrl-n next  ctrl-z undo  ctrl-/ keys  ctrl-q quit
 ```
 
 At 120×40 the rail becomes a 36-column right margin with labelled sections, and

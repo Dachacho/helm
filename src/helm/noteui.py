@@ -661,7 +661,7 @@ _FOOT_FULL: tuple[tuple[str, str], ...] = (
     ("ctrl-d", "done"),
     ("ctrl-f", "find"),
     ("ctrl-r", "rescue"),
-    ("ctrl-t", "today"),
+    ("ctrl-g", "archive"),
     ("ctrl-n", "next"),
     ("ctrl-z", "undo"),
     ("ctrl-/", "keys"),

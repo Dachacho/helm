@@ -670,20 +670,23 @@ def test_footer_at_80_is_one_line_without_today_and_undo():
     assert "─" not in footer
 
 
-def test_footer_at_120_adds_today_and_undo():
+def test_footer_at_120_adds_archive_and_undo():
     rows = plain_rows(frame(120, 40))
     footer = rows[-1]
     for key in (
         "ctrl-d done",
         "ctrl-f find",
         "ctrl-r rescue",
-        "ctrl-t today",
+        "ctrl-g archive",
         "ctrl-n next",
         "ctrl-z undo",
         "ctrl-/ keys",
         "ctrl-q quit",
     ):
         assert key in footer
+    # The sticky marker already carries `ctrl-t today`; the footer spends the
+    # slot on the terminal-proof archive chord instead.
+    assert "ctrl-t today" not in footer
 
 
 def test_the_80_footer_never_overhangs_the_rule():
