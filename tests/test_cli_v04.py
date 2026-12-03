@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from helm.note import parse_marker, today_marker
+from helm.note import Note, parse_marker, today_marker
 from helm.textutil import cell_width
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,6 +39,17 @@ HAS_RENDER = importlib.util.find_spec("helm.noteui") is not None
 needs_render = pytest.mark.skipif(
     not HAS_RENDER,
     reason="helm.noteui has not landed in this worktree yet",
+)
+
+# ``Note`` gained ``load_error`` in v0.4.1 (data stream, same release). The CLI
+# refuses to write a note it could not read; until that field exists the guard
+# cannot be reproduced here, so the test reports itself rather than passing on a
+# different code path.
+HAS_LOAD_ERROR = hasattr(Note, "load_error")
+
+needs_load_error = pytest.mark.skipif(
+    not HAS_LOAD_ERROR,
+    reason="helm.note does not record load_error yet (data stream, same release)",
 )
 
 
@@ -207,6 +218,69 @@ def test_add_rejects_an_empty_line(tmp_path: Path) -> None:
     assert result.returncode == 2
     assert result.stdout == ""
     assert "nothing to add" in result.stderr
+    assert not note.exists()
+
+
+def assert_cli_failure(result: subprocess.CompletedProcess[str]) -> None:
+    """The failure shape the contract names: exit 2, one line, nothing else."""
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "Traceback" not in result.stderr
+    assert "cannot write" in result.stderr
+    assert len([line for line in result.stderr.splitlines() if line.strip()]) == 1
+
+
+def test_add_on_a_directory_fails_like_a_cli(tmp_path: Path) -> None:
+    directory = tmp_path / "a-directory"
+    directory.mkdir()
+    result = run_cli("add", "one line", note=directory)
+    assert_cli_failure(result)
+    assert str(directory) in result.stderr
+    # nothing was written: no temp file, no note, still a directory
+    assert directory.is_dir()
+    assert list(directory.iterdir()) == []
+
+
+@needs_load_error
+def test_add_on_an_unreadable_note_fails_and_leaves_the_bytes(tmp_path: Path) -> None:
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root can read a chmod 000 file; the guard cannot be reproduced")
+    note = tmp_path / "helm.md"
+    note.write_text("## thu 03 dec\n- [ ] keep this line\n", encoding="utf-8")
+    before = note.read_bytes()
+    note.chmod(0o000)
+    try:
+        result = run_cli("add", "clobber the unreadable note", note=note)
+        assert_cli_failure(result)
+        # the unreadable note is never replaced by an empty one
+        assert note.read_bytes() == before
+    finally:
+        note.chmod(0o600)
+
+
+def test_add_keeps_the_newest_line_under_the_marker(tmp_path: Path) -> None:
+    """A clean write is still quiet on stderr and first under today's marker."""
+    note = tmp_path / "helm.md"
+    result = run_cli("add", "newest line first", note=note)
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert result.stdout.splitlines() == [f"added · {note}"]
+
+    lines = note.read_text(encoding="utf-8").splitlines()
+    assert lines[0].startswith("## ")
+    assert lines[1] == "newest line first"
+
+
+# ---------------------------------------------------------------------------
+# version
+# ---------------------------------------------------------------------------
+
+
+def test_version_is_the_v041_release(tmp_path: Path) -> None:
+    note = tmp_path / "helm.md"
+    result = run_cli("--version", note=note)
+    assert result.returncode == 0
+    assert result.stdout.strip() == "helm 0.4.1"
     assert not note.exists()
 
 
