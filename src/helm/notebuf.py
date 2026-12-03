@@ -329,22 +329,35 @@ def visual_to_pos(lines: Sequence[str], width: int, row: int, col: int) -> Pos:
     return _pos_in_span(lines[line], line, start, end, max(0, col))
 
 
-def scroll_for(cursor_row: int, scroll: int, height: int) -> int:
+def scroll_for(cursor_row: int, scroll: int, height: int, margin: int = 0) -> int:
     """The smallest change to ``scroll`` that keeps ``cursor_row`` visible.
 
-    ``scroll`` is the first visible row, ``height`` the viewport in rows. A row
-    already inside the window leaves the scroll untouched; a row above it puts
-    the caret on the top edge, a row below puts it on the bottom edge. Never
-    negative, never a centre jump.
+    ``scroll`` is the first visible row, ``height`` the viewport in rows, and
+    ``margin`` the rows of context kept between the caret and the window edge
+    when it would otherwise sit on it. A caret already inside the margin band
+    leaves the scroll untouched; one above it puts the caret ``margin`` rows
+    below the top edge, one below puts it ``margin`` rows above the bottom edge.
+    Never negative, never a centre jump, and ``margin=0`` is the v0.4 edge rule.
+
+    The margin cannot exceed half the window — two margins and the caret have to
+    fit — so a tiny viewport degrades to a smaller margin instead of demanding
+    the impossible. This function cannot know where the note ends; the caller
+    clamps the result to ``0 <= scroll <= rows - height``, which is how the
+    margin collapses at the last line rather than scrolling past the paper.
     """
     scroll = max(0, scroll)
     cursor_row = max(cursor_row, 0)
     if height <= 0:
         return cursor_row
-    if cursor_row < scroll:
-        return cursor_row
-    if cursor_row >= scroll + height:
-        return cursor_row - height + 1
+    margin = max(0, min(margin, (height - 1) // 2))
+    # The smallest scroll that keeps the caret `margin` rows above the bottom
+    # edge, and the largest that keeps it `margin` rows below the top edge.
+    lowest = cursor_row - height + 1 + margin
+    highest = cursor_row - margin
+    if scroll < lowest:
+        return max(0, lowest)
+    if scroll > highest:
+        return max(0, highest)
     return scroll
 
 
