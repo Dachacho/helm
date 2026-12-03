@@ -391,10 +391,10 @@ def test_a_chmod_000_note_is_never_written(tmp_path: Path) -> None:
     assert note.read_bytes() == before, "an unreadable note was replaced"
 
 
-def test_version_is_the_v041_release(tmp_path: Path) -> None:
+def test_version_is_the_v042_release(tmp_path: Path) -> None:
     result = run_helm("--version", note=tmp_path / "helm.md")
     assert result.returncode == 0
-    assert result.stdout.strip() == "helm 0.4.1"
+    assert result.stdout.strip() == "helm 0.4.2"
 
 
 # --------------------------------------------------------------------------- tree

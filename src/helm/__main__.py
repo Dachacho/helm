@@ -28,7 +28,7 @@ from .config import note_path
 from .editor.parse import WEEKDAYS
 from .note import ARCHIVE_MARKER, LineInfo, Note, ensure_capture, parse_line, today_marker
 
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 
 #: The demo note is built relative to the clock, so it is honest on any day.
 DEMO_STALE_DAYS = 9

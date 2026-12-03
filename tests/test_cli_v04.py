@@ -289,14 +289,14 @@ def test_add_keeps_the_newest_line_under_the_marker(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_version_is_the_v041_release(tmp_path: Path) -> None:
+def test_version_is_the_v042_release(tmp_path: Path) -> None:
     import helm
 
     note = tmp_path / "helm.md"
     result = run_cli("--version", note=note)
     assert result.returncode == 0
-    assert result.stdout.strip() == "helm 0.4.1"
-    assert helm.__version__ == "0.4.1"
+    assert result.stdout.strip() == "helm 0.4.2"
+    assert helm.__version__ == "0.4.2"
     assert not note.exists()
 
 

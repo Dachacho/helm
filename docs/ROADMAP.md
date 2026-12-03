@@ -44,6 +44,26 @@ typing echo 0.42 ms p95 at line 1 and 0.55 ms p95 at the last line, RSS
 - [x] Wide lines wrap by cells; the design pass (accent, contrast, alignment)
 - [x] The four repros, the gate assertions and the 50k last-line bench
 
+## v0.4.2 — usable without a doc (shipped)
+
+The first-ten-minutes release, from the three cold passes in
+`docs/v04/review/07`–`09`.
+
+- [x] A save conflict is a choice; `ctrl-q` refuses and signals exit 1
+- [x] A burst of typing coalesces to one paint of the latest frame
+- [x] The last line of 50k composes like the first, at 60×18 and 120×40
+- [x] Done lines keep 4.5:1 without terminal `dim`
+- [x] The unreadable note's path is body text, not faint
+- [x] The current search hit keeps body weight; the caret owns the accent
+- [x] The strip follows `ctrl-n` to stale rows
+- [x] The 60×18 keys card shows all 23 keys
+- [x] Empty states fit the column and match the state
+- [x] Plain copy: `type here`, no taglines
+- [x] Find teaches `enter next · shift-enter prev`
+- [x] Archive and undo keep the viewport and the caret
+- [x] Rescue says `re-dated to today` or `nothing to rescue`
+- [x] A block pasted at the capture line leaves a capture line
+
 ## Next — only if it serves the brief
 
 Nothing here is promised. Each item must earn its place by making it easier to

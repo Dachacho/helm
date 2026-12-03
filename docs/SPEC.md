@@ -1,6 +1,6 @@
-# helm — Spec (v0.4.1)
+# helm — Spec (v0.4.2)
 
-**Status:** shipped as v0.4.1. This document describes v0.4 only. The v0.3 agenda, NOW
+**Status:** shipped as v0.4.2. This document describes v0.4 only. The v0.3 agenda, NOW
 hero, focus timer, receipt, weather and command palette are gone; anything in
 older commits that describes them is history, not behaviour.
 
@@ -341,7 +341,7 @@ else.
 | `helm add "dentist fri 14:00"` | Write the same line the TUI writes, at today's capture line |
 | `helm --demo --preview 60x18\|80x24\|120x40` | Print a real frame and exit: exactly 18/24/40 plain lines, none wider than the width |
 | `helm --dump-note` | Print the note model as JSON: `path` plus every line's raw text and parsed fields |
-| `helm --version` | `helm 0.4.1` |
+| `helm --version` | `helm 0.4.2` |
 
 `--demo` never reads or writes the real note; it builds a sample note relative
 to the clock, so the frame is honest on any day. `--no-color` is accepted and
@@ -440,6 +440,16 @@ terminals beside `ctrl-g`/`ctrl-y`; bracketed paste keeps its shape; typing at
 50k lines is O(visible); wide lines wrap by cells; and the design pass gives
 the note the only body-weight text while the accent lives on the cursor and
 today's time.
+
+**v0.4.2 (this release):** the first-ten-minutes release from the three cold
+passes. A save conflict is a choice, never a loss (`ctrl-l` / `ctrl-o` / `esc`,
+and `ctrl-q` refuses); a burst of typing paints the latest frame; the last line
+of 50k types like the first at both widths; done lines, the unreadable path and
+search hits are readable and the caret keeps the accent; `ctrl-n` walks a strip
+that follows it; the 60-column keys card shows every key; every empty state
+fits and tells the truth; the copy is plain; find teaches its own next step;
+archive and undo keep the reader's place; rescue reports what it did; and a
+block pasted at the capture line leaves a capture line.
 
 **Cut and never coming back by the back door:** timer, focus score, NOW hero,
 and never a receipt, a sparkline, a week chart, weather or a command palette;
