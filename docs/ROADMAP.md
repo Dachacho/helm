@@ -62,7 +62,42 @@ The first-ten-minutes release, from the three cold passes in
 - [x] Find teaches `enter next · shift-enter prev`
 - [x] Archive and undo keep the viewport and the caret
 - [x] Rescue says `re-dated to today` or `nothing to rescue`
-- [x] A block pasted at the capture line leaves a capture line
+- [x] A block pasted at the capture line leaves a capture line (reversed in
+      v0.5: a paste inserts at the caret)
+
+## v0.5 — the editor-feel release
+
+The note becomes a log you write at the end of, then the buffer starts to feel
+like a text editor. Plan and frozen contract: `docs/v05/01-editor-feel-plan.md`
+and `docs/v05/03-contracts.md`. One commit per item; each lands with its tests
+and its SPEC paragraph.
+
+### The model pivot (landed)
+
+- [x] Chronological note: oldest day first, today's block last, `## archive`
+      at the very bottom
+- [x] The capture line is the last line of today's block; `ctrl-t` goes there
+- [x] `enter` is a newline below the caret everywhere; the 0.4.2
+      commit-and-open-above and paste rules are removed
+- [x] First v0.5 open of a newest-first note reorders it once: in memory for the
+      first paint, then one atomic worker write; a failure says
+      `note reordered in memory · not saved`
+- [x] `helm add` writes at today's capture line, at the end of today's block
+
+### Editor feel (pending)
+
+- [ ] Word-aware soft wrap; one wrap implementation for caret, screen and mouse
+- [ ] A painted selection in a neutral graphite background; the caret keeps the
+      accent
+- [ ] Undo by word run, not by character
+- [ ] A scroll margin at every size
+- [ ] An editor caret (steady bar), restored on every exit path
+- [ ] Word motion and word delete, with `alt` fallbacks
+- [ ] Clipboard: OSC 52 plus a best-effort native fallback and one internal slot
+- [ ] Select all (`ctrl-a`), select line (`alt-a`), logical Home/End, auto-indent
+- [ ] Paragraph movement on `ctrl-↑` / `ctrl-↓`
+- [ ] Mouse as a shortcut: click, drag, double-click, wheel
+- [ ] Hanging indent for wrapped task rows
 
 ## Next — only if it serves the brief
 

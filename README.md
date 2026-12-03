@@ -1,10 +1,11 @@
 # helm
 
 helm is a terminal note that sorts itself. One plain-text file, `~/helm.md`,
-opens with the cursor already in it. Beside it (at wide sizes) or under it (at
-small sizes) is a rail: a read-only view of the same lines, ordered by date and
-age. Typing is capture. There is no second place to write and no second place to
-look.
+opens with the cursor already in it, on today's capture line, the last line of
+today's block. It reads top-down: oldest day first, today's block last. Beside
+it (at wide sizes) or under it (at small sizes) is a rail: a read-only view of
+the same lines, ordered by date and age. Typing is capture. There is no second
+place to write and no second place to look.
 
 It exists because the plan is never the problem. A task manager with a note
 attached sees only the 4% of your lines that are checkboxes; a note with a task
@@ -18,46 +19,48 @@ python3 -m venv .venv
 .venv/bin/helm
 ```
 
-Python 3.12+. The only dependency is `textual`. The note defaults to
-`~/helm.md`; set `HELM_NOTE=/path/to/note.md`, or `[paths] note` in
+Python 3.12+. The only dependency is `textual`, and this is helm 0.5.0;
+`helm --version` says so. The note defaults to `~/helm.md`; set
+`HELM_NOTE=/path/to/note.md`, or `[paths] note` in
 `~/.config/helm/config.toml` (see `config.example.toml`), to point it elsewhere.
 
 ## Use it
 
-Type. `enter` commits the line and opens a fresh one above, so the newest line
-is always at the top of today. `ctrl-d` completes a task or promotes the line
-under the cursor into one. `ctrl-t` comes back to today from anywhere in the
-note. Autosave is on, and a dirty note is flushed at least once a second even
-while you keep typing; `ctrl-q` quits. If another window (or `helm add`) wrote
-the file while you were typing, helm does not guess and does not lose the line:
-the footer asks once — `ctrl-l` reloads their file, `ctrl-o` writes yours over
-it, `esc` keeps editing with autosave off — and `ctrl-q` refuses to exit until
-you choose. An unreadable note opens read-only: it shows the path and
-`ctrl-l retry`, and no key can overwrite it.
+Type. `enter` opens a new line below, so the note is written downward and
+today's block stays last. `ctrl-d` completes a task or promotes the line under
+the cursor into one. `ctrl-t` comes back to today from anywhere in the note.
+Autosave is on, and a dirty note is flushed at least once a second even while you
+keep typing; `ctrl-q` quits. On the first open of a v0.4 note, helm reorders it
+once to read top-down and says so in the footer. If another window (or
+`helm add`) wrote the file while you were typing, helm does not guess and does
+not lose the line: the footer asks once — `ctrl-l` reloads their file, `ctrl-o`
+writes yours over it, `esc` keeps editing with autosave off — and `ctrl-q`
+refuses to exit until you choose. An unreadable note opens read-only: it shows
+the path and `ctrl-l retry`, and no key can overwrite it.
 
 ### 80×24
 
 Real output of `helm --demo --preview 80x24`:
 
 ```text
-  helm                                                       thu 3 dec · 16:49
+  helm                                                       fri 4 dec · 03:06
   ────────────────────────────────────────────────────────────────────────────
-                                                                  ctrl-t today
-    ## thu 03 dec
-  ▌ type here
+  wed 25 nov                                                      ctrl-t today
+    - [ ] read CSAPP ch 3 · 9d
+    - [ ] clean the desk · 9d
+    - [x] reply to the recruiter
+
+    ## fri 04 dec
     - [ ] apply to one job today
     - [ ] dentist today 14:00 #health
     read the attention paper, take notes
-    - [ ] renew passport 2026-11-30
+    - [ ] renew passport 2026-12-01
     - [x] ship the parser fix
     - [ ] gym every mon,wed 18:00
-    - [ ] standup fri 10:00
-    - [ ] passport photo 2026-12-13
-    - [ ] taxes 2027-01-12
-
-    ## tue 24 nov
-    - [ ] read CSAPP ch 3 · 9d
-    - [ ] clean the desk · 9d
+    - [ ] standup sat 10:00
+    - [ ] passport photo 2026-12-14
+    - [ ] taxes 2027-01-13
+  ▌ type here
 
     3d late     renew passport                                            NEXT
     14:00       dentist
@@ -71,19 +74,19 @@ Real output of `helm --demo --preview 80x24`:
 The minimum. The note keeps 10 rows and the rail becomes a two-row strip:
 
 ```text
-  helm                                   thu 3 dec · 16:49
+  helm                                   fri 4 dec · 03:06
   ────────────────────────────────────────────────────────
-                                              ctrl-t today
-    ## thu 03 dec
-  ▌ type here
+  fri 4 dec                                   ctrl-t today
     - [ ] apply to one job today
     - [ ] dentist today 14:00 #health
     read the attention paper, take notes
-    - [ ] renew passport 2026-11-30
+    - [ ] renew passport 2026-12-01
     - [x] ship the parser fix
     - [ ] gym every mon,wed 18:00
-    - [ ] standup fri 10:00
-    - [ ] passport photo 2026-12-13
+    - [ ] standup sat 10:00
+    - [ ] passport photo 2026-12-14
+    - [ ] taxes 2027-01-13
+  ▌ type here
     3d late     renew passport                        NEXT
     14:00       dentist
   ────────────────────────────────────────────────────────
@@ -107,7 +110,7 @@ insert mode and no normal mode.
 
 | Key | What it does |
 |---|---|
-| `enter` | newline; on today's capture line, commit and open a fresh line above |
+| `enter` | newline below the caret; the note is written downward |
 | `↑ ↓ ← →` | one line; `alt-↑ ↓` moves six |
 | `pgup` `pgdn` | one viewport |
 | `home` `end` / `ctrl-home` `ctrl-end` | line / note start and end |
@@ -132,19 +135,22 @@ with a date or time is a reminder; everything else is prose. `ctrl-d` is the
 only promotion path.
 
 ```markdown
-## thu 03 dec
+## wed 02 dec
+- [ ] gym every mon,wed 18:00
+- [x] draft the v0.4 brief
 
+## thu 03 dec
 - [ ] apply to one job
 - [ ] dentist tomorrow 14:00 #health
 read the attention paper, take notes
 - [ ] renew passport 12 dec
 - [x] ship the parser fix
-- [ ] gym every mon,wed 18:00
 - [ ] taxes 2027-03-01
-
-## wed 02 dec
-- [x] draft the v0.4 brief
 ```
+
+The note reads top-down: oldest day first, today's block last, ending on the
+capture line; `## archive` sits at the very bottom. Day markers give every line
+an age without a timestamp on every line, and done lines stay where they are.
 
 Dates: `today`, `tomorrow`, a weekday (the next one, never today), `12 dec`,
 `2026-12-05`. Times: `14:00`, `9am`, `6pm`. Repeats: `daily`, `weekly`,
@@ -155,7 +161,7 @@ present, so `Lesson 3.3` stays a title.
 Completing a repeating line keeps it open and appends `@done 2026-12-03`; the
 next occurrence is computed from that stamp, so the line honestly returns
 instead of silently reappearing. Done lines stay in the note, struck through and
-dim, and leave the rail.
+muted, and leave the rail.
 
 ## CLI
 
@@ -204,12 +210,12 @@ PYTHONPATH=src .venv/bin/python scripts/bench_note.py --lines 50000
 `note.py` owns the file and the grammar adapter; `notebuf.py` is the modeless
 buffer; `noterail.py` is the pure projection; `noteui.py` is the exact renderer;
 `noteapp.py` is the Textual shell; `__main__.py` is the CLI; `config.py` resolves
-the note path; `theme.py` holds the colours. `docs/SPEC.md` is the behaviour spec,
-`docs/DESIGN-BRIEF.md` is authoritative where they differ.
+the note path; `theme.py` holds the colours. `docs/SPEC.md` is the behaviour spec;
+`docs/DESIGN-BRIEF.md` is the v0.4 record.
 
-Measured at 50,000 lines: open ~25–32 ms, frame compose ~0.43 ms p95, typing
-echo 0.42 ms p95 at line 1 and 0.55 ms p95 at the last line, RSS ~45–50 MB.
-The rail and render cache are built off the UI thread (~1 s combined).
+Measured at 50,000 lines: open ~57 ms, frame compose ~0.46 ms p95, typing
+echo 0.47 ms p95 at line 1 and 0.44 ms p95 at the last line, RSS ~61 MB.
+The rail and render cache are built off the UI thread (~2 s combined).
 `tests/test_gate.py` runs the fast gate; the 50k bench is run by hand.
 
 ## What it refuses

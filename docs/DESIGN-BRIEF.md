@@ -3,6 +3,13 @@
 **Status:** design gate. No product code has been written. This document decides
 what v0.4 is, what it refuses, and what the screen looks like at three sizes.
 
+**Superseded in v0.5 (model).** This is the v0.4 record. v0.5 makes the note
+chronological — oldest day first, today's block last, the capture line the last
+line of that block, `enter` a plain newline below the caret — so §3's model and
+the frames in §4 describe v0.4.2, not what ships now. Current behaviour is
+`docs/SPEC.md`; the pivot is `docs/v05/01-editor-feel-plan.md` §2a. The evidence,
+palette and cut list are kept as the record of the v0.4 decisions.
+
 **Evidence:** seven artifacts in `docs/v04/` (`01`–`07`), the v0.3 tree (703
 tests passing, `ruff` clean), and measurements taken on 2026-12-03. The spike
 code lives only in its worktree; nothing in `src/helm` was changed.
@@ -76,42 +83,19 @@ a second press completes it. That is the only promotion path, and it is undoable
 
 ### The note
 
-```text
-## thu 03 dec
+**Superseded in v0.5.** The note is now a log you write at the end of: day
+markers oldest to newest, today's block last, the capture line the last line of
+that block (directly above `## archive` when there is one), and `enter` a plain
+newline below the caret everywhere. The current model is `docs/SPEC.md` and the
+plan's §2a; what follows is the v0.4 record.
 
-- [ ] apply to one job
-- [ ] dentist tomorrow 14:00 #health
-read the attention paper, take notes
-- [ ] renew passport 12 dec
-- [x] ship the parser fix
-
-## wed 02 dec
-- [ ] gym every mon,wed 18:00
-```
-
-- **Newest day at the top. Newest line at the top of its day.** Append is a
-  cursor at the top, not a command. On open the cursor sits on a fresh line
-  under today's marker; the `type here` row in the frames is
-  a ghost placeholder, not file content. It disappears on the first keystroke
-  or when the cursor moves away without typing.
-- **`enter` on that fresh top line commits it and opens a new one above**, so
-  the cursor never leaves the top and the newest line is always first. `enter`
-  anywhere else is an ordinary newline. `ctrl-t` returns to today's capture line
-  from anywhere, which is how a thought gets added while scrolled into history.
-- **Day markers** (`## thu 03 dec`) are inserted automatically on the first write
-  of a new day. They are ordinary text: editable, deletable, greppable. They
-  give every line an age without a timestamp on every line.
-- **Done lines stay in place.** `[x]`, muted, struck through. They leave the rail
-  but never the note. There is no auto-archive.
-- **Archive** is `## archive` at the bottom of the same file. `ctrl-shift-r`
-  moves the current line there; `ctrl-z` restores it. Search can still find it.
-- **Recurrence** is a phrase: `every mon,wed`, `daily`, `weekly`, `monthly`.
-  Completing a repeating line keeps `[ ]` and appends `@done 2026-12-03`; the
-  next occurrence is computed from that stamp. While the stamp is the latest
-  occurrence the line renders dim; at the next occurrence it returns to body.
-  This is the only metadata token in the grammar, and it exists because a
-  checked box that silently returns is a lie. A non-repeating task simply
-  becomes `[x]`.
+The v0.4 note, newest first: newest day at the top and the newest line first
+inside its day, the cursor on a fresh line under today's marker, `enter` there
+committing the line and opening another above it, `ctrl-t` returning to that
+line from anywhere, `## archive` at the bottom below the oldest day. Done lines
+stayed in place (`[x]`, muted, struck), there was no auto-archive, and a
+repeating line kept `[ ]` and carried `@done 2026-12-03` until its next
+occurrence.
 
 ### The grammar
 

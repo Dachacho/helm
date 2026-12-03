@@ -4,14 +4,16 @@ Project instructions for coding agents working on **helm** — a terminal note t
 sorts itself. One plain-text note is the app; the rail is a read-only projection
 of the same lines.
 
-**Read `docs/DESIGN-BRIEF.md` and `docs/v04/01-07` before changing product
-behaviour. They are authoritative for v0.4. `docs/SPEC.md` and `README.md` still
-describe v0.3 and are being replaced; do not follow them for new work.**
+**Read `docs/SPEC.md` for the behaviour that ships and `docs/DESIGN-BRIEF.md`
+for the v0.4 record. The v0.5 plan and its frozen contract are
+`docs/v05/01-editor-feel-plan.md` and `docs/v05/03-contracts.md`. The note is
+chronological: oldest day first, today's block last, the capture line the last
+line of today's block.**
 
-During the v0.4 build, if this file and the design brief disagree, the design
-brief wins. Tell the orchestrator instead of guessing.
+If this file and the design brief disagree outside the model (which v0.5
+superseded), the brief wins. Tell the orchestrator instead of guessing.
 
-## Commands (v0.4 target)
+## Commands (v0.5)
 
 ```bash
 python3 -m venv .venv
@@ -30,16 +32,16 @@ Real terminal: `PYTHONPATH=src .venv/bin/python scripts/tty_check.py 60x18 80x24
 50k bench: `PYTHONPATH=src .venv/bin/python scripts/bench_note.py --lines 50000`.
 
 The v0.3 commands (`list`, `done`, `receipt`, `focus`, `now`, `cal`, `task`,
-`weather`, `doctor`) are being removed. Do not extend them.
+`weather`, `doctor`) are gone. Do not add them back.
 
 ## Architecture
 
-v0.4 target:
+v0.5 target:
 
 ```text
 src/helm/
-├── note.py       Note, NoteLine, parse adapter, load/save, day markers, @done
-├── notebuf.py    modeless buffer: cursor, selection, undo, capture line
+├── note.py       chronological note, ensure_capture, reorder migration, @done
+├── notebuf.py    modeless buffer: cursor, selection, undo, capture index
 ├── noterail.py   rail projection, stale ages, rescue, archive, next occurrence
 ├── noteui.py     render_note() -> exact 60x18 / 80x24 / 120x40 frames
 ├── noteapp.py    Textual shell: keys, autosave, clock, worker, terminal restore
@@ -48,17 +50,18 @@ src/helm/
 ├── theme.py      the palette (one accent, five grays)
 ├── textutil.py   cell width and truncation
 └── editor/
-    └── parse.py  the surviving plain-language parser
+    ├── parse.py  the surviving plain-language parser
+    └── model.py  the one dataclass the parser returns
 ```
 
-Legacy v0.3, delete as v0.4 lands and do not extend: `app.py`, `ui.py`,
-`store.py`, `flow.py`, `render.py`, `state.py`,
-`editor/{focus,service,commands,demo,rows,plan}.py`. `editor/edit.py` may be
-reused for cursor primitives.
+The v0.3 tree (`app.py`, `ui.py`, `store.py`, `flow.py`, `render.py`,
+`state.py`, `editor/{focus,service,commands,demo,rows,plan}.py`) is deleted; do
+not reintroduce it.
 
-Data flow: **Note (`~/helm.md`) → Buffer + Rail → `noteui.render_note()` →
-`noteapp.py`**. `Note` is the only writer; the rail is pure; no SQLite in the
-v0.4 path; no network.
+Data flow: **Note (`~/helm.md`, oldest day first, today last) → Buffer + Rail →
+`noteui.render_note()` → `noteapp.py`**. The capture index is the last line of
+today's block; a newest-first note is reordered once on open. `Note` is the only
+writer; the rail is pure; no SQLite in the v0.5 path; no network.
 
 ## The product
 
@@ -68,13 +71,15 @@ v0.4 path; no network.
   projection, never editable in place, never a second store.
 - **Modeless.** Printable keys type; actions are `ctrl`/`alt` chords. `d` types
   `d`. No insert/normal/command mode, no `:` prompt.
-- **Append at top.** The cursor opens in the capture line; `enter` commits and
-  opens a new line above; `ctrl-t` returns from anywhere.
+- **Write at the end.** The note is chronological: oldest day first, today's
+  block last, the capture line the last line of that block, `## archive` at the
+  very bottom. `enter` is a newline below the caret everywhere; `ctrl-t` returns
+  to today's capture line from anywhere.
 - **Dates become reminders, checkboxes become tasks.** `every mon,wed`,
-  `daily`, `weekly`, `monthly`, `#tag`, `45m` parse through the v0.3 parser.
-  Repeating lines return via `@done YYYY-MM-DD`.
+  `daily`, `weekly`, `monthly`, `#tag`, `45m` parse through the surviving
+  parser. Repeating lines return via `@done YYYY-MM-DD`.
 - **No timer, coach, dashboard, modes, counts, streaks, weather, palette, or
-  receipt.** Staleness is dim text plus an age, never a red badge.
+  receipt.** Staleness is muted text plus an age, never a red badge.
 - **Search in memory.** FTS5 is an escape hatch only when the note outgrows it.
 - **One accent, no boxes.** 60×18 minimum; exact 60×18, 80×24, 120×40 frames.
 
@@ -87,7 +92,7 @@ v0.4 path; no network.
 3. **One accent colour.** Palette in `theme.py`. No boxes inside boxes. Align
    columns. Dim metadata, bold content. Design every empty state.
 4. **`Note` is the only writer.** Every mutation is undoable. The rail and the
-   renderer never write. Do not write SQLite from the v0.4 path.
+   renderer never write. Do not write SQLite from the v0.5 path.
 5. **Under 60×18** the layout is abandoned for the resize notice. At 60×18,
    80×24 and 120×40 the frame is complete: exact line count, no overflow.
 6. **Type hints everywhere.** `from __future__ import annotations`. Frozen
@@ -107,8 +112,10 @@ v0.4 path; no network.
 
 ## Definition of done
 
-- `helm` opens `~/helm.md` with the cursor in the capture line; typing and
-  `enter` append at the top.
+- `helm` opens `~/helm.md` with the cursor on today's capture line; typing and
+  `enter` write downward, the newest line last in today's block.
+- A v0.4 newest-first note is reordered once on open and saved once; a second
+  open never rewrites it.
 - `ctrl-d` completes/uncompletes and promotes a plain line; `ctrl-r` rescues;
   `alt-r` archives; `ctrl-f` searches; `ctrl-t` today; `ctrl-n` next; `ctrl-z`
   undo; `ctrl-q` quits.

@@ -1,17 +1,24 @@
-# helm — Spec (v0.4.2)
+# helm — Spec (v0.5.0)
 
-**Status:** shipped as v0.4.2. This document describes v0.4 only. The v0.3 agenda, NOW
-hero, focus timer, receipt, weather and command palette are gone; anything in
-older commits that describes them is history, not behaviour.
+**Status:** v0.5.0. This document describes the behaviour that ships: one
+chronological note, written top-down, with today's block last and the capture
+line the last line of that block. The editor-feel items of v0.5 (word wrap,
+selection, undo runs, scroll margin, caret shape, word motion, clipboard,
+select all, paragraph movement, mouse, hanging indent) are in progress; they are
+named in Scope and specified only as they land. The v0.3 agenda, NOW hero, focus
+timer, receipt, weather and command palette are gone; anything in older commits
+that describes them is history, not behaviour.
 
 helm is a terminal note that sorts itself. One plain-text file, `~/helm.md`, is
-the whole product. It opens with the cursor already in it, under today's date
-marker. Beside it (at wide sizes) or under it (at small sizes) is a **rail**: a
-read-only projection of the same lines, ordered by date and age. Nothing else.
-No timer, no dashboard, no modes, no second store.
+the whole product. It reads top-down: oldest day first, today's block last, the
+cursor on today's capture line, the last line of that block. Beside it (at wide
+sizes) or under it (at small sizes) is a **rail**: a read-only projection of the
+same lines, ordered by date and age. Nothing else. No timer, no dashboard, no
+modes, no second store.
 
-The design brief (`docs/DESIGN-BRIEF.md`) is authoritative where this file is
-silent.
+The design brief (`docs/DESIGN-BRIEF.md`) is the v0.4 record and is
+authoritative where this file is silent, except its model section, which v0.5
+superseded.
 
 ---
 
@@ -35,39 +42,57 @@ undoable.
 ### The note
 
 ```text
-## thu 03 dec
+## wed 02 dec
+- [ ] gym every mon,wed 18:00
 
+## thu 03 dec
 - [ ] apply to one job
 - [ ] dentist tomorrow 14:00 #health
 read the attention paper, take notes
 - [ ] renew passport 12 dec
 - [x] ship the parser fix
 
-## wed 02 dec
-- [ ] gym every mon,wed 18:00
+## archive
+- [ ] an old thing, archived
 ```
 
-- **Newest day at the top; newest line at the top of its day.** Append is a
-  cursor at the top, not a command. On open the cursor sits on a fresh line
-  under today's marker; the `type here` row is a ghost
-  placeholder, never file content.
-- `enter` on that fresh top line commits it and opens a new one above, so the
-  newest line is always first. `enter` anywhere else is an ordinary newline.
-  A multi-line paste into that line commits the whole block and leaves a fresh
-  capture line above it, as one undo step; the next typed line still goes on top.
-  `ctrl-t` returns to today's capture line from anywhere.
-- Day markers are inserted automatically on the first write of a new day. They
-  are ordinary text: editable, deletable, greppable, and they give every line an
-  age without a timestamp on every line.
+- **Oldest day first, newest last.** Today's block is the last block, directly
+  above `## archive` when there is one, and inside a day the lines run in the
+  order they were written. The **capture line** is the last line of today's
+  block: a blank line directly above `## archive` (or at the end of a note with
+  no archive) until something is typed there. On open the cursor sits on it;
+  while it is blank, the `type here` row is a ghost placeholder on it, never
+  file content.
+- **`enter` is a newline below the caret, everywhere.** On the capture line the
+  text you typed stays above the caret and the new blank line under it becomes
+  the capture line, so the note is written downward. There is no commit step
+  and nothing is reordered; `enter` in the middle of a day splits the line in
+  place. `ctrl-t` returns to today's capture line from anywhere.
+- A multi-line **paste** inserts at the caret as typing does, keeping the
+  block's shape; the caret ends after the pasted lines and `enter` adds the next
+  line below them. One action, one undo step.
+- Day markers are added automatically: when today has no marker, one is
+  appended after the last day block, above `## archive`, and reaches the file
+  with the first save. They are ordinary text: editable, deletable, greppable,
+  and they give every line an age without a timestamp on every line.
 - Done lines stay in place: `[x]`, muted, struck through. They leave the rail,
   never the note. There is no auto-archive.
-- **Archive** is `## archive` at the bottom of the same file. `ctrl-shift-r`
-  (alias `alt-r`) moves the current line there; pressing it on an archived line
-  brings it back to today; `ctrl-z` restores either move. The caret stays on the
+- **Archive** is `## archive` at the very bottom of the same file, below today's
+  block. `ctrl-shift-r` (alias `alt-r`, `ctrl-g`) moves the current line there;
+  pressing it on an archived line brings it back to the end of today's block,
+  above the capture line; `ctrl-z` restores either move. The caret stays on the
   vacated row's neighbour and the viewport does not jump, and one footer line
   says `moved to archive · ctrl-z undoes` (or `moved back to today · ctrl-z
   undoes`). Undo and redo say `undone · ctrl-y redoes` / `redone · ctrl-z
-  undoes`.
+  undoes`. New lines are always inserted above the archive marker, and an empty
+  archive disappears.
+- **Migration.** The first v0.5 open of a v0.4 newest-first note — day markers
+  running newest to oldest — reverses the day blocks and each block's lines
+  once, in memory for the first paint, then in one atomic write. The footer says
+  `note reordered to read top-down`; a write that fails says `note reordered in
+  memory · not saved` and the note stays readable. One or zero markers, markers
+  out of order, and a note already chronological are left alone, so a second
+  open never writes again. There is no backup and no second store.
 - **Recurrence** is a phrase: `every mon,wed`, `daily`, `weekly`, `monthly`.
   Completing a repeating line keeps `[ ]` and appends `@done 2026-12-03`; the
   next occurrence is computed from that stamp. It is the only metadata token in
@@ -125,19 +150,19 @@ below is real output of `helm --demo --preview WxH` with the padding trimmed.
 ### 60×18
 
 ```text
-  helm                                   thu 3 dec · 16:49
+  helm                                   fri 4 dec · 03:06
   ────────────────────────────────────────────────────────
-                                              ctrl-t today
-    ## thu 03 dec
-  ▌ type here
+  fri 4 dec                                   ctrl-t today
     - [ ] apply to one job today
     - [ ] dentist today 14:00 #health
     read the attention paper, take notes
-    - [ ] renew passport 2026-11-30
+    - [ ] renew passport 2026-12-01
     - [x] ship the parser fix
     - [ ] gym every mon,wed 18:00
-    - [ ] standup fri 10:00
-    - [ ] passport photo 2026-12-13
+    - [ ] standup sat 10:00
+    - [ ] passport photo 2026-12-14
+    - [ ] taxes 2027-01-13
+  ▌ type here
     3d late     renew passport                        NEXT
     14:00       dentist
   ────────────────────────────────────────────────────────
@@ -146,30 +171,31 @@ below is real output of `helm --demo --preview WxH` with the padding trimmed.
 ```
 
 The note gets 10 rows, the rail collapses to a two-row `NEXT` strip, and the
-footer wraps onto two lines. The sticky marker and `ctrl-t today` replace a
-scrolled-away section label.
+footer wraps onto two lines. The viewport opens at the end of the note, so
+today's marker is scrolled out and the sticky marker names the day at the top
+of the viewport; `ctrl-t today` sits beside it.
 
 ### 80×24
 
 ```text
-  helm                                                       thu 3 dec · 16:49
+  helm                                                       fri 4 dec · 03:06
   ────────────────────────────────────────────────────────────────────────────
-                                                                  ctrl-t today
-    ## thu 03 dec
-  ▌ type here
+  wed 25 nov                                                      ctrl-t today
+    - [ ] read CSAPP ch 3 · 9d
+    - [ ] clean the desk · 9d
+    - [x] reply to the recruiter
+
+    ## fri 04 dec
     - [ ] apply to one job today
     - [ ] dentist today 14:00 #health
     read the attention paper, take notes
-    - [ ] renew passport 2026-11-30
+    - [ ] renew passport 2026-12-01
     - [x] ship the parser fix
     - [ ] gym every mon,wed 18:00
-    - [ ] standup fri 10:00
-    - [ ] passport photo 2026-12-13
-    - [ ] taxes 2027-01-12
-
-    ## tue 24 nov
-    - [ ] read CSAPP ch 3 · 9d
-    - [ ] clean the desk · 9d
+    - [ ] standup sat 10:00
+    - [ ] passport photo 2026-12-14
+    - [ ] taxes 2027-01-13
+  ▌ type here
 
     3d late     renew passport                                            NEXT
     14:00       dentist
@@ -179,33 +205,35 @@ scrolled-away section label.
 ```
 
 This is the reference size: one screen, one column, the note obviously first.
-The note gets 15 lines and the strip grows to three rows.
+The note gets 15 lines and the strip grows to three rows. The older day fills
+the top of the viewport and today's block, ending on the capture line, fills
+the bottom.
 
 ### 120×40
 
 ```text
-  helm                                                                                               thu 3 dec · 17:25
+  helm                                                                                               fri 4 dec · 03:06
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
                                                                                                           ctrl-t today
-    ## thu 03 dec                                                                │  OVERDUE
-  ▌ type here                                                                    │  3d late     renew passport
-    - [ ] apply to one job today                                                 │
-    - [ ] dentist today 14:00 #health                                            │  TODAY
-    read the attention paper, take notes                                         │  14:00       dentist
-    - [ ] renew passport 2026-11-30                                              │  all day     apply to one job
-    - [x] ship the parser fix                                                    │
-    - [ ] gym every mon,wed 18:00                                                │  NEXT
-    - [ ] standup fri 10:00                                                      │  fri 10:00   standup
-    - [ ] passport photo 2026-12-13                                              │  mon 18:00   gym
-    - [ ] taxes 2027-01-12                                                       │  13 dec      passport photo
-                                                                                 │
-    ## tue 24 nov                                                                │  LATER
-    - [ ] read CSAPP ch 3 · 9d                                                   │  jan         taxes
+    ## wed 25 nov                                                                │  OVERDUE
+    - [ ] read CSAPP ch 3 · 9d                                                   │  3d late     renew passport
     - [ ] clean the desk · 9d                                                    │
-    - [x] reply to the recruiter                                                 │  STALE
-                                                                                 │  9d          read CSAPP ch 3
-    ## archive                                                                   │  9d          clean the desk
-    - [ ] an old thing, archived                                                 │
+    - [x] reply to the recruiter                                                 │  TODAY
+                                                                                 │  14:00       dentist
+    ## fri 04 dec                                                                │  all day     apply to one job
+    - [ ] apply to one job today                                                 │
+    - [ ] dentist today 14:00 #health                                            │  NEXT
+    read the attention paper, take notes                                         │  sat 10:00   standup
+    - [ ] renew passport 2026-12-01                                              │  mon 18:00   gym
+    - [x] ship the parser fix                                                    │  14 dec      passport photo
+    - [ ] gym every mon,wed 18:00                                                │
+    - [ ] standup sat 10:00                                                      │  LATER
+    - [ ] passport photo 2026-12-14                                              │  jan         taxes
+    - [ ] taxes 2027-01-13                                                       │
+  ▌ type here                                                                    │  STALE
+    ## archive                                                                   │  9d          read CSAPP ch 3
+    - [ ] an old thing, archived                                                 │  9d          clean the desk
+                                                                                 │
                                                                                  │
                                                                                  │
                                                                                  │
@@ -229,6 +257,7 @@ The note gets 15 lines and the strip grows to three rows.
 The rail becomes a 36-column right margin with labelled sections and the note
 gets 35 lines. The divider is one faint `│`, not a border. Rows are dim
 metadata, titles are body; the accent appears only on the cursor bar and times.
+The capture line is the row directly above `## archive`.
 
 ### Anatomy
 
@@ -239,12 +268,19 @@ metadata, titles are body; the accent appears only on the cursor bar and times.
   `ctrl-t today` on the right. It never scrolls.
 - **Note.** One column with a one-cell cursor gutter (`▌` accent on the current
   line). Checkbox brackets are faint, titles body, dates muted, tags faint, done
-  lines struck and muted. No line numbers, no fold markers.
+  lines struck and muted. No line numbers, no fold markers. The note reads
+  top-down; the viewport opens at its end, on today's capture line.
 - **Rail.** `OVERDUE` / `TODAY` / `NEXT` / `LATER` / `STALE` labels in uppercase
   muted; rows are `when  title` with the time in accent. Below 108 columns it is
   a `NEXT` strip instead of a panel.
 - **Footer.** Keys in bold body, labels muted: six keys at 60 and 80, eight at
   120 (`ctrl-g archive` replaces `ctrl-t today`, which the sticky marker keeps).
+
+**v0.5.0.** The note reads top-down: oldest day first, today's block last, the
+capture line the last line of that block, `## archive` at the very bottom. The
+frames above are real output of this build, so they open at the end of the note
+and the sticky marker names the day at the top of the viewport; `ctrl-t` goes
+back to today's capture line.
 
 **v0.4.1.** Rows are dim metadata, titles muted; the accent appears only on the
 cursor bar and today's timed rail row. Footer keys are bold body weight, labels
@@ -263,7 +299,7 @@ Every empty state is written:
 
 | State | What the screen says |
 |---|---|
-| no note yet | cursor on line 1, ghost `type here`; rail `no dates yet — add one to a line` |
+| no note yet | today's marker, the ghost `type here` on the empty capture line under it; rail `no dates yet — add one to a line` |
 | prose only | rail `no dates — ctrl-d makes a task` |
 | nothing left today (everything open is done) | rail `nothing due today` |
 | no search hits | `no match · esc`; under three characters, no message |
@@ -280,7 +316,7 @@ normal, or command mode, and no `:` prompt.
 | Key | Action |
 |---|---|
 | printable | insert at the caret; replaces the selection |
-| `enter` | newline; on today's capture line, commit and open a fresh line above |
+| `enter` | newline below the caret, everywhere; on the capture line the text stays above and the new blank line becomes the capture line |
 | `backspace` `delete` | delete before / after the caret, or the selection |
 | `tab` | two spaces (never moves focus) |
 | `↑ ↓ ← →` / `alt-↑ ↓` | one line / six lines |
@@ -291,7 +327,7 @@ normal, or command mode, and no `:` prompt.
 | `ctrl-r` | rescue: move a stale line to today and add `today`; re-date a future line to today; on a plain line say `nothing to rescue` |
 | `ctrl-shift-r` / `alt-r` / `ctrl-g` | archive / unarchive under `## archive` |
 | `ctrl-f` | find; `enter` next, `shift-enter` previous, `esc` close and select the hit |
-| `ctrl-t` `ctrl-n` | jump to today's capture line / next rail row |
+| `ctrl-t` `ctrl-n` | jump to today's capture line at the end / next rail row |
 | `ctrl-z` `ctrl-shift-z` / `alt-z` / `ctrl-y` | undo / redo |
 | `ctrl-s` `ctrl-q` | save now (autosave is on) / quit; while a save conflict is open, `ctrl-s` asks again and `ctrl-q` does not exit |
 | `ctrl-o` | overwrite the changed file with this buffer, once, explicitly |
@@ -342,10 +378,10 @@ else.
 | Command | Effect |
 |---|---|
 | `helm` | Open the note. Without a TTY, print the path and a hint instead |
-| `helm add "dentist fri 14:00"` | Write the same line the TUI writes, at today's capture line |
+| `helm add "dentist fri 14:00"` | Write the same line the TUI writes, at today's capture line: the end of today's block |
 | `helm --demo --preview 60x18\|80x24\|120x40` | Print a real frame and exit: exactly 18/24/40 plain lines, none wider than the width |
 | `helm --dump-note` | Print the note model as JSON: `path` plus every line's raw text and parsed fields |
-| `helm --version` | `helm 0.4.2` |
+| `helm --version` | `helm 0.5.0` |
 
 `--demo` never reads or writes the real note; it builds a sample note relative
 to the clock, so the frame is honest on any day. `--no-color` is accepted and
@@ -367,6 +403,14 @@ surface: any other command exits 2 with
 unreadable config means defaults; it is never an error. Save is whole-file,
 UTF-8, LF, tmp + `os.replace`, debounced 400 ms after an edit and flushed on quit.
 No database, no network, no telemetry, no second file.
+
+The first v0.5 open of a newest-first note is a write of its own: the reordered
+buffer is saved once from a worker, through the same atomic replace and the same
+`NoteChangedOnDisk` guard as any other save. A write that fails leaves the file
+untouched, keeps the chronological note in memory and says `note reordered in
+memory · not saved`. Opening a chronological note never rewrites it. `helm add`
+takes the same path: a newest-first note is reordered and the new line written
+in one save.
 
 The note is only written when the read was honest and the file is the one helm
 read. A load that fails — a directory, a FIFO or other non-regular path, an
@@ -402,17 +446,17 @@ PYTHONPATH=src .venv/bin/python scripts/tty_check.py 60x18 80x24 120x40
 PYTHONPATH=src .venv/bin/python scripts/bench_note.py --lines 50000
 ```
 
-Measured on the build machine at 50,000 lines:
+Measured on the build machine at 50,000 lines (`bench_note.py`, 2026-12-04):
 
 | Metric | Budget | Measured |
 |---|---|---|
-| Note open (`bench_note.py`) | < 350 ms | ~33–35 ms |
-| Frame compose | < 3 ms p95 | ~0.23 ms p95 |
-| RSS after open | < 80 MB | ~48–61 MB |
-| Rail build, 50k lines | off the UI thread | ~0.3 s, in a worker |
-| Render cache build, 50k lines | off the UI thread | ~0.7 s, in the same worker |
-| Typing echo, line 1 and last line | < 16.7 ms p95 | 0.24 ms / 0.17 ms p95; `bench_note.py` gates both |
-| Typing echo at 120×40 (panel) | < 16.7 ms p95 | ~1.2 ms / ~0.8 ms p95; gated too |
+| Note open (`bench_note.py`) | < 350 ms | ~57 ms |
+| Frame compose | < 3 ms p95 | ~0.46 ms p95 |
+| RSS after open | < 80 MB | ~61 MB |
+| Rail build, 50k lines | off the UI thread | ~0.6 s, in a worker |
+| Render cache build, 50k lines | off the UI thread | ~1.4 s, in the same worker |
+| Typing echo, line 1 and last line | < 16.7 ms p95 | 0.47 ms / 0.44 ms p95; `bench_note.py` gates both |
+| Typing echo at 120×40 (panel) | < 16.7 ms p95 | ~1.1 ms / ~1.5 ms p95; gated too |
 
 A burst of keystrokes is coalesced into one paint of the latest buffer state:
 the request is made per edit, the frame is composed at paint time, and an
@@ -430,12 +474,12 @@ terminal cells, not code points. The terminal is restored on every exit path.
 
 ## Scope
 
-**v0.4 (this release):** one note, one writer, the modeless buffer, the rail
+**v0.4:** one note, one writer, the modeless buffer, the rail
 projection, exact frames at 60×18 / 80×24 / 120×40, search, rescue, archive,
 recurrence via `@done`, autosave, the real-TTY check, the 50k bench, and a
 three-command CLI.
 
-**v0.4.1 (this release):** the boundary release from the four human reviews.
+**v0.4.1:** the boundary release from the four human reviews.
 A failed load is read-only and never written; a changed file is refused before
 a byte is replaced; autosave flushes on a one-second maximum and on
 `SIGTERM`/`SIGHUP`/`SIGINT`; control bytes and tabs never reach a frame; ZWJ,
@@ -445,7 +489,7 @@ terminals beside `ctrl-g`/`ctrl-y`; bracketed paste keeps its shape; typing at
 the note the only body-weight text while the accent lives on the cursor and
 today's time.
 
-**v0.4.2 (this release):** the first-ten-minutes release from the three cold
+**v0.4.2:** the first-ten-minutes release from the three cold
 passes. A save conflict is a choice, never a loss (`ctrl-l` / `ctrl-o` / `esc`,
 and `ctrl-q` refuses); a burst of typing paints the latest frame; the last line
 of 50k types like the first at both widths; done lines, the unreadable path and
@@ -453,7 +497,19 @@ search hits are readable and the caret keeps the accent; `ctrl-n` walks a strip
 that follows it; the 60-column keys card shows every key; every empty state
 fits and tells the truth; the copy is plain; find teaches its own next step;
 archive and undo keep the reader's place; rescue reports what it did; and a
-block pasted at the capture line leaves a capture line.
+block pasted at the capture line leaves a capture line (reversed in v0.5).
+
+**v0.5.0 (this release):** the model pivot. The note is chronological: oldest
+day first, today's block last, the capture line the last line of that block,
+`## archive` at the very bottom. `enter` is a plain newline below the caret
+everywhere; the 0.4.2 commit-and-open-above rule and its paste rule are
+removed, and a paste inserts at the caret. A newest-first note is reordered once
+on first open, in memory first and then in one atomic write, with no backup and
+no second store. The CLI and the rail are unchanged. The editor-feel work of
+v0.5 — word wrap, selection, undo runs, scroll margin, caret shape, word
+motion, clipboard, select all, logical Home/End, auto-indent, paragraph
+movement, mouse, hanging indent — is in progress and is specified as it lands,
+not shipped here.
 
 **Cut and never coming back by the back door:** timer, focus score, NOW hero,
 and never a receipt, a sparkline, a week chart, weather or a command palette;
