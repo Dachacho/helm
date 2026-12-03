@@ -795,7 +795,17 @@ def test_search_dims_non_matches_and_marks_the_hit():
     assert "pay rent" in body
     hit = row_with(result, "dentist today")
     other = row_with(result, "pay rent")
-    assert has_token(hit, "dentist today", DARK.accent)
+    # The current hit keeps body weight; the caret remains the one accent on
+    # the line (the rail may accent today's time on its own row).
+    assert has_token(hit, "dentist today", DARK.body)
+    assert not has_token(hit, "dentist today", DARK.accent)
+    divider = divider_index(120)
+    accent_cells = sum(
+        span.end - span.start
+        for span in hit.spans
+        if DARK.accent in str(span.style) and span.start < divider
+    )
+    assert accent_cells == 1, f"{accent_cells} accent cells before the divider"
     assert has_token(other, "pay rent", DARK.faint)
 
     # The rail is the only thing that narrows.

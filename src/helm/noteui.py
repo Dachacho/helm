@@ -1159,12 +1159,12 @@ def render_frame(
             base = _base_style(kind, age, palette)
             spans: Sequence[tuple[int, int, str]] = ()
             if searching:
-                # Dimmed in place: a non-match fades, a match keeps body
-                # weight, the current hit carries the accent (the caret is
-                # already on it). One flat style per line, no token spans.
-                if line_index == current_hit:
-                    base = palette.warm
-                elif line_index in hit_lines:
+                # Dimmed in place: a non-match fades, a hit — including the
+                # current one — keeps body weight. The caret ``▌`` is the only
+                # accent on the line; a gold slab over the words would make the
+                # search look like a selection and take the accent from the
+                # cursor. The rail may still accent today's time on its own row.
+                if line_index == current_hit or line_index in hit_lines:
                     base = palette.body
                 else:
                     base = palette.whisper

@@ -306,7 +306,8 @@ and restore the terminal before exit.
 Incremental, case-insensitive, literal, in memory. Queries shorter than 3
 characters do nothing. Debounce 120 ms. No regex, no filters, no syntax. The
 band sits under the header: `find dentist█  1/1`. Non-matching lines dim in
-place; the rail narrows with the search. `esc` closes the band and lands the
+place; the rail narrows with the search. The current hit keeps body weight and
+the `▌` stays the only accent on its line. `esc` closes the band and lands the
 cursor on the current hit with its text selected; zero hits returns the cursor
 to where search opened.
 
