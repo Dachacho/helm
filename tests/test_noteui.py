@@ -579,6 +579,16 @@ def test_the_strip_when_column_matches_the_note_column():
         assert all(cell_len(when) <= WHEN_COLUMN for when in titles)
 
 
+def test_the_first_frame_does_not_claim_an_empty_rail():
+    """Before the worker projects the note, the rail is blank, not a guess."""
+    lines = ["## thu 03 dec", "", "- [ ] dentist today 14:00"]
+    result = frame(80, 24, lines=lines, rail=Rail(()), rail_ready=False)
+    painted = " ".join(plain_rows(result))
+    assert "no dates" not in painted
+    assert "nothing due" not in painted
+    assert all(not row.strip() for row in strip_rows(result, 80))
+
+
 def test_empty_strip_has_no_label_and_the_message_after_the_gutter():
     lines = ["## thu 03 dec", "", "read the attention paper, take notes"]
     result = frame(80, 24, lines=lines, rail=Rail(()))

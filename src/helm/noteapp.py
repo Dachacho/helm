@@ -288,6 +288,9 @@ class NoteApp(App[None]):
         self.note = Note(path=self.path)
         self.buffer = Buffer.from_lines([""], Pos(0, 0))
         self.rail = Rail(())
+        #: False until the worker has projected this note: a first frame must
+        #: not claim "no dates yet" about a note it has not read yet.
+        self.rail_ready = False
         #: The renderer's prefix cache; None until the rail worker builds one.
         self.render_cache: object | None = None
         self.frame: Frame | None = None
@@ -465,6 +468,8 @@ class NoteApp(App[None]):
         self.now = datetime.now()
         self.read_only = False
         self.render_cache = None
+        self.rail = Rail(())
+        self.rail_ready = False
         self._dirty_since = None
         if self.demo:
             from .__main__ import demo_note
@@ -497,6 +502,7 @@ class NoteApp(App[None]):
         self.error = _read_only_error(self.path)
         self.buffer = Buffer.from_lines(self.note.lines(), Pos(0, 0))
         self.rail = Rail(())
+        self.rail_ready = False
         self.render_cache = None
         self.capture = 0
         self.dirty = False
@@ -563,6 +569,8 @@ class NoteApp(App[None]):
             extra["cache"] = self.render_cache
         if "read_only" in _FRAME_PARAMS:
             extra["read_only"] = self.read_only
+        if "rail_ready" in _FRAME_PARAMS:
+            extra["rail_ready"] = self.rail_ready
 
         self.frame = render_frame(
             self.buffer.lines,
@@ -1376,6 +1384,7 @@ class NoteApp(App[None]):
             return
         self.rail = rail
         self.render_cache = cache
+        self.rail_ready = True
         self._paint()
 
     # ------------------------------------------------------------------ reload

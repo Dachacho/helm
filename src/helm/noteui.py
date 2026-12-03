@@ -1119,12 +1119,15 @@ def render_frame(
     cache: RenderCache | None = None,
     read_only: bool = False,
     message: str | None = None,
+    rail_ready: bool = True,
 ) -> Frame:
     """Compose one screen. Exact ``height`` rows, exact ``width`` cells each.
 
     ``anchor`` (the selection end) and ``demo`` do not change the frame today:
     selection is painted by the app, and sample data is the CLI's job. They stay
-    in the signature because the contract freezes it.
+    in the signature because the contract freezes it. ``rail_ready=False``
+    leaves the rail blank: the first frame must not claim "no dates yet" about a
+    note whose projection has not been read.
     """
     if width < MIN_WIDTH or height < MIN_HEIGHT:
         return _resize_notice(width, height)
@@ -1290,7 +1293,11 @@ def render_frame(
     strip: list[Text] = []
     rail_rows: list[Text] = []
     if panel:
-        rail_rows = _rail_panel_rows(rail, PANEL_WIDTH, body_height, palette, hits_filter)
+        rail_rows = (
+            _rail_panel_rows(rail, PANEL_WIDTH, body_height, palette, hits_filter)
+            if rail_ready
+            else []
+        )
 
     # -- assemble -------------------------------------------------------------
     rows: list[Text] = [
@@ -1330,8 +1337,10 @@ def render_frame(
         rows.append(row)
 
     if strip_rows:
-        strip = _strip_rows(
-            rail, width, strip_rows, palette, hits_filter, cursor_line=caret_pos.line
+        strip = (
+            _strip_rows(rail, width, strip_rows, palette, hits_filter, cursor_line=caret_pos.line)
+            if rail_ready
+            else [Text() for _ in range(strip_rows)]
         )
         if spacer:
             rows.append(Text(" " * PAD))

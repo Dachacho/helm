@@ -271,7 +271,12 @@ def case_alt() -> list[str]:
         if any(line.startswith("z") for line in actual):
             failures.append(f"alt+z typed a `z`: {actual!r}")
 
-        # 3. ctrl+g (0x07) unarchives.
+        # 3. ctrl+g (0x07) unarchives the archived line. Archiving kept the
+        # caret on the vacated row, so walk down onto the archived line first.
+        # Drain first: this harness is the terminal, and a real terminal never
+        # lets 40 KB of frames sit unread between keystrokes.
+        session.drain(idle=0.2)
+        session.send(b"\x1b[B")
         session.send(b"\x07")
         session.send(b"\x13")
         actual = wait_for_lines(note, restored)

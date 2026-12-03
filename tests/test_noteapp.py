@@ -110,6 +110,18 @@ async def test_mounts_an_exact_frame_at_every_reference_size(
         assert "timer" not in frame.lower()
 
 
+async def test_the_first_frame_does_not_guess_the_rail(tmp_path: Path) -> None:
+    """A first frame must not say "no dates yet" about a note it has not read."""
+    path = today_note(tmp_path, "- [ ] dentist today 14:00")
+    app = NoteApp(path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        app.rail_ready = False
+        app._paint_now()
+        assert "no dates" not in screen(app)
+        assert "nothing due" not in screen(app)
+
+
 async def test_cursor_starts_on_todays_capture_line(tmp_path: Path) -> None:
     app = NoteApp(tmp_path / "helm.md")
     async with app.run_test(size=(80, 24)) as pilot:

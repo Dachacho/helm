@@ -95,7 +95,9 @@ when a date word is present, so `Lesson 3.3` never becomes 03:00.
 
 A pure function of the note and the clock, never written to. The edited line is
 re-parsed immediately; the whole rail is rebuilt on open, on save, and after the
-note has been idle for 250 ms — not on every keystroke.
+note has been idle for 250 ms — not on every keystroke. Until the first
+projection lands the rail is blank: the first frame never claims an empty state
+it has not read.
 
 Order: **overdue** (oldest first) → **today** (timed before all-day) → **next**
 (dated items in the next 14 days, soonest first) → **later** → **stale**
