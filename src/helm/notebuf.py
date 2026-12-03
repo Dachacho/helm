@@ -1,0 +1,649 @@
+"""The modeless note buffer: lines, one caret, one selection, and undo.
+
+The note is plain text. A buffer is a list of lines plus a caret, and every
+printable key inserts at that caret — there is no mode to enter and none to
+leave. Positions are code points (``Pos``), never bytes and never cells, so
+emoji and CJK move the caret one character at a time. Display width is the
+wrapping helpers' problem: they measure with ``rich.cells.cell_len``, count a
+wide glyph as two cells, and never split a grapheme cluster.
+
+Everything here is pure with respect to the filesystem, the clock and the
+screen. The only writer of a real note file is ``note.Note``; this module just
+edits the list in memory and snapshots it for undo.
+
+Layout vocabulary:
+
+* a **line** is an entry in ``Buffer.lines``;
+* a **visual row** is one screen row of a line after wrapping (a long line
+  produces several, an empty line produces one);
+* a **caret column** is a code-point index in a line, a **display column** is
+  a cell offset inside one visual row.
+"""
+
+from __future__ import annotations
+
+import unicodedata
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+from rich.cells import cell_len
+
+__all__ = [
+    "Buffer",
+    "Pos",
+    "pos_to_visual",
+    "scroll_for",
+    "visual_rows",
+    "visual_to_pos",
+    "wrap_line",
+]
+
+# Undo history is bounded by memory, not by a fixed count: a snapshot stores
+# one pointer per line (strings are shared), so a small note can keep a thousand
+# levels while a 50k-line note keeps a few dozen inside the same pointer budget.
+_MAX_UNDO = 1000
+_UNDO_POINTER_BUDGET = 2_000_000
+_MIN_UNDO = 20
+
+_ZWJ = "\u200d"
+
+
+# ---------------------------------------------------------------------------
+# grapheme-ish clusters, so wrapping never splits a glyph
+# ---------------------------------------------------------------------------
+
+
+def _is_mark(ch: str) -> bool:
+    """True for a combining mark, which belongs to the character before it."""
+    return unicodedata.combining(ch) != 0 or unicodedata.category(ch) in ("Mn", "Me")
+
+
+def _is_variation_selector(ch: str) -> bool:
+    """True for the emoji/text variation selectors, which ride on a base."""
+    point = ord(ch)
+    return 0xFE00 <= point <= 0xFE0F or 0xE0100 <= point <= 0xE01EF
+
+
+def _is_skin_tone(ch: str) -> bool:
+    """True for an emoji skin-tone modifier (U+1F3FB..U+1F3FF)."""
+    return 0x1F3FB <= ord(ch) <= 0x1F3FF
+
+
+def _is_regional_indicator(ch: str) -> bool:
+    """True for the flag letters U+1F1E6..U+1F1FF (a pair renders one flag)."""
+    return 0x1F1E6 <= ord(ch) <= 0x1F1FF
+
+
+def _is_extender(ch: str) -> bool:
+    return _is_mark(ch) or _is_variation_selector(ch) or _is_skin_tone(ch)
+
+
+def _cluster_end(text: str, start: int) -> int:
+    """End of the grapheme-ish cluster that begins at ``start``.
+
+    This is deliberately approximate: combining marks, variation selectors and
+    skin tones extend the base, a regional-indicator pair is one flag, and a
+    zero-width joiner pulls in the next base and its extenders. It is enough to
+    keep a wrapped row from starting or ending inside something that renders as
+    one glyph.
+    """
+    length = len(text)
+    index = start + 1
+    if (
+        _is_regional_indicator(text[start])
+        and index < length
+        and _is_regional_indicator(text[index])
+    ):
+        index += 1
+    while index < length:
+        ch = text[index]
+        if _is_extender(ch):
+            index += 1
+            continue
+        if ch == _ZWJ:
+            index += 1
+            if index < length:
+                index += 1
+                while index < length and _is_extender(text[index]):
+                    index += 1
+            continue
+        break
+    return index
+
+
+# ---------------------------------------------------------------------------
+# positions
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, order=True)
+class Pos:
+    """A caret position: a line index and a code-point index inside that line."""
+
+    line: int
+    col: int
+
+
+def _clamp_pos(lines: Sequence[str], pos: Pos) -> Pos:
+    """Clamp ``pos`` into the document; never raises."""
+    if not lines:
+        return Pos(0, 0)
+    line = max(0, min(pos.line, len(lines) - 1))
+    col = max(0, min(pos.col, len(lines[line])))
+    return Pos(line, col)
+
+
+# ---------------------------------------------------------------------------
+# wrapping
+# ---------------------------------------------------------------------------
+
+
+def wrap_line(text: str, width: int) -> list[tuple[int, int]]:
+    """Split ``text`` into ``(start, end)`` code-point spans, one per row.
+
+    ``width`` is in terminal cells; a CJK character or an emoji counts as two.
+    A cluster wider than ``width`` still gets a row of its own rather than an
+    infinite loop, and a non-positive width behaves like one cell. The spans
+    always tile the line: the first starts at 0, every end is the next start,
+    and the last ends at ``len(text)``. An empty line is one empty span.
+    """
+    if not text:
+        return [(0, 0)]
+    width = max(1, width)
+    spans: list[tuple[int, int]] = []
+    start = 0
+    cells = 0
+    index = 0
+    length = len(text)
+    while index < length:
+        end = _cluster_end(text, index)
+        size = cell_len(text[index:end])
+        if cells + size > width and index > start:
+            spans.append((start, index))
+            start = index
+            cells = 0
+            continue
+        cells += size
+        index = end
+    spans.append((start, length))
+    return spans
+
+
+def visual_rows(lines: Sequence[str], width: int) -> list[tuple[int, int, int]]:
+    """Every visual row of the document as ``(line, start, end)``.
+
+    In document order. A row is a code-point span, not a string, so callers can
+    slice, measure and position the caret without copying text.
+    """
+    rows: list[tuple[int, int, int]] = []
+    for line_number, text in enumerate(lines):
+        for start, end in wrap_line(text, width):
+            rows.append((line_number, start, end))
+    return rows
+
+
+def _row_index(rows: Sequence[tuple[int, int, int]], pos: Pos) -> int:
+    """Index of the visual row that holds ``pos``.
+
+    A caret on a wrap boundary (the end of one row and the start of the next)
+    belongs to the following row, so it is drawn at column zero instead of one
+    cell past the right edge.
+    """
+    if not rows:
+        return 0
+    best = 0
+    for index, (line, start, end) in enumerate(rows):
+        if line > pos.line:
+            break
+        if line == pos.line:
+            best = index
+            if start <= pos.col < end:
+                return index
+    return best
+
+
+def _pos_in_span(text: str, line: int, start: int, end: int, goal: int) -> Pos:
+    """The caret inside ``start..end`` closest to the display column ``goal``.
+
+    Never lands inside a wide glyph: if ``goal`` points at the second cell of a
+    CJK character the caret stops before it.
+    """
+    cells = 0
+    index = start
+    while index < end:
+        size = cell_len(text[index])
+        if cells + size > goal:
+            break
+        cells += size
+        index += 1
+    return Pos(line, index)
+
+
+def pos_to_visual(lines: Sequence[str], width: int, pos: Pos) -> tuple[int, int]:
+    """Map a caret to ``(visual_row, display_col)`` in terminal cells."""
+    if not lines:
+        return 0, 0
+    pos = _clamp_pos(lines, pos)
+    rows = visual_rows(lines, width)
+    row = _row_index(rows, pos)
+    line, start, _ = rows[row]
+    return row, cell_len(lines[line][start : pos.col])
+
+
+def visual_to_pos(lines: Sequence[str], width: int, row: int, col: int) -> Pos:
+    """Map a visual ``(row, display_col)`` back to a caret, clamped in range."""
+    if not lines:
+        return Pos(0, 0)
+    rows = visual_rows(lines, width)
+    row = max(0, min(row, len(rows) - 1))
+    line, start, end = rows[row]
+    return _pos_in_span(lines[line], line, start, end, max(0, col))
+
+
+def scroll_for(cursor_row: int, scroll: int, height: int) -> int:
+    """The smallest change to ``scroll`` that keeps ``cursor_row`` visible.
+
+    ``scroll`` is the first visible row, ``height`` the viewport in rows. A row
+    already inside the window leaves the scroll untouched; a row above it puts
+    the caret on the top edge, a row below puts it on the bottom edge. Never
+    negative, never a centre jump.
+    """
+    scroll = max(0, scroll)
+    cursor_row = max(cursor_row, 0)
+    if height <= 0:
+        return cursor_row
+    if cursor_row < scroll:
+        return cursor_row
+    if cursor_row >= scroll + height:
+        return cursor_row - height + 1
+    return scroll
+
+
+# ---------------------------------------------------------------------------
+# undo snapshots
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Snapshot:
+    """Frozen state of the buffer, taken immediately before a text mutation."""
+
+    lines: tuple[str, ...]
+    cursor: Pos
+    anchor: Pos | None
+
+
+# ---------------------------------------------------------------------------
+# the buffer
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Buffer:
+    """Lines, a caret and an optional selection anchor.
+
+    The model is modeless: ``insert`` replaces the selection, ``backspace`` and
+    ``delete`` delete it, and every other method is a movement. Text mutations
+    push an undo snapshot first; movements do not.
+    """
+
+    lines: list[str]
+    cursor: Pos
+    anchor: Pos | None = None
+    _undo: list[_Snapshot] = field(default_factory=list, repr=False, compare=False)
+    _redo: list[_Snapshot] = field(default_factory=list, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if not self.lines:
+            self.lines = [""]
+        self.cursor = _clamp_pos(self.lines, self.cursor)
+        if self.anchor is not None:
+            self.anchor = _clamp_pos(self.lines, self.anchor)
+
+    # -- construction -------------------------------------------------------
+
+    @classmethod
+    def from_lines(cls, lines: Sequence[str], cursor: Pos | None = None) -> Buffer:
+        """Build a buffer over a copy of ``lines``; an empty note is one line."""
+        data = list(lines) if lines else [""]
+        return cls(lines=data, cursor=cursor if cursor is not None else Pos(0, 0))
+
+    # -- reading ------------------------------------------------------------
+
+    def text(self) -> str:
+        """The whole buffer as one string, lines joined with ``\\n``."""
+        return "\n".join(self.lines)
+
+    def selection(self) -> tuple[Pos, Pos] | None:
+        """The ordered selection, or ``None`` when the anchor is absent/equal."""
+        if self.anchor is None or self.anchor == self.cursor:
+            return None
+        if self.anchor < self.cursor:
+            return self.anchor, self.cursor
+        return self.cursor, self.anchor
+
+    def selected_text(self) -> str:
+        """The selected text, with ``\\n`` between lines; ``""`` if none."""
+        selected = self.selection()
+        if selected is None:
+            return ""
+        start, end = selected
+        if start.line == end.line:
+            return self.lines[start.line][start.col : end.col]
+        chunks = [self.lines[start.line][start.col :]]
+        chunks.extend(self.lines[start.line + 1 : end.line])
+        chunks.append(self.lines[end.line][: end.col])
+        return "\n".join(chunks)
+
+    # -- undo plumbing ------------------------------------------------------
+
+    def _snapshot(self) -> _Snapshot:
+        return _Snapshot(tuple(self.lines), self.cursor, self.anchor)
+
+    def _undo_limit(self) -> int:
+        """How many snapshots fit in the pointer budget for this note."""
+        lines = len(self.lines)
+        if lines <= 0:
+            return _MAX_UNDO
+        return max(_MIN_UNDO, min(_MAX_UNDO, _UNDO_POINTER_BUDGET // lines))
+
+    def _trim_undo(self) -> None:
+        limit = self._undo_limit()
+        while len(self._undo) > limit:
+            del self._undo[0]
+
+    def _push_undo(self) -> None:
+        self._undo.append(self._snapshot())
+        self._trim_undo()
+        self._redo.clear()
+
+    def _restore(self, snapshot: _Snapshot) -> None:
+        self.lines[:] = snapshot.lines
+        self.cursor = snapshot.cursor
+        self.anchor = snapshot.anchor
+
+    def undo(self) -> None:
+        """Restore the state before the last text mutation; no-op when empty."""
+        if not self._undo:
+            return
+        self._redo.append(self._snapshot())
+        self._restore(self._undo.pop())
+
+    def redo(self) -> None:
+        """Re-apply the last undone mutation; no-op when nothing was undone."""
+        if not self._redo:
+            return
+        self._undo.append(self._snapshot())
+        self._trim_undo()
+        self._restore(self._redo.pop())
+
+    # -- selection deletion -------------------------------------------------
+
+    def _delete_selection(self) -> bool:
+        """Delete the selected range in place; ``True`` if something went."""
+        selected = self.selection()
+        if selected is None:
+            return False
+        start, end = selected
+        head = self.lines[start.line][: start.col]
+        tail = self.lines[end.line][end.col :]
+        self.lines[start.line] = head + tail
+        del self.lines[start.line + 1 : end.line + 1]
+        self.cursor = start
+        self.anchor = None
+        return True
+
+    # -- writing ------------------------------------------------------------
+
+    def insert(self, text: str) -> None:
+        """Insert ``text`` at the caret, replacing the selection.
+
+        Newlines in ``text`` split lines, so a pasted block keeps its shape.
+        """
+        clean = text.replace("\r\n", "\n").replace("\r", "\n")
+        if not clean:
+            return
+        self._push_undo()
+        self._delete_selection()
+        parts = clean.split("\n")
+        line_number = self.cursor.line
+        col = self.cursor.col
+        line = self.lines[line_number]
+        head, tail = line[:col], line[col:]
+        if len(parts) == 1:
+            self.lines[line_number] = head + parts[0] + tail
+            self.cursor = Pos(line_number, col + len(parts[0]))
+        else:
+            self.lines[line_number] = head + parts[0]
+            at = line_number + 1
+            for part in parts[1:-1]:
+                self.lines.insert(at, part)
+                at += 1
+            self.lines.insert(at, parts[-1] + tail)
+            self.cursor = Pos(at, len(parts[-1]))
+        self.anchor = None
+
+    def newline(self) -> None:
+        """Split the current line at the caret; the caret starts the new line."""
+        self._push_undo()
+        self._delete_selection()
+        line_number = self.cursor.line
+        col = self.cursor.col
+        line = self.lines[line_number]
+        self.lines[line_number] = line[:col]
+        self.lines.insert(line_number + 1, line[col:])
+        self.cursor = Pos(line_number + 1, 0)
+        self.anchor = None
+
+    def backspace(self) -> None:
+        """Delete the selection, else the character before the caret.
+
+        At the start of a line this joins it onto the previous one.
+        """
+        if self.selection() is not None:
+            self._push_undo()
+            self._delete_selection()
+            return
+        line_number = self.cursor.line
+        col = self.cursor.col
+        if col > 0:
+            self._push_undo()
+            line = self.lines[line_number]
+            self.lines[line_number] = line[: col - 1] + line[col:]
+            self.cursor = Pos(line_number, col - 1)
+            self.anchor = None
+        elif line_number > 0:
+            self._push_undo()
+            previous = self.lines[line_number - 1]
+            self.lines[line_number - 1] = previous + self.lines[line_number]
+            del self.lines[line_number]
+            self.cursor = Pos(line_number - 1, len(previous))
+            self.anchor = None
+
+    def delete(self) -> None:
+        """Delete the selection, else the character after the caret.
+
+        At the end of a line this joins the next line onto this one.
+        """
+        if self.selection() is not None:
+            self._push_undo()
+            self._delete_selection()
+            return
+        line_number = self.cursor.line
+        col = self.cursor.col
+        line = self.lines[line_number]
+        if col < len(line):
+            self._push_undo()
+            self.lines[line_number] = line[:col] + line[col + 1 :]
+            self.anchor = None
+        elif line_number < len(self.lines) - 1:
+            self._push_undo()
+            self.lines[line_number] = line + self.lines[line_number + 1]
+            del self.lines[line_number + 1]
+            self.anchor = None
+
+    # -- movement -----------------------------------------------------------
+
+    def _begin_move(self, extend: bool) -> None:
+        """Start a movement: keep the anchor when extending, drop it otherwise."""
+        if extend:
+            if self.anchor is None:
+                self.anchor = self.cursor
+        else:
+            self.anchor = None
+
+    def _line_view(self, width: int) -> tuple[str, list[tuple[int, int]], int, int]:
+        """``(text, spans, span_index, display_col)`` for the caret's line."""
+        text = self.lines[self.cursor.line]
+        spans = wrap_line(text, width)
+        index = _span_index(spans, self.cursor.col)
+        goal = cell_len(text[spans[index][0] : self.cursor.col])
+        return text, spans, index, goal
+
+    def left(self) -> None:
+        """Move one code point left; a selection collapses to its start."""
+        selected = self.selection()
+        self.anchor = None
+        if selected is not None:
+            self.cursor = selected[0]
+            return
+        line_number = self.cursor.line
+        col = self.cursor.col
+        if col > 0:
+            self.cursor = Pos(line_number, col - 1)
+        elif line_number > 0:
+            self.cursor = Pos(line_number - 1, len(self.lines[line_number - 1]))
+
+    def right(self) -> None:
+        """Move one code point right; a selection collapses to its end."""
+        selected = self.selection()
+        self.anchor = None
+        if selected is not None:
+            self.cursor = selected[1]
+            return
+        line_number = self.cursor.line
+        col = self.cursor.col
+        if col < len(self.lines[line_number]):
+            self.cursor = Pos(line_number, col + 1)
+        elif line_number < len(self.lines) - 1:
+            self.cursor = Pos(line_number + 1, 0)
+
+    def up(self, width: int, extend: bool = False) -> None:
+        """Move one visual row up, keeping the display column when possible."""
+        self._begin_move(extend)
+        line_number = self.cursor.line
+        text, spans, index, goal = self._line_view(width)
+        if index > 0:
+            start, end = spans[index - 1]
+            self.cursor = _pos_in_span(text, line_number, start, end, goal)
+        elif line_number > 0:
+            previous = line_number - 1
+            previous_text = self.lines[previous]
+            spans = wrap_line(previous_text, width)
+            start, end = spans[-1]
+            self.cursor = _pos_in_span(previous_text, previous, start, end, goal)
+
+    def down(self, width: int, extend: bool = False) -> None:
+        """Move one visual row down, keeping the display column when possible."""
+        self._begin_move(extend)
+        line_number = self.cursor.line
+        text, spans, index, goal = self._line_view(width)
+        if index < len(spans) - 1:
+            start, end = spans[index + 1]
+            self.cursor = _pos_in_span(text, line_number, start, end, goal)
+        elif line_number < len(self.lines) - 1:
+            following = line_number + 1
+            following_text = self.lines[following]
+            spans = wrap_line(following_text, width)
+            start, end = spans[0]
+            self.cursor = _pos_in_span(following_text, following, start, end, goal)
+
+    def home(self, extend: bool = False, *, width: int | None = None) -> None:
+        """Move to the start of the line, or of the current visual row.
+
+        The contract's signature takes no width, so without one this is the
+        start of the logical line. Pass ``width`` and it becomes the start of
+        the wrapped row the caret is on, which is what ``home`` means on screen.
+        """
+        self._begin_move(extend)
+        line_number = self.cursor.line
+        col = 0
+        if width is not None:
+            _, spans, index, _ = self._line_view(width)
+            col = spans[index][0]
+        self.cursor = Pos(line_number, col)
+
+    def end(self, extend: bool = False, *, width: int | None = None) -> None:
+        """Move to the end of the line, or of the current visual row.
+
+        See ``home``: ``width`` turns the logical line end into the wrapped row
+        end without changing the frozen three-argument call shape.
+        """
+        self._begin_move(extend)
+        line_number = self.cursor.line
+        text = self.lines[line_number]
+        col = len(text)
+        if width is not None:
+            _, spans, index, _ = self._line_view(width)
+            col = spans[index][1]
+        self.cursor = Pos(line_number, col)
+
+    def note_home(self, extend: bool = False) -> None:
+        """Move to the very top of the note."""
+        self._begin_move(extend)
+        self.cursor = Pos(0, 0)
+
+    def note_end(self, extend: bool = False) -> None:
+        """Move to the very end of the last line."""
+        self._begin_move(extend)
+        line_number = len(self.lines) - 1
+        self.cursor = Pos(line_number, len(self.lines[line_number]))
+
+    def page(self, delta: int, width: int, viewport: int, extend: bool = False) -> None:
+        """Move ``delta`` pages of ``viewport - 3`` visual rows, saving column."""
+        if delta == 0:
+            return
+        rows = visual_rows(self.lines, width)
+        row = _row_index(rows, self.cursor)
+        line_number, start, _ = rows[row]
+        column = cell_len(self.lines[line_number][start : self.cursor.col])
+        step = max(1, viewport - 3)
+        target = max(0, min(len(rows) - 1, row + delta * step))
+        self._begin_move(extend)
+        line_number, start, end = rows[target]
+        self.cursor = _pos_in_span(self.lines[line_number], line_number, start, end, column)
+
+    def goto(self, pos: Pos, extend: bool = False) -> None:
+        """Put the caret at ``pos``, clamped into the document."""
+        self._begin_move(extend)
+        self.cursor = _clamp_pos(self.lines, pos)
+
+    # -- selection ----------------------------------------------------------
+
+    def select_all(self) -> None:
+        """Select the whole note, caret at the end."""
+        self.anchor = Pos(0, 0)
+        line_number = len(self.lines) - 1
+        self.cursor = Pos(line_number, len(self.lines[line_number]))
+
+    def select_line(self) -> None:
+        """Select the current line's text, caret at its end."""
+        self.anchor = Pos(self.cursor.line, 0)
+        self.cursor = Pos(self.cursor.line, len(self.lines[self.cursor.line]))
+
+    def clear_selection(self) -> None:
+        """Drop the selection without moving the caret or touching text."""
+        self.anchor = None
+
+
+# ---------------------------------------------------------------------------
+# span helpers
+# ---------------------------------------------------------------------------
+
+
+def _span_index(spans: Sequence[tuple[int, int]], col: int) -> int:
+    """Index of the span that holds ``col``; a boundary belongs to the next."""
+    for index, (start, end) in enumerate(spans):
+        if start <= col < end:
+            return index
+    return max(0, len(spans) - 1)
