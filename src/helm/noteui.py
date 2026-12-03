@@ -1124,7 +1124,15 @@ def render_frame(
             window_stale = {index: cache.stale[index] for index in shown if index in cache.stale}
         else:
             window_stale = _stale_map(body_lines, shown, now)
-        ghost_line = capture if (capture is not None and capture == caret_pos.line) else None
+        ghost_line = (
+            capture
+            if (
+                capture is not None
+                and capture == caret_pos.line
+                and not body_lines[capture].strip()
+            )
+            else None
+        )
         marker_redundant = (
             new_scroll == 0
             and bool(visible)

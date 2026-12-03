@@ -162,6 +162,17 @@ async def test_typing_and_enter_keeps_the_newest_line_at_the_top_and_saves(
         )
 
 
+async def test_typing_on_the_capture_line_is_painted_at_once(tmp_path: Path) -> None:
+    """The ghost is a placeholder for an empty line, never a cover for text."""
+    app = NoteApp(tmp_path / "helm.md")
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        await type_text(pilot, "hello")
+        painted = screen(app)
+        assert "▌ hello" in painted
+        assert "type — it goes on top" not in painted
+
+
 async def test_enter_away_from_capture_is_an_ordinary_newline(tmp_path: Path) -> None:
     path = today_note(tmp_path, "- [ ] one", "- [ ] two")
     app = NoteApp(path)

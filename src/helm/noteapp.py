@@ -303,6 +303,10 @@ class NoteApp(App[None]):
         self.message: str | None = None
         #: True once a fatal signal has saved (or reported) and asked to exit.
         self._signal_exit = False
+        #: A paint is already scheduled for the next event-loop turn.
+        self._paint_pending = False
+        #: Completed paints; the burst test counts frames, not keystrokes.
+        self.paints = 0
         # Search is the one transient that changes what typing means.
         self.search_open = False
         self.query = ""
@@ -513,6 +517,28 @@ class NoteApp(App[None]):
         return "\n".join(line.plain for line in self.frame.lines)
 
     def _paint(self, width: int | None = None, height: int | None = None) -> None:
+        """Ask for one paint of the latest state; a burst of edits gets one frame.
+
+        Composing on every keystroke is what leaves the terminal parked on an
+        old row while a queue of frames waits behind it. The request is
+        coalesced: the first mutation schedules a paint for the next event-loop
+        turn, later ones in the same turn only mark it dirty, and the frame that
+        is finally composed reads the caret and the scroll at paint time. No
+        intermediate frame can win, so the caret's row is always current.
+        """
+        if not self.is_mounted or self._paint_pending:
+            return
+        self._paint_pending = True
+        try:
+            asyncio.get_running_loop().call_soon(self._paint_frame)
+        except RuntimeError:  # no running loop (a plain unit test): paint now
+            self._paint_frame()
+
+    def _paint_frame(self) -> None:
+        self._paint_pending = False
+        self._paint_now()
+
+    def _paint_now(self, width: int | None = None, height: int | None = None) -> None:
         if not self.is_mounted:
             return
         try:
@@ -556,7 +582,8 @@ class NoteApp(App[None]):
             **extra,
         )
         self.scroll = self.frame.scroll
-        screen.update(Text("\n").join(self.frame.lines))
+        screen.update(Text("\n").join(self.frame.lines), layout=False)
+        self.paints += 1
         self._place_cursor()
 
     def _place_cursor(self) -> None:
