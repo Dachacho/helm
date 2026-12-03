@@ -262,11 +262,13 @@ def test_bench_measures_a_small_note(tmp_path: Path) -> None:
     assert set(payload) == {
         "lines",
         "open_ms",
+        "rail_ms",
         "compose_p50_ms",
         "compose_p95_ms",
         "rss_mb",
     }
     assert payload["lines"] == 200
+    assert payload["rail_ms"] >= 0
     assert payload["compose_p95_ms"] < 3.0
     assert payload["rss_mb"] > 0
     # the bench is a fixture, not a second note
