@@ -102,6 +102,7 @@ def test_preview_of_an_unreadable_note_is_the_error_body(tmp_path: Path) -> None
     assert len(result.stdout.splitlines()) == 24
     assert "note unavailable · ctrl-l retry" in result.stdout
     assert "type — it goes on top" not in result.stdout
+    assert "type here" not in result.stdout, "a read-only note has no ghost"
     assert "\x1b" not in result.stdout
 
 

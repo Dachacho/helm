@@ -110,11 +110,11 @@ CARD_KEYS = frozenset({"ctrl+/", "ctrl+underscore", "f1"})
 #: It is a choice, never a loss: reload theirs, write yours over theirs, or keep
 #: editing with autosave off until one of the first two is chosen.
 CONFLICT_MESSAGE = (
-    "changed on disk · ctrl-l reload · ctrl-o overwrite · esc keep editing"
+    "changed on disk — ctrl-l reloads · ctrl-o overwrites · esc keeps editing"
 )
 #: The same prompt at 60 columns, where 71 cells cannot fit one footer row.
 CONFLICT_MESSAGE_NARROW = (
-    "changed on disk · ctrl-l reload\nctrl-o overwrite · esc keep editing"
+    "changed on disk — ctrl-l reloads\nctrl-o overwrites · esc keeps editing"
 )
 #: A footer answer to an action lives 1.5 s and never stacks.
 NOTICE_SECONDS = 1.5

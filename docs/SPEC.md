@@ -49,7 +49,7 @@ read the attention paper, take notes
 
 - **Newest day at the top; newest line at the top of its day.** Append is a
   cursor at the top, not a command. On open the cursor sits on a fresh line
-  under today's marker; the `type — it goes on top` row is a ghost
+  under today's marker; the `type here` row is a ghost
   placeholder, never file content.
 - `enter` on that fresh top line commits it and opens a new one above, so the
   newest line is always first. `enter` anywhere else is an ordinary newline.
@@ -121,7 +121,7 @@ below is real output of `helm --demo --preview WxH` with the padding trimmed.
   ────────────────────────────────────────────────────────
                                               ctrl-t today
     ## thu 03 dec
-  ▌ type — it goes on top
+  ▌ type here
     - [ ] apply to one job today
     - [ ] dentist today 14:00 #health
     read the attention paper, take notes
@@ -148,7 +148,7 @@ scrolled-away section label.
   ────────────────────────────────────────────────────────────────────────────
                                                                   ctrl-t today
     ## thu 03 dec
-  ▌ type — it goes on top
+  ▌ type here
     - [ ] apply to one job today
     - [ ] dentist today 14:00 #health
     read the attention paper, take notes
@@ -180,7 +180,7 @@ The note gets 15 lines and the strip grows to three rows.
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
                                                                                                           ctrl-t today
     ## thu 03 dec                                                                │  OVERDUE
-  ▌ type — it goes on top                                                        │  3d late     renew passport
+  ▌ type here                                                                    │  3d late     renew passport
     - [ ] apply to one job today                                                 │
     - [ ] dentist today 14:00 #health                                            │  TODAY
     read the attention paper, take notes                                         │  14:00       dentist
@@ -244,7 +244,7 @@ muted. Done lines are muted and struck, never dimmed (SGR dim is terminal-
 dependent and fell under 4.5:1 on the review terminal), and stale lines are
 muted — never below 4.5:1 against the paper — and `faint` is for rules, the
 divider, brackets and tags only. Rail `when` is words, never punctuation: `all day`, `3d late`, `9d`.
-The ghost is `type — it goes on top`; an unreadable note paints
+The ghost is `type here`; an unreadable note paints
 `note unavailable · ctrl-l retry` and the `~`-shortened path as the body, with
 no ghost, no caret and no rail. The header date is unpadded (`thu 3 dec ·
 09:41`); the note's own `## thu 03 dec` keeps the bytes the user typed. A search
@@ -255,7 +255,7 @@ Every empty state is written:
 
 | State | What the screen says |
 |---|---|
-| no note yet | cursor on line 1, ghost `type — it goes on top`; rail `no dates yet — add one to a line` |
+| no note yet | cursor on line 1, ghost `type here`; rail `no dates yet — add one to a line` |
 | prose only | rail `no dates — ctrl-d makes a task` |
 | nothing left today (everything open is done) | rail `nothing due today` |
 | no search hits | `no match · esc`; under three characters, no message |
@@ -363,8 +363,8 @@ note empty; that note is never written, and the screen offers `ctrl-l` to retry.
 Each load and each save also records `(st_mtime_ns, st_size)`; if the file
 changed underneath, the save raises `NoteChangedOnDisk` before touching a byte,
 so a second window or `helm add` is never clobbered. The app turns that refusal
-into one footer prompt — `changed on disk · ctrl-l reload · ctrl-o overwrite ·
-esc keep editing` — stops autosave, and refuses `ctrl-q` until the reader
+into one footer prompt — `changed on disk — ctrl-l reloads · ctrl-o
+overwrites · esc keeps editing` — stops autosave, and refuses `ctrl-q` until the reader
 chooses; `ctrl-o` is the one explicit overwrite and `ctrl-l` is the one explicit
 discard. A fatal `SIGTERM`/`SIGHUP`/`SIGINT` restores the terminal, prints
 `helm: not saved — file changed on disk` to stderr and exits 1 rather than

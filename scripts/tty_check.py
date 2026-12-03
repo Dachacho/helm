@@ -10,7 +10,7 @@ waits for the first frame, then types two real lines, completes one, undoes it,
 searches, returns to today and quits. After exit it reads the note the app wrote
 and checks the raw stream restored the terminal: alt-screen off, cursor shown,
 no traceback. The first frame is checked against the v0.4.1 copy: the ghost is
-``type — it goes on top``, the chrome date is unpadded, the footer names the six
+``type here``, the chrome date is unpadded, the footer names the six
 keys, and no cut v0.3 surface appears. It exits 0 only when every size passes.
 
 The four boundary repros the reviews demanded (alt chords, SIGTERM mid-typing,
@@ -46,7 +46,7 @@ CURSOR_SHOW = "\x1b[?25h"
 
 #: v0.4.1 copy, spelled out here on purpose: the check asserts what a user sees,
 #: not what ``helm.noteui`` happens to export.
-GHOST = "type — it goes on top"
+GHOST = "type here"
 FOOTER_KEYS = ("ctrl-d", "ctrl-f", "ctrl-r", "ctrl-n", "ctrl-/", "ctrl-q")
 
 FIRST_LINE = "dentist tomorrow 14:00 #health"

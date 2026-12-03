@@ -36,7 +36,7 @@ SIZES = {
 }
 
 #: v0.4.1 copy: the ghost names where the line goes, not what typing does.
-GHOST = "type — it goes on top"
+GHOST = "type here"
 
 #: The chrome clock is unpadded: `thu 3 dec · 16:49`. The note's own marker is
 #: `## thu 03 dec` and keeps the bytes the user typed.
@@ -191,7 +191,7 @@ def test_preview_is_exact_at_every_reference_size(size: str) -> None:
 
     frame = "\n".join(lines)
     assert "helm" in lines[0]
-    # v0.4.1: the ghost is `type — it goes on top`; the old sentence is gone.
+    # v0.4.2: the ghost is `type here`; both old sentences are gone.
     assert f"▌ {GHOST}" in frame, f"{size} lost the v0.4.1 ghost line"
     assert "type a line" not in frame
 

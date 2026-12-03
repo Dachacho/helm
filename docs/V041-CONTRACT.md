@@ -178,7 +178,7 @@ AUTOSAVE_MAX = 1.0
   `·` remains only as the separator before a tag or an age in the note body.
 - Sticky marker drops the duplicated date when the note's first visible row is
   that marker; the hint stays.
-- Copy: ghost `type — it goes on top`; error `note unavailable · ctrl-l retry`
+- Copy: ghost `type here`; error `note unavailable · ctrl-l retry`
   with the `~`-shortened path on the next body row; keys card labels from
   `05-design-changes.md`.
 

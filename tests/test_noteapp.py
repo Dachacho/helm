@@ -170,7 +170,7 @@ async def test_typing_on_the_capture_line_is_painted_at_once(tmp_path: Path) -> 
         await type_text(pilot, "hello")
         painted = screen(app)
         assert "▌ hello" in painted
-        assert "type — it goes on top" not in painted
+        assert "type here" not in painted
 
 
 async def test_enter_away_from_capture_is_an_ordinary_newline(tmp_path: Path) -> None:

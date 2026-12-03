@@ -44,7 +44,7 @@ Real output of `helm --demo --preview 80x24`:
   ────────────────────────────────────────────────────────────────────────────
                                                                   ctrl-t today
     ## thu 03 dec
-  ▌ type — it goes on top
+  ▌ type here
     - [ ] apply to one job today
     - [ ] dentist today 14:00 #health
     read the attention paper, take notes
@@ -75,7 +75,7 @@ The minimum. The note keeps 10 rows and the rail becomes a two-row strip:
   ────────────────────────────────────────────────────────
                                               ctrl-t today
     ## thu 03 dec
-  ▌ type — it goes on top
+  ▌ type here
     - [ ] apply to one job today
     - [ ] dentist today 14:00 #health
     read the attention paper, take notes
@@ -179,7 +179,7 @@ no database. `helm` without a TTY prints the note path and a hint.
   wide sizes. Uppercase only for rail section labels.
 - Metadata is dim, content is body, rules are faint. Done lines are struck
   through, never green.
-- Every empty state is written: `type — it goes on top`,
+- Every empty state is written: `type here`,
   `no dates yet — add one to a line`, `no dates — ctrl-d makes a task`,
   `nothing due today`, `no match · esc`,
   `note unavailable · ctrl-l retry` with the path on the next row.

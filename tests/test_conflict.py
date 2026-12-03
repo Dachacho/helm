@@ -233,7 +233,7 @@ async def test_the_prompt_at_sixty_columns_says_every_key(tmp_path: Path) -> Non
         await conflict_open(pilot, app)
 
         painted = screen(app)
-        for word in ("changed on disk", "ctrl-l reload", "ctrl-o overwrite", "esc keep editing"):
+        for word in ("changed on disk", "ctrl-l reloads", "ctrl-o overwrites", "esc keeps editing"):
             assert word in painted, painted
 
 

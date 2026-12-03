@@ -98,7 +98,7 @@ CARD_TWO_COLUMN_MIN = 72
 #: A search shorter than this is silent: no counter, no `no match`.
 SEARCH_FLOOR = 3
 
-GHOST = "type — it goes on top"
+GHOST = "type here"
 # The rail computes its designed empty state during ``build_rail`` and carries
 # it on ``Rail.message``. A first frame may hold a bare ``Rail(())``; the
 # generic line is the cheap fallback, so the renderer never re-parses the note.
@@ -935,7 +935,7 @@ _KEYS_CARD: tuple[tuple[str, str, str], ...] = (
     ("ctrl-s", "save now · autosaves", "save"),
     ("ctrl-l", "reload from disk", "reload"),
     ("ctrl-/", "this card", "this card"),
-    ("esc", "close, never destroys", "close"),
+    ("esc", "close", "close"),
     ("ctrl-shift-r", "archive · shifted", "archive"),
     ("alt-r", "archive · alt", "archive"),
     ("ctrl-shift-z", "redo · shifted", "redo"),

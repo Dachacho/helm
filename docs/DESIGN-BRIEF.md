@@ -91,7 +91,7 @@ read the attention paper, take notes
 
 - **Newest day at the top. Newest line at the top of its day.** Append is a
   cursor at the top, not a command. On open the cursor sits on a fresh line
-  under today's marker; the `type — it goes on top` row in the frames is
+  under today's marker; the `type here` row in the frames is
   a ghost placeholder, not file content. It disappears on the first keystroke
   or when the cursor moves away without typing.
 - **`enter` on that fresh top line commits it and opens a new one above**, so
@@ -172,7 +172,7 @@ full of dated lines is not evidence that the rail will always be full.
   ────────────────────────────────────────────────────────
                                               ctrl-t today
     ## thu 03 dec
-  ▌ type — it goes on top
+  ▌ type here
     - [ ] apply to one job today
     - [ ] dentist today 14:00 #health
     read the attention paper, take notes
@@ -200,7 +200,7 @@ There is no hero, no receipt, no weather.
   ────────────────────────────────────────────────────────────────────────────
                                                                   ctrl-t today
     ## thu 03 dec
-  ▌ type — it goes on top
+  ▌ type here
     - [ ] apply to one job today
     - [ ] dentist today 14:00 #health
     read the attention paper, take notes
@@ -232,7 +232,7 @@ reference size: one screen, one column, the note obviously first.
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
                                                                                                           ctrl-t today
     ## thu 03 dec                                                                │  OVERDUE
-  ▌ type — it goes on top                                                        │  3d late     renew passport
+  ▌ type here                                                                    │  3d late     renew passport
     - [ ] apply to one job today                                                 │
     - [ ] dentist today 14:00 #health                                            │  TODAY
     read the attention paper, take notes                                         │  14:00       dentist
@@ -372,7 +372,8 @@ Five rules, in order of enforcement:
 | `ctrl-t` `ctrl-n` | jump to today's capture line / next rail row |
 | `ctrl-z` `ctrl-shift-z` / `alt-z` | undo / redo |
 | `ctrl-s` `ctrl-q` | save now (autosave is on) / quit |
-| `ctrl-l` | reload the file when it changed on disk and the buffer is clean |
+| `ctrl-l` | reload the file when it changed on disk and the buffer is clean; in a save conflict, take their file |
+| `ctrl-o` | overwrite the changed file with this buffer, once |
 | `ctrl-/` / `F1` | one static keys card; any key closes it |
 | `esc` | close the transient, clear the selection |
 
@@ -502,8 +503,8 @@ no timer; all new tests plus the existing suite green; `ruff` clean.
    a few seconds. Save on quit and on blur; never lose a completed line.
 4. **External edits.** The note is a file; the user may edit it in another
    editor. Check mtime on focus. If the buffer is clean, reload; if dirty, stop
-   autosave and show one footer prompt: `changed on disk · ctrl-l reload ·
-   ctrl-o overwrite · esc keep editing`. Ever clobbering a dirty buffer, or
+   autosave and show one footer prompt: `changed on disk — ctrl-l reloads ·
+   ctrl-o overwrites · esc keeps editing`. Ever clobbering a dirty buffer, or
    exiting over one, is the failure this guard exists to prevent.
 5. **The rail may be empty most days** because the audit found almost no dated
    lines. That is why the empty rail is designed, and why `ctrl-d` promotion is

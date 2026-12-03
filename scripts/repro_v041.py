@@ -52,7 +52,7 @@ from tty_check import ALT_SCREEN_OFF, CURSOR_SHOW, Screen
 ALT_SCREEN_ON = "\x1b[?1049h"
 CURSOR_HIDE = "\x1b[?25l"
 
-GHOST = "type — it goes on top"
+GHOST = "type here"
 UNAVAILABLE = "note unavailable · ctrl-l retry"
 
 FAMILY = "👨‍👩‍👧‍👦"

@@ -909,6 +909,17 @@ def test_search_with_no_hits_paints_nothing_in_the_rail():
 # ---------------------------------------------------------------------------
 
 
+def test_v042_copy_is_plain():
+    """The taglines are gone: the ghost and the card say what happens next."""
+    assert GHOST == "type here"
+    labels = {key: label for key, label, _ in _KEYS_CARD}
+    assert labels["esc"] == "close"
+    painted = " ".join(plain_rows(frame(60, 18)))
+    assert "type here" in painted
+    for tagline in ("it goes on top", "the note is the list", "the note is the record"):
+        assert tagline not in painted
+
+
 def test_keys_card_replaces_the_body():
     result = frame(60, 18, card=True)
     assert_exact(result, 60, 18)
