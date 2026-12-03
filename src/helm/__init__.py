@@ -1,3 +1,3 @@
-"""helm — a terminal cockpit for the day."""
+"""helm — a terminal note that sorts itself."""
 
-__version__ = "0.2.1"
+__version__ = "0.4.1"

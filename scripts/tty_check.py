@@ -372,7 +372,7 @@ def run(width: int, height: int) -> list[str]:
     if GHOST not in start:
         failures.append(f"first frame has no capture ghost line ({GHOST!r})")
     if "type a line" in start:
-        failures.append("first frame still shows the v0.4.0 ghost copy")
+        failures.append("first frame still shows the old ghost copy")
     if "NOW" in start:
         failures.append("first frame still shows the v0.3 NOW hero")
     lowered = start.lower()
