@@ -63,9 +63,15 @@ class RailSection:
 
 @dataclass(frozen=True)
 class Rail:
-    """The whole projection, in reading order."""
+    """The whole projection, in reading order.
+
+    ``message`` is the designed empty state, filled by :func:`build_rail` during
+    the projection pass so a renderer never has to re-parse the note to paint an
+    empty rail. It is ``""`` whenever the rail has rows.
+    """
 
     sections: tuple[RailSection, ...]
+    message: str = ""
 
     @property
     def rows(self) -> tuple[RailRow, ...]:
@@ -94,11 +100,19 @@ class Rail:
 
 
 def build_rail(lines: Sequence[str], now: datetime) -> Rail:
-    """Project ``lines`` into the rail. Pure: no I/O, no writes, no clock reads."""
+    """Project ``lines`` into the rail. Pure: no I/O, no writes, no clock reads.
+
+    The empty-state facts are accumulated in the same pass as the rows, so an
+    empty rail carries its message and no caller needs a second parse to paint
+    it.
+    """
     today = now.date()
     buckets: dict[str, list[RailRow]] = {key: [] for key in _SECTION_ORDER}
     stale_ages: dict[date, int | None] = {}
     marker: date | None = None
+    has_prose = False
+    has_content = False
+    has_date = False
 
     for index, text in enumerate(lines):
         if _is_archive_heading(text):
@@ -108,10 +122,15 @@ def build_rail(lines: Sequence[str], now: datetime) -> Rail:
         if info.kind == "marker":
             marker = info.marker
             continue
-        if _is_heading(text):
+        if _is_heading(text) or info.kind == "blank":
             continue
-        if info.kind in {"blank", "prose"}:
+        if info.kind == "prose":
+            has_prose = True
             continue
+
+        has_content = True
+        if info.due is not None or info.repeat is not None:
+            has_date = True
         if info.kind == "task-done" and info.repeat is None:
             continue
         if info.kind not in {"task", "reminder", "task-done"}:
@@ -152,15 +171,15 @@ def build_rail(lines: Sequence[str], now: datetime) -> Rail:
         for key in _SECTION_ORDER
         if buckets[key]
     )
-    return Rail(sections)
+    message = "" if sections else _message_for(has_prose, has_content, has_date)
+    return Rail(sections, message)
 
 
 def empty_message(lines: Sequence[str]) -> str:
-    """The designed empty state for a rail with no rows.
+    """The designed empty state for a note, standalone.
 
-    * a note of prose only -> offer the promotion key
-    * a note that has dated material but nothing waiting -> the note is the record
-    * an empty (or undated-task) note -> the note is the list
+    ``build_rail`` fills :attr:`Rail.message` in its own pass; this helper keeps
+    the same contract for callers and tests that only hold the raw lines.
     """
     has_prose = False
     has_content = False
@@ -182,16 +201,26 @@ def empty_message(lines: Sequence[str]) -> str:
         if info.due is not None or info.repeat is not None:
             has_date = True
 
-    if has_prose and not has_content:
-        return "nothing dated · ctrl-d turns a line into a task"
-    if has_date:
-        return "nothing waiting · the note is the record"
-    return "nothing dated · the note is the list"
+    return _message_for(has_prose, has_content, has_date)
 
 
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
+
+
+def _message_for(has_prose: bool, has_content: bool, has_date: bool) -> str:
+    """The one empty-state decision, shared by the projection and the helper.
+
+    * a note of prose only -> offer the promotion key
+    * a note that has dated material but nothing waiting -> the note is the record
+    * an empty (or undated-task) note -> the note is the list
+    """
+    if has_prose and not has_content:
+        return "nothing dated · ctrl-d turns a line into a task"
+    if has_date:
+        return "nothing waiting · the note is the record"
+    return "nothing dated · the note is the list"
 
 
 def _row(

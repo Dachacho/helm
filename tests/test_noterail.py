@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from helm.noterail import build_rail, empty_message
+from helm.noterail import Rail, build_rail, empty_message
 
 NOW = datetime(2026, 12, 3, 9, 41)
 
@@ -271,3 +271,32 @@ def test_empty_messages_are_the_designed_states():
         empty_message(["## thu 03 dec", "## archive", "- [ ] old"])
         == "nothing dated · the note is the list"
     )
+
+
+def test_projection_carries_the_same_empty_message_as_the_helper():
+    lines = ["## thu 03 dec", "read the attention paper", "take notes"]
+
+    rail = build_rail(lines, NOW)
+
+    assert rail.is_empty()
+    assert rail.message == empty_message(lines)
+
+
+def test_fifty_thousand_line_prose_note_builds_its_message_in_one_pass():
+    prose = "read the attention paper and take notes"
+    lines = ["## thu 03 dec"] + [prose] * 49_999
+    assert len(lines) == 50_000
+
+    rail = build_rail(lines, NOW)
+
+    assert rail.is_empty()
+    assert rail.message == "nothing dated · ctrl-d turns a line into a task"
+
+
+def test_empty_rail_default_has_no_message_and_rows_suppress_it():
+    assert Rail(()).message == ""
+    assert Rail(()).is_empty()
+
+    rail = build_rail(["## thu 03 dec", "- [ ] dentist today 14:00"], NOW)
+    assert not rail.is_empty()
+    assert rail.message == ""
