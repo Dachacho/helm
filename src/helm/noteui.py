@@ -212,6 +212,8 @@ def _styled_slice(
     spans: Sequence[tuple[int, int, str]],
 ) -> Text:
     """One visual row of a line, with the token spans that fall inside it."""
+    if not spans:
+        return Text(text[start:end], style=base)
     out = Text()
     index = start
     for span_start, span_end, style in spans:
@@ -656,11 +658,10 @@ def _card_rows(width: int, height: int, palette: Palette) -> list[Text]:
 # ---------------------------------------------------------------------------
 
 
-def _note_cell(gutter: str, gutter_style: str, piece: Text, text_width: int) -> Text:
-    cell = Text()
-    cell.append(gutter, style=gutter_style or None)
-    cell.append_text(_pad_text(piece, text_width))
-    return cell
+def _note_cell(gutter: str, gutter_style: str, piece: Text, note_width: int) -> Text:
+    cell = Text(gutter, style=gutter_style or None)
+    cell.append_text(piece)
+    return _pad_text(cell, note_width)
 
 
 def _resize_notice(width: int, height: int) -> Frame:
@@ -804,11 +805,10 @@ def render_frame(
                 if age is not None and end == len(text):
                     piece.append(f" · {age}d", style=palette.done)
 
-            _pad_text(piece, text_width)
-
             if show_caret and body_index == caret_body_index:
                 # The caret is a code-point column; the screen cell is measured
                 # with cell_len, so a wide glyph never shifts it.
+                _pad_text(piece, text_width)
                 local = min(max(cursor_col - start, 0), max(0, end - start))
                 _apply_caret(piece, local, palette.warm + _CARET)
                 caret_row_in_body = body_index
@@ -816,7 +816,7 @@ def render_frame(
 
             gutter = "▌ " if line_index == caret_pos.line else "  "
             gutter_style = palette.warm if line_index == caret_pos.line else ""
-            body.append(_note_cell(gutter, gutter_style, piece, text_width))
+            body.append(_note_cell(gutter, gutter_style, piece, note_width))
 
     # -- rail / strip ---------------------------------------------------------
     strip: list[Text] = []
@@ -840,13 +840,16 @@ def render_frame(
 
     for index in range(body_height):
         row = Text(" " * PAD)
-        piece = body[index] if index < len(body) else Text()
+        piece = body[index] if index < len(body) else None
         if panel:
-            row.append_text(_pad_text(piece, note_width))
+            if piece is None:
+                row.append(" " * note_width)
+            else:
+                row.append_text(piece)
             row.append("│", style=palette.whisper)
-            panel_piece = rail_rows[index] if index < len(rail_rows) else Text()
-            row.append_text(_pad_text(panel_piece, PANEL_WIDTH))
-        else:
+            if index < len(rail_rows):
+                row.append_text(rail_rows[index])
+        elif piece is not None:
             row.append_text(piece)
         rows.append(row)
 
