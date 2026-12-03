@@ -57,7 +57,7 @@ read the attention paper, take notes
 - Day markers are inserted automatically on the first write of a new day. They
   are ordinary text: editable, deletable, greppable, and they give every line an
   age without a timestamp on every line.
-- Done lines stay in place: `[x]`, dim, struck through. They leave the rail,
+- Done lines stay in place: `[x]`, muted, struck through. They leave the rail,
   never the note. There is no auto-archive.
 - **Archive** is `## archive` at the bottom of the same file. `ctrl-shift-r`
   (alias `alt-r`) moves the current line there; pressing it on an archived line
@@ -229,7 +229,7 @@ metadata, titles are body; the accent appears only on the cursor bar and times.
   `ctrl-t today` on the right. It never scrolls.
 - **Note.** One column with a one-cell cursor gutter (`▌` accent on the current
   line). Checkbox brackets are faint, titles body, dates muted, tags faint, done
-  lines struck and dim. No line numbers, no fold markers.
+  lines struck and muted. No line numbers, no fold markers.
 - **Rail.** `OVERDUE` / `TODAY` / `NEXT` / `LATER` / `STALE` labels in uppercase
   muted; rows are `when  title` with the time in accent. Below 108 columns it is
   a `NEXT` strip instead of a panel.
@@ -238,9 +238,10 @@ metadata, titles are body; the accent appears only on the cursor bar and times.
 
 **v0.4.1.** Rows are dim metadata, titles muted; the accent appears only on the
 cursor bar and today's timed rail row. Footer keys are bold body weight, labels
-muted. Done lines are muted and dimmed and stale lines are muted — never below
-4.5:1 against the paper — and `faint` is for rules, the divider, brackets and
-tags only. Rail `when` is words, never punctuation: `all day`, `3d late`, `9d`.
+muted. Done lines are muted and struck, never dimmed (SGR dim is terminal-
+dependent and fell under 4.5:1 on the review terminal), and stale lines are
+muted — never below 4.5:1 against the paper — and `faint` is for rules, the
+divider, brackets and tags only. Rail `when` is words, never punctuation: `all day`, `3d late`, `9d`.
 The ghost is `type — it goes on top`; an unreadable note paints
 `note unavailable · ctrl-l retry` and the `~`-shortened path as the body, with
 no ghost, no caret and no rail. The header date is unpadded (`thu 3 dec ·

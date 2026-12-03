@@ -370,13 +370,13 @@ def test_scroll_is_minimal_and_the_caret_lands_on_screen():
     assert_exact(result, 80, 24)
 
 
-def test_done_line_is_faint_and_struck():
+def test_done_line_is_muted_and_struck():
     result = frame(60, 18)
     done = row_with(result, "ship the parser fix")
     styles = styles_for(done, "ship the parser fix")
-    assert any(DARK.muted in style and "dim" in style for style in styles)
+    assert any(DARK.muted in style and "dim" not in style for style in styles)
     assert any("strike" in style for style in styles)
-    # The box is dimmed with the text: one done treatment, not two.
+    # The box is muted with the text: one done treatment, not two.
     assert has_token(done, "- [x]", DARK.muted)
 
 
@@ -411,10 +411,10 @@ def test_stale_rendering_agrees_with_note_stale_age():
 def test_done_and_stale_are_readable_against_the_paper():
     """Done is dimmed, never gone; stale is one step under body, not invisible."""
     assert contrast(DARK.muted, DARK.bg) >= 4.5
-    # `done` is the muted tone plus the terminal's dim attribute: the colour it
-    # dims is already far above the floor, so the pair stays readable.
+    # `done` is the muted tone with a strike, not a terminal dim attribute:
+    # SGR dim is terminal-dependent and fell to 3.76:1 on the review terminal.
     assert DARK.muted in DARK.done
-    assert "dim" in DARK.done
+    assert "dim" not in DARK.done
     assert DARK.stale == DARK.muted
     # faint belongs to rules and brackets only: it is below the text floor.
     assert contrast(DARK.faint, DARK.bg) < 4.5

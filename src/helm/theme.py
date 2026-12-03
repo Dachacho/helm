@@ -2,14 +2,14 @@
 
 The values are the v0.4 design brief's table: the paper is ``#0B0C0E`` and
 ``#E5B567`` is the only warm thing on screen. ``danger`` is for one error line.
-There is no status green: finishing a line is a strike and a dim, not a reward.
+There is no status green: finishing a line is a strike and a muted gray, not a
+reward.
 
 The palette is small on purpose, and every token has a job:
 
 * ``text`` -- the note body, the header, the keys card's key column;
 * ``muted`` -- metadata, labels, rail titles, done and stale text;
-* ``faint`` -- rules, the rail divider, brackets and tags, never body text;
-* ``accent`` -- the cursor gutter and today's timed rail row, nothing else;
+* ``faint`` -- rules, the rail divider, brackets and tags, never body text;* ``accent`` -- the cursor gutter and today's timed rail row, nothing else;
 * ``danger`` -- one error line.
 
 ``mono`` drops every colour and keeps weight and dim, so a terminal without
@@ -90,12 +90,14 @@ class Palette:
 
     @property
     def done(self) -> str:
-        """Done text: muted and dimmed, struck by the caller.
+        """Done text: muted and struck by the caller, never dimmed by the terminal.
 
-        ``muted`` is 7.45:1 against the paper, so the dimmed pair stays readable
-        (>= 4.5:1) instead of disappearing into the background.
+        SGR ``dim`` is terminal-dependent: the reviewer's terminal turned
+        ``#9AA0AA`` into ``#696D74`` = 3.76:1, under the 4.5 floor this spec
+        promises. One explicit muted gray is 7.45:1 and is still a step quieter
+        than body; the strike, not a darkening, is what says "done".
         """
-        return self.style(self.muted, dim=True)
+        return self.style(self.muted)
 
     @property
     def stale(self) -> str:

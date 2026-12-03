@@ -101,7 +101,7 @@ read the attention paper, take notes
 - **Day markers** (`## thu 03 dec`) are inserted automatically on the first write
   of a new day. They are ordinary text: editable, deletable, greppable. They
   give every line an age without a timestamp on every line.
-- **Done lines stay in place.** `[x]`, dim, struck through. They leave the rail
+- **Done lines stay in place.** `[x]`, muted, struck through. They leave the rail
   but never the note. There is no auto-archive.
 - **Archive** is `## archive` at the bottom of the same file. `ctrl-shift-r`
   moves the current line there; `ctrl-z` restores it. Search can still find it.
@@ -293,8 +293,9 @@ recommendation in `01`; the details are the brief's.
 | `accent` | `#E5B567` | cursor bar, times, the one warm thing |
 | `danger` | `#E06C75` | the error line only; overdue is a muted age |
 
-`success` is dropped from v0.3. Finishing is a `✓` glyph, a strike and a dim,
-not a green reward; a second status colour made done look like a score. The
+`success` is dropped from v0.3. Finishing is a `✓` glyph, a strike and a muted
+gray, not a green reward or a terminal dim; a second status colour made done
+look like a score, and SGR dim is the terminal's choice, not helm's. The
 faint value stays `#555B66` (already in `theme.py`), because v0.4 draws more
 rules than v0.3.
 
@@ -308,7 +309,7 @@ rules than v0.3.
   says when you are.
 - **Note.** One column of text with a one-cell cursor gutter (`▌` accent on the
   current line). Checkbox brackets are faint, titles body, dates muted, tags
-  faint, done lines struck and dim, stale lines muted — never below 4.5:1
+  faint, done lines struck and muted, stale lines muted — never below 4.5:1
   against the paper. No line numbers, no fold markers.
 - **Rail.** `OVERDUE` / `TODAY` / `NEXT` / `LATER` / `STALE` in uppercase muted; rows
   are `when  title` with the time in accent. Below 108 terminal columns it is a
