@@ -233,9 +233,12 @@ class RenderCache:
 
             if measured == NO_WRAP:
                 count = 1
-                longest = max(longest, cell_len(text))
+                # A hanging indent narrows a bulleted line's wrap, so the
+                # one-row promise needs room for the marker too; over-rejecting
+                # only falls back to the lazy scan, which is always right.
+                longest = max(longest, cell_len(text) + _marker_cells(text))
             else:
-                count = row_count(text, measured)
+                count = _rows_of(text, measured)
             rows += count
             rows_before.append(rows)
 
@@ -356,6 +359,46 @@ _SCHEDULE_GROUPS = frozenset(("repeat", "date", "time", "ampm", "monthday", "wor
 # `- [x] ` is the only thing that makes a line "done" for styling; the parser
 # stays the authority on behaviour, the renderer only needs the box.
 _BOX_DONE = re.compile(r"^- \[[xX]\]")
+
+#: The bullet a wrapped line hangs under: `- [ ] `, `- [x] ` or `- ` at the
+#: line's first cell. The marker itself stays on the first row, at the gutter.
+_HANGING_RE = re.compile(r"^- \[[ xX]\] |^- ")
+
+
+def _marker_cells(text: str) -> int:
+    """Width of the bullet a line starts with, in cells; zero when none."""
+    match = _HANGING_RE.match(text)
+    return cell_len(match.group(0)) if match is not None else 0
+
+
+def _hanging_indent(text: str, width: int) -> int:
+    """Cells a wrapped continuation row is indented, under the marker's text.
+
+    Zero for a line with no bullet, and clamped to half the text column so a
+    hanging indent can never eat the row it is hanging (and the effective wrap
+    width stays at least half the column).
+    """
+    if width <= 0:
+        return 0
+    return min(_marker_cells(text), width // 2)
+
+
+def _line_width(text: str, width: int) -> int:
+    """The wrap width for one line: the column less its hanging indent.
+
+    A bulleted line wraps ``indent`` cells early, so a continuation row painted
+    ``indent`` spaces in still fits the column exactly. One rule for every
+    caller: the caret, the cache, the visible window and the mouse all count
+    the same rows.
+    """
+    width = max(1, width)
+    indent = _hanging_indent(text, width)
+    return width - indent if indent else width
+
+
+def _rows_of(text: str, width: int) -> int:
+    """Visual rows a line occupies, hanging indent included."""
+    return row_count(text, _line_width(text, width))
 
 
 def _has_schedule(text: str) -> bool:
@@ -558,18 +601,21 @@ def _wrap_rows(text: str, width: int) -> list[tuple[int, int]]:
 
     The guard is in cells, not code points: a 40-character CJK line is 80
     cells, and at a 54-cell column it must wrap instead of being cut. The spans
-    themselves are ``notebuf.wrap_line``'s — the one wrap rule.
+    themselves are ``notebuf.wrap_line``'s -- the one wrap rule -- at the line's
+    own wrap width, which is the column less any hanging indent.
     """
-    if cell_len(text) <= width:
+    wrap = _line_width(text, width)
+    if cell_len(text) <= wrap:
         return [(0, len(text))]
-    return wrap_line(text, width)
+    return wrap_line(text, wrap)
 
 
 def _row_in_line(text: str, width: int, col: int) -> tuple[int, int]:
     """Visual row index inside a line, and the caret's display column."""
-    if cell_len(text) <= width:
+    wrap = _line_width(text, width)
+    if cell_len(text) <= wrap:
         return 0, cell_len(text[:col])
-    rows = wrap_line(text, width)
+    rows = wrap_line(text, wrap)
     for index, (start, end) in enumerate(rows):
         if start <= col < end:
             return index, cell_len(text[start:col])
@@ -583,7 +629,7 @@ def _cursor_visual(lines: Sequence[str], width: int, cursor: Pos) -> tuple[int, 
     """Absolute visual row of the caret and its display column (lazy scan)."""
     row = 0
     for index in range(min(cursor.line, len(lines))):
-        row += row_count(lines[index], width)
+        row += _rows_of(lines[index], width)
     in_line, column = _row_in_line(lines[cursor.line], width, cursor.col)
     return row + in_line, column
 
@@ -594,7 +640,7 @@ def _anchor(lines: Sequence[str], width: int, scroll: int) -> tuple[int, int]:
         return 0, 0
     seen = 0
     for index, text in enumerate(lines):
-        count = row_count(text, width)
+        count = _rows_of(text, width)
         if seen + count > scroll:
             return index, scroll - seen
         seen += count
@@ -1207,8 +1253,20 @@ def _card_rows(
 # ---------------------------------------------------------------------------
 
 
-def _note_cell(marked: bool, piece: Text, note_width: int, palette: Palette) -> Text:
-    """The two-cell gutter plus the row's text: the accent is one cell."""
+def _note_cell(
+    marked: bool,
+    piece: Text,
+    note_width: int,
+    palette: Palette,
+    *,
+    indent: int = 0,
+) -> Text:
+    """The two-cell gutter, the hanging indent, then the row's text.
+
+    ``indent`` is the hanging indent of a wrapped continuation row: blank
+    cells, never part of the line, so no selection or token span can reach
+    them. The accent is one cell and the gutter is never indented.
+    """
 
     cell = Text()
     if marked:
@@ -1216,6 +1274,8 @@ def _note_cell(marked: bool, piece: Text, note_width: int, palette: Palette) -> 
         cell.append(" ")
     else:
         cell.append(" " * GUTTER)
+    if indent > 0:
+        cell.append(" " * indent)
     cell.append_text(piece)
     return _pad_text(cell, note_width)
 
@@ -1342,7 +1402,7 @@ def render_frame(
 
     # -- body ----------------------------------------------------------------
     body: list[Text] = []
-    body_spans: list[tuple[int, int, int]] = []
+    body_spans: list[tuple[int, int, int, int]] = []
     caret_col: int | None = None
     caret_row_in_body: int | None = None
     marker_day: date | None = None
@@ -1456,15 +1516,19 @@ def render_frame(
                     piece.append(f" · {age}d", style=palette.quiet)
 
             on_caret_row = new_scroll + body_index == cursor_row
+            # The first row keeps the marker at the gutter; every wrapped
+            # continuation row hangs under the text after it.
+            indent = _hanging_indent(text, text_width) if start > 0 else 0
             if show_caret and line_index == caret_pos.line and on_caret_row:
-                caret_col = PAD + GUTTER + min(
-                    cell_len(text[start:caret_pos.col]), max(0, text_width - 1)
+                caret_col = PAD + GUTTER + indent + min(
+                    cell_len(text[start:caret_pos.col]),
+                    max(0, text_width - indent - 1),
                 )
                 caret_row_in_body = body_index
 
             marked = line_index == caret_pos.line and on_caret_row
-            body.append(_note_cell(marked, piece, note_width, palette))
-            body_spans.append((line_index, start, end))
+            body.append(_note_cell(marked, piece, note_width, palette, indent=indent))
+            body_spans.append((line_index, start, end, indent))
 
     # -- rail / strip ---------------------------------------------------------
     # Nothing has been searched under three characters, so nothing narrows.
@@ -1524,10 +1588,10 @@ def render_frame(
             line=line_index,
             start=start,
             end=end,
-            x=PAD + GUTTER,
-            indent=0,
+            x=PAD + GUTTER + indent,
+            indent=indent,
         )
-        for index, (line_index, start, end) in enumerate(body_spans)
+        for index, (line_index, start, end, indent) in enumerate(body_spans)
         if index < body_height
     )
 

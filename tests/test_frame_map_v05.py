@@ -16,7 +16,15 @@ from rich.cells import cell_len
 
 from helm.notebuf import Pos, row_count
 from helm.noterail import build_rail
-from helm.noteui import GUTTER, PAD, Frame, FrameRow, RenderCache, render_frame
+from helm.noteui import (
+    GUTTER,
+    PAD,
+    Frame,
+    FrameRow,
+    RenderCache,
+    _line_width,
+    render_frame,
+)
 
 NOW = datetime(2026, 12, 3, 9, 41)
 SIZES = ((60, 18), (80, 24), (120, 40))
@@ -150,7 +158,8 @@ def test_the_rows_tile_the_visible_body_in_screen_order():
         body_rows = BODY_ROWS[width]
         screen_rows = [row.screen_row for row in frame.rows]
         assert screen_rows == list(range(BODY_START, BODY_START + len(screen_rows)))
-        assert len(frame.rows) == min(body_rows, sum(row_count(t, text_width(width)) for t in NOTE))
+        total = sum(row_count(t, _line_width(t, text_width(width))) for t in NOTE)
+        assert len(frame.rows) == min(body_rows, total)
         # Every body screen row is either a note row or blank: nothing is
         # painted outside the map, and no row of the map is missing.
         for index in range(len(frame.rows), body_rows):
@@ -175,7 +184,7 @@ def test_a_note_that_fits_tiles_completely():
     for line, spans in runs.items():
         assert spans[-1][1] == len(NOTE[line])
     # The frame is exactly what the note's own rows add up to.
-    assert len(frame.rows) == sum(row_count(t, text_width(120)) for t in NOTE)
+    assert len(frame.rows) == sum(row_count(t, _line_width(t, text_width(120))) for t in NOTE)
 
 
 def test_the_map_is_the_note_body_only():
@@ -208,7 +217,9 @@ def test_render_cache_rows_before_is_the_row_count_cumulative():
         cache = RenderCache.build(NOTE, NOW, width=tw)
         expected = [0]
         for text in NOTE:
-            expected.append(expected[-1] + row_count(text, tw))
+            # The hanging indent narrows a bulleted line's wrap; the cache and
+            # the frame both count the rows at that effective width.
+            expected.append(expected[-1] + row_count(text, _line_width(text, tw)))
         assert cache.rows_before == tuple(expected), width
 
 
