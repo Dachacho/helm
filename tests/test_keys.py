@@ -93,7 +93,10 @@ async def test_alt_chords_archive_and_redo_without_typing(tmp_path: Path) -> Non
         assert "## archive" in app.buffer.lines
 
         # The terminal-proof spellings do the same job: ctrl-g unarchives the
-        # line the cursor is on and the empty section goes with it.
+        # line the cursor is on and the empty section goes with it. Archiving no
+        # longer drags the caret to the bottom, so walk to the archived line.
+        await pilot.press("ctrl+end")
+        await pilot.pause()
         await pilot.press("ctrl+g")
         await pilot.pause()
         assert "## archive" not in app.buffer.lines

@@ -746,16 +746,8 @@ class NoteApp(App[None]):
         self._changed()
 
     def _replace_lines(self, lines: Sequence[str], cursor: Pos, *, touch: bool = True) -> None:
-        """Swap the whole buffer for ``lines`` through the undoable insert path."""
-        buffer = self.buffer
-        buffer.select_all()
-        text = "\n".join(lines)
-        if text:
-            buffer.insert(text)
-        else:
-            buffer.delete()
-        buffer.goto(cursor)
-        buffer.clear_selection()
+        """Swap the whole buffer for ``lines`` in one undo step."""
+        self.buffer.replace_all(lines, cursor)
         # A whole-buffer move invalidates the prefix cache: the rail worker
         # rebuilds it, so the next paint after a reload or archive is honest.
         self.render_cache = None
@@ -1063,17 +1055,26 @@ class NoteApp(App[None]):
         return False
 
     def _archive(self) -> None:
-        """Archive to ``## archive``, or bring an archived line back to today."""
+        """Archive to ``## archive``, or bring an archived line back to today.
+
+        The reader keeps their place: the caret stays on the vacated line's
+        neighbour and the scroll does not jump to the archive at the bottom. One
+        footer line says what happened.
+        """
         index = self.buffer.cursor.line
         if self._in_archive(index):
             lines, target = unarchive_lines(self.buffer.lines, index, self.now)
             lines = _without_empty_archive(lines, target)
+            message = "moved back to today · ctrl-z undoes"
         else:
-            lines, target = archive_lines(self.buffer.lines, index)
+            lines, _target = archive_lines(self.buffer.lines, index)
+            message = "moved to archive · ctrl-z undoes"
         if lines == self.buffer.lines:
             self._paint()
             return
-        self._replace_lines(lines, Pos(target, 0))
+        caret = min(index, len(lines) - 1)
+        self._replace_lines(lines, Pos(caret, 0))
+        self._show_message(message, seconds=NOTICE_SECONDS)
 
     def _goto_today(self) -> None:
         """``ctrl-t``: today's marker, with a fresh line to type on."""
@@ -1104,6 +1105,7 @@ class NoteApp(App[None]):
         # Undo is a whole-buffer move: the prefix cache cannot be trusted.
         self.render_cache = None
         self._changed()
+        self._show_message("undone · ctrl-y redoes", seconds=NOTICE_SECONDS)
 
     def _redo(self) -> None:
         before = (tuple(self.buffer.lines), self.buffer.cursor, self.buffer.anchor)
@@ -1114,6 +1116,7 @@ class NoteApp(App[None]):
             return
         self.render_cache = None
         self._changed()
+        self._show_message("redone · ctrl-z undoes", seconds=NOTICE_SECONDS)
 
     def _reload(self, *, force: bool = False) -> None:
         """``ctrl-l``: re-read the file.

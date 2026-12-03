@@ -264,14 +264,49 @@ async def test_alt_r_archives_and_undo_brings_the_line_back(tmp_path: Path) -> N
         assert "## archive" in app.buffer.lines
         archive = app.buffer.lines.index("## archive")
         assert app.buffer.lines[archive + 1] == "archive me"
-        assert app.buffer.cursor.line == archive + 1
+        # The reader keeps their place: the caret stays at the vacated line's
+        # neighbour, not at the archive section at the bottom.
+        assert app.buffer.cursor.line == 3
         assert "archive me" not in app.buffer.lines[:archive]
+        assert "moved to archive · ctrl-z undoes" in screen(app)
 
         await pilot.press("ctrl+z")
         await pilot.pause()
         assert app.buffer.lines[3] == "archive me"
         assert "## archive" not in app.buffer.lines
         assert app.buffer.cursor.line == 3
+        assert "undone · ctrl-y redoes" in screen(app)
+
+
+async def test_archive_and_undo_keep_the_viewport_and_the_caret(tmp_path: Path) -> None:
+    body = tuple(f"- [ ] visible line {index:02d}" for index in range(40))
+    path = today_note(tmp_path, *body)
+    app = NoteApp(path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        await pilot.press("pagedown", "pagedown")
+        await pilot.pause()
+        line = app.buffer.cursor.line
+        assert line > 15
+        before_scroll = app.scroll
+        assert before_scroll > 0, "the note never scrolled, so there is nothing to keep"
+        title = app.buffer.lines[line]
+
+        await pilot.press("ctrl+g")
+        await pilot.pause()
+        assert "moved to archive · ctrl-z undoes" in screen(app)
+        assert app.scroll == before_scroll
+        assert app.buffer.cursor.line == line
+        assert app.buffer.lines[line] != title, "a neighbour did not take the row"
+        assert "## archive" in app.buffer.lines
+
+        await pilot.press("ctrl+z")
+        await pilot.pause()
+        assert "undone · ctrl-y redoes" in screen(app)
+        assert app.scroll == before_scroll
+        assert app.buffer.cursor.line == line
+        assert app.buffer.lines[line] == title
+        assert "## archive" not in app.buffer.lines
 
 
 async def test_alt_r_on_an_archived_line_brings_it_back_to_today(tmp_path: Path) -> None:
@@ -284,14 +319,21 @@ async def test_alt_r_on_an_archived_line_brings_it_back_to_today(tmp_path: Path)
         await pilot.pause()
         assert "## archive" in app.buffer.lines
 
+        # The caret stayed on the vacated row's neighbour; walk to the archived
+        # line before pressing archive again.
+        await pilot.press("ctrl+end")
+        await pilot.pause()
         await pilot.press("alt+r")
         await pilot.pause()
         assert app.buffer.lines.count("bring me back") == 1
         # Restored under the capture line, the newest line of today.
         assert app.buffer.lines[2] == "bring me back"
-        assert app.buffer.cursor.line == 2
+        # The viewport stays where the reader was standing: the neighbour of
+        # the vacated archive row, not a jump to the top.
+        assert app.buffer.cursor.line == 3
         # The empty section is dropped, not left as a stub: one writer, one note.
         assert "## archive" not in app.buffer.lines
+        assert "moved back to today · ctrl-z undoes" in screen(app)
 
 
 # ---------------------------------------------------------------------------

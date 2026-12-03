@@ -465,6 +465,23 @@ class Buffer:
             self.cursor = Pos(index, max(0, min(column, len(clean))))
         self.anchor = None
 
+    def replace_all(self, lines: Sequence[str], cursor: Pos | None = None) -> None:
+        """Replace the whole buffer atomically, in one undo step.
+
+        A move — archive, unarchive, today's capture line, a reload — must undo
+        as one thing that also restores the caret it started from. The old
+        select-all-then-insert dance took its snapshot after the selection had
+        already jumped the caret to the end of the note, which is why undo
+        landed at the bottom.
+        """
+        data = [sanitize_text(line, keep_newlines=False) for line in lines] or [""]
+        if data == self.lines:
+            return
+        self._push_undo()
+        self.lines[:] = data
+        self.cursor = _clamp_pos(self.lines, cursor if cursor is not None else self.cursor)
+        self.anchor = None
+
     def newline(self) -> None:
         """Split the current line at the caret; the caret starts the new line."""
         self._push_undo()

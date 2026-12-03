@@ -61,7 +61,11 @@ read the attention paper, take notes
   never the note. There is no auto-archive.
 - **Archive** is `## archive` at the bottom of the same file. `ctrl-shift-r`
   (alias `alt-r`) moves the current line there; pressing it on an archived line
-  brings it back to today; `ctrl-z` restores either move.
+  brings it back to today; `ctrl-z` restores either move. The caret stays on the
+  vacated row's neighbour and the viewport does not jump, and one footer line
+  says `moved to archive · ctrl-z undoes` (or `moved back to today · ctrl-z
+  undoes`). Undo and redo say `undone · ctrl-y redoes` / `redone · ctrl-z
+  undoes`.
 - **Recurrence** is a phrase: `every mon,wed`, `daily`, `weekly`, `monthly`.
   Completing a repeating line keeps `[ ]` and appends `@done 2026-12-03`; the
   next occurrence is computed from that stamp. It is the only metadata token in

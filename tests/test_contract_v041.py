@@ -240,7 +240,10 @@ async def test_alt_chords_archive_and_redo_without_typing(tmp_path: Path) -> Non
         assert "## archive" in app.buffer.lines
         assert not any(line.startswith("z") for line in app.buffer.lines)
 
-        # Terminal-proof chords do the same job.
+        # Terminal-proof chords do the same job. The caret stayed on the
+        # vacated row, so walk to the archived line first.
+        await pilot.press("ctrl+end")
+        await pilot.pause()
         await pilot.press("ctrl+g")
         await pilot.pause()
         assert "## archive" not in app.buffer.lines
