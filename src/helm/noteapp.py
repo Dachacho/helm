@@ -70,6 +70,9 @@ from .note import (
 from .notebuf import Buffer, Pos
 from .noterail import Rail, build_rail
 from .noteui import (
+    DIVIDER,
+    GUTTER,
+    GUTTER_BEFORE_DIVIDER,
     MIN_HEIGHT,
     MIN_WIDTH,
     PAD,
@@ -213,10 +216,14 @@ def _without_empty_archive(lines: Sequence[str], target: int) -> list[str]:
     return kept
 
 
-def _project(lines: Sequence[str], now: datetime) -> tuple[Rail, object | None]:
+def _project(
+    lines: Sequence[str],
+    now: datetime,
+    width: int,
+) -> tuple[Rail, object | None]:
     """Everything the text implies, built off the UI thread: rail and cache."""
     rail = build_rail(lines, now)
-    cache = None if _RENDER_CACHE is None else _RENDER_CACHE.build(lines, now)
+    cache = None if _RENDER_CACHE is None else _RENDER_CACHE.build(lines, now, width)
     return rail, cache
 
 
@@ -307,6 +314,9 @@ class NoteApp(App[None]):
 
     def on_resize(self, event: events.Resize) -> None:
         self._paint(event.size.width, event.size.height)
+        # The cached row prefix was measured at the old text width.
+        if not self.read_only:
+            self._schedule_rail(RAIL_NOW)
 
     # ------------------------------------------------------------------ signals
 
@@ -492,20 +502,27 @@ class NoteApp(App[None]):
         """The note column in cells, mirroring ``render_frame``'s budget."""
         width = self.screen.size.width
         content = max(4, width - 2 * PAD)
-        panel = width >= PANEL_MIN_WIDTH and not self.card
-        note_width = content - (PANEL_WIDTH + 1) if panel else content
-        return max(1, max(8, note_width) - 2)
+        panel = width >= PANEL_MIN_WIDTH and not self.read_only
+        note_width = (
+            content - (PANEL_WIDTH + DIVIDER + GUTTER_BEFORE_DIVIDER) if panel else content
+        )
+        return max(1, max(8, note_width) - GUTTER)
 
     def _viewport_rows(self) -> int:
         """Visible note rows, so ``pgup``/``pgdn`` move one screen."""
         width, height = self.screen.size
-        panel = width >= PANEL_MIN_WIDTH and not self.card
-        strip = 0 if panel or self.card else (STRIP_ROWS if width >= STRIP_MIN_WIDTH else STRIP_ROWS_SMALL)
-        spacer = 0 if panel or self.card else 1
+        panel = width >= PANEL_MIN_WIDTH and not self.read_only
+        show_card = self.card and not self.read_only
+        strip = (
+            0
+            if panel or show_card or self.read_only
+            else (STRIP_ROWS if width >= STRIP_MIN_WIDTH else STRIP_ROWS_SMALL)
+        )
+        spacer = 0 if panel or show_card or self.read_only or width < STRIP_MIN_WIDTH else 1
         footer_rows = 1 if width >= STRIP_MIN_WIDTH else 2
-        footer_rule = 1 if width >= STRIP_MIN_WIDTH else 0
+        footer_rule = 1  # one bottom at every size
         fixed = 2  # header + rule
-        fixed += 1 if self.error else 0
+        fixed += 1 if self.error and not self.read_only else 0
         fixed += 1 if self.search_open else 0
         fixed += 1  # sticky marker
         fixed += strip + spacer + footer_rule + footer_rows
@@ -1117,13 +1134,13 @@ class NoteApp(App[None]):
         self._rail_timer = None
         if self.read_only:
             return
-        self._rail_worker(self._revision, list(self.buffer.lines))
+        self._rail_worker(self._revision, list(self.buffer.lines), self._text_width())
 
     @work(exclusive=True, group="rail")
-    async def _rail_worker(self, revision: int, lines: list[str]) -> None:
+    async def _rail_worker(self, revision: int, lines: list[str], width: int) -> None:
         """Project the note off the UI thread; discard the result if it went stale."""
         now = self.now
-        rail, cache = await asyncio.to_thread(_project, lines, now)
+        rail, cache = await asyncio.to_thread(_project, lines, now, width)
         if revision != self._revision:
             return
         self.rail = rail
