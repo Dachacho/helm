@@ -114,6 +114,97 @@ def test_insert_replaces_the_selection() -> None:
     assert buf.selection() is None
 
 
+def test_insert_sanitises_but_keeps_joiners_and_separators() -> None:
+    family = "👨\u200d👩\u200d👦"
+    buf = Buffer.from_lines([""], Pos(0, 0))
+    buf.insert("a\tb\x1b[2J\x07c\u200cd\u2028e" + family)
+    assert buf.lines == ["a  b[2Jc\u200cd\u2028e" + family]
+    assert buf.cursor == Pos(0, len(buf.lines[0]))
+
+
+def test_insert_sanitises_every_line_of_a_paste() -> None:
+    buf = Buffer.from_lines([""], Pos(0, 0))
+    buf.insert("one\t1\n\x00two\x07")
+    assert buf.lines == ["one  1", "two"]
+    assert buf.cursor == Pos(1, 3)
+
+
+# ---------------------------------------------------------------------------
+# replacing one line: ctrl-d, ctrl-r, ctrl-g
+# ---------------------------------------------------------------------------
+
+
+def test_replace_line_is_one_undo_step() -> None:
+    buf = Buffer.from_lines(["ship the par"], Pos(0, 8))
+    buf.replace_line(0, "- [ ] ship the par", 8)
+    assert buf.lines == ["- [ ] ship the par"]
+    assert buf.cursor == Pos(0, 8)
+    buf.undo()
+    assert buf.lines == ["ship the par"]
+    assert buf.cursor == Pos(0, 8)
+    buf.redo()
+    assert buf.lines == ["- [ ] ship the par"]
+
+
+def test_replace_line_keeps_the_column_when_the_caret_is_none() -> None:
+    buf = Buffer.from_lines(["- [ ] dentist"], Pos(0, 3))
+    buf.replace_line(0, "- [x] dentist")
+    assert buf.lines == ["- [x] dentist"]
+    assert buf.cursor == Pos(0, 3)
+
+
+def test_replace_line_clamps_the_caret_into_the_new_text() -> None:
+    buf = Buffer.from_lines(["a much longer line"], Pos(0, 17))
+    buf.replace_line(0, "short", 99)
+    assert buf.lines == ["short"]
+    assert buf.cursor == Pos(0, 5)
+
+    buf.replace_line(0, "", -4)
+    assert buf.lines == [""]
+    assert buf.cursor == Pos(0, 0)
+
+
+def test_replace_line_on_an_unchanged_line_is_a_no_op() -> None:
+    buf = Buffer.from_lines(["same line"], Pos(0, 6))
+    buf.goto(Pos(0, 4), extend=True)
+    buf.replace_line(0, "same line", 0)
+    # no snapshot, no caret move, selection kept: nothing happened at all
+    assert buf.cursor == Pos(0, 4)
+    assert buf.selection() is not None
+    buf.undo()
+    assert buf.lines == ["same line"]
+    assert buf.cursor == Pos(0, 4)
+
+
+def test_replace_line_clears_the_selection() -> None:
+    buf = Buffer.from_lines(["one", "two"], Pos(0, 0))
+    buf.goto(Pos(1, 3), extend=True)
+    buf.replace_line(1, "- [ ] two")
+    assert buf.lines == ["one", "- [ ] two"]
+    assert buf.selection() is None
+
+
+def test_replace_line_only_moves_a_caret_that_is_on_the_line() -> None:
+    buf = Buffer.from_lines(["one", "two"], Pos(1, 1))
+    buf.replace_line(0, "many more words", 4)
+    assert buf.lines == ["many more words", "two"]
+    assert buf.cursor == Pos(1, 1)
+
+
+def test_replace_line_sanitises_and_never_splits() -> None:
+    buf = Buffer.from_lines(["old"], Pos(0, 0))
+    buf.replace_line(0, "a\tb\x1b[2J\nsecond line\x07\u200d")
+    assert buf.lines == ["a  b[2Jsecond line\u200d"]
+
+
+def test_replace_line_outside_the_document_is_a_no_op() -> None:
+    buf = Buffer.from_lines(["only"], Pos(0, 2))
+    for index in (-1, 1, 99):
+        buf.replace_line(index, "clobber")
+    assert buf.lines == ["only"]
+    assert buf.cursor == Pos(0, 2)
+
+
 def test_backspace_deletes_the_selection_across_lines() -> None:
     buf = Buffer.from_lines(["abc", "def"], Pos(0, 1))
     buf.goto(Pos(1, 2), extend=True)

@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 
 from rich.cells import cell_len
 
+from .textutil import sanitize_text
+
 __all__ = [
     "Buffer",
     "Pos",
@@ -399,8 +401,13 @@ class Buffer:
         """Insert ``text`` at the caret, replacing the selection.
 
         Newlines in ``text`` split lines, so a pasted block keeps its shape.
+        The text is sanitised first: no control byte (ESC, BEL, a stray CR) can
+        reach the buffer, and a tab becomes the two spaces the ``tab`` key
+        types. Joiners (U+200C/U+200D) and U+2028 are text, not controls, and
+        survive untouched. A CRLF or a lone CR is a line break, as it is in any
+        paste from another app.
         """
-        clean = text.replace("\r\n", "\n").replace("\r", "\n")
+        clean = sanitize_text(text.replace("\r\n", "\n").replace("\r", "\n"), keep_newlines=True)
         if not clean:
             return
         self._push_undo()
@@ -421,6 +428,32 @@ class Buffer:
                 at += 1
             self.lines.insert(at, parts[-1] + tail)
             self.cursor = Pos(at, len(parts[-1]))
+        self.anchor = None
+
+    def replace_line(self, index: int, text: str, caret: int | None = None) -> None:
+        """Replace one whole line atomically, keeping the caret column.
+
+        One undo snapshot, no select-all dance: ``ctrl-d`` completing a task and
+        ``ctrl-g`` archiving a line both rewrite a line through here, so a
+        rewrite can never interleave with a selection or feed on its own output.
+
+        An unchanged line is a no-op — no snapshot, no caret move, no cleared
+        selection. The text is sanitised like ``insert`` but a newline is
+        dropped, because this edits one line. The caret is clamped to the new
+        text; ``None`` keeps the current column. The caret only moves when it is
+        on the replaced line, and the selection is always cleared after a real
+        change. An index outside the document is a no-op, never an exception.
+        """
+        if not (0 <= index < len(self.lines)):
+            return
+        clean = sanitize_text(text, keep_newlines=False)
+        if clean == self.lines[index]:
+            return
+        self._push_undo()
+        self.lines[index] = clean
+        if self.cursor.line == index:
+            column = self.cursor.col if caret is None else caret
+            self.cursor = Pos(index, max(0, min(column, len(clean))))
         self.anchor = None
 
     def newline(self) -> None:
