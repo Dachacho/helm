@@ -1,0 +1,581 @@
+"""The v0.4 note: one plain-text file, and the only source of truth.
+
+``~/helm.md`` is ordinary text. Day markers (``## thu 03 dec``) give every line
+an age, ``- [ ]`` / ``- [x]`` are the only state machine, and a line containing
+a date, a time or a repeat is a reminder. Everything else is prose. A repeating
+line remembers its last occurrence with one metadata token, ``@done
+YYYY-MM-DD``, because a checked box that silently returns is a lie.
+
+Nothing here writes a second store. Every helper is pure and takes ``now``; the
+only file I/O is :class:`Note.load` and :meth:`Note.save`, which writes a temp
+file in the same directory and renames it over the note.
+
+The date grammar is *not* reimplemented: this module imports the compiled
+patterns and the helpers from :mod:`helm.editor.parse`, and only adds the note
+layer on top (day markers, ``@done``, line kinds).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import tempfile
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import date, datetime, time
+from pathlib import Path
+
+from .editor.parse import (
+    _DAY_MONTH,
+    _EVERY_DAYS,
+    _ISO_DATE,
+    _MONTH_DAY,
+    _TODAY,
+    _TOMORROW,
+    _WEEKDAY,
+    MONTHS,
+    WEEKDAYS,
+    next_due,
+    parse_quick_add,
+    parse_weekday,
+)
+
+MARKER_PREFIX = "## "
+ARCHIVE_MARKER = "## archive"
+
+_MONTH_NAMES = tuple(MONTHS)
+
+# `## thu 03 dec`: a weekday, a day, a month. Case is forgiven because the note
+# is a file the user may edit by hand; helm itself always writes lowercase.
+_MARKER = re.compile(r"(?i)^##\s+([a-z]+)\s+(\d{1,2})\s+([a-z]+)\s*$")
+
+# A checkbox at the start of the line. `- [ ] ` / `- [x] ` are the written
+# forms; the trailing space is optional only so a just-created empty task does
+# not stop being a task.
+_BOX = re.compile(r"^- \[([ xX])\](?: |$)")
+
+_DONE = re.compile(r"(?i)@done\s+(\d{4})-(\d{2})-(\d{2})\b")
+_DONE_TOKEN = re.compile(r"(?i)\s*@done\s+\d{4}-\d{2}-\d{2}\b")
+
+SEARCH_MIN = 3
+
+
+@dataclass(frozen=True)
+class LineInfo:
+    """One line, parsed. ``text`` is always the raw line, unchanged."""
+
+    kind: str  # "blank" | "marker" | "task" | "task-done" | "reminder" | "prose"
+    text: str
+    title: str
+    due: datetime | None
+    all_day: bool
+    repeat: str | None
+    tags: tuple[str, ...]
+    minutes: int | None
+    done: date | None
+    marker: date | None
+    has_box: bool
+    checked: bool
+
+
+# ---------------------------------------------------------------------------
+# small helpers
+# ---------------------------------------------------------------------------
+
+
+def _strip_done(text: str) -> str:
+    return _DONE_TOKEN.sub("", text).rstrip()
+
+
+def _set_box(text: str, checked: bool) -> str:
+    """Rewrite the checkbox in place, keeping everything after it byte for byte."""
+    match = _BOX.match(text)
+    if match is None:
+        return text
+    mark = "x" if checked else " "
+    return f"- [{mark}]" + text[5:]
+
+
+def _toggle_box(text: str) -> str:
+    match = _BOX.match(text)
+    if match is None:
+        return text
+    return _set_box(text, match.group(1) not in "xX")
+
+
+def _anchor(now: datetime, marker: date | None) -> datetime:
+    """The clock a line's relative words are read against.
+
+    A line belongs to its day marker, so ``tomorrow`` under ``## wed 02 dec``
+    means 3 December even when the note is opened a week later. Only lines with
+    no marker above them fall back to the real clock.
+    """
+    if marker is None:
+        return now
+    return datetime.combine(marker, time.min)
+
+
+def _is_archive(text: str) -> bool:
+    return text.strip().lower() == ARCHIVE_MARKER
+
+
+def _is_heading(text: str) -> bool:
+    return text.lstrip().startswith(MARKER_PREFIX)
+
+
+# ---------------------------------------------------------------------------
+# markers and @done
+# ---------------------------------------------------------------------------
+
+
+def parse_marker(text: str, today: date) -> date | None:
+    """``## thu 03 dec`` -> a real date, using the nearest non-future year.
+
+    The weekday and month must be words the parser knows, so ``## archive`` and
+    arbitrary headings are not day markers. The weekday is a label, not a
+    checksum: a note with a mistyped weekday still gets a stable date instead of
+    sliding back a year to find a matching weekday.
+    """
+    match = _MARKER.match(text.strip())
+    if match is None:
+        return None
+    if parse_weekday(match.group(1)) is None:
+        return None
+    month = MONTHS.get(match.group(3).lower()[:3])
+    if month is None:
+        return None
+    day = int(match.group(2))
+    for year in range(today.year, today.year - 8, -1):
+        try:
+            candidate = date(year, month, day)
+        except ValueError:  # e.g. 29 feb outside a leap year
+            continue
+        if candidate <= today:
+            return candidate
+    return None
+
+
+def today_marker(now: datetime) -> str:
+    """``## thu 03 dec`` — lowercase weekday and month, two-digit day."""
+    return f"{MARKER_PREFIX}{WEEKDAYS[now.weekday()]} {now.day:02d} {_MONTH_NAMES[now.month - 1]}"
+
+
+def parse_done(text: str) -> date | None:
+    """The ``@done`` stamp as a date, or None when absent or malformed."""
+    match = _DONE.search(text)
+    if match is None:
+        return None
+    try:
+        return date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    except ValueError:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# a line
+# ---------------------------------------------------------------------------
+
+
+def parse_line(text: str, now: datetime, *, marker: date | None = None) -> LineInfo:
+    """Parse one raw line.
+
+    ``marker`` is the day above the line; it anchors relative dates and bare
+    clock times. A repeating line with an ``@done`` stamp is due at the next
+    occurrence after that stamp, never at the stamp itself.
+    """
+    today = now.date()
+    if not text.strip():
+        return LineInfo(
+            kind="blank",
+            text=text,
+            title="",
+            due=None,
+            all_day=False,
+            repeat=None,
+            tags=(),
+            minutes=None,
+            done=None,
+            marker=None,
+            has_box=False,
+            checked=False,
+        )
+
+    marker_date = None if _is_archive(text) else parse_marker(text, today)
+    if _is_archive(text) or marker_date is not None:
+        return LineInfo(
+            kind="marker",
+            text=text,
+            title=text.strip(),
+            due=None,
+            all_day=False,
+            repeat=None,
+            tags=(),
+            minutes=None,
+            done=None,
+            marker=marker_date,
+            has_box=False,
+            checked=False,
+        )
+
+    done = parse_done(text)
+    without_done = _strip_done(text)
+    box = _BOX.match(without_done)
+    has_box = box is not None
+    checked = has_box and box.group(1) in "xX"
+    body = without_done[box.end() :] if box is not None else without_done
+
+    parsed = parse_quick_add(body, _anchor(now, marker)) if body.strip() else None
+    due = parsed.due if parsed is not None else None
+    all_day = parsed.all_day if parsed is not None else False
+    repeat = parsed.repeat if parsed is not None else None
+
+    if repeat is not None and done is not None and due is not None:
+        stamp = datetime.combine(done, due.time())
+        advanced = next_due(stamp, repeat, stamp)
+        if advanced is not None:
+            due = advanced
+
+    if checked:
+        kind = "task-done"
+    elif has_box:
+        kind = "task"
+    elif due is not None or repeat is not None:
+        kind = "reminder"
+    else:
+        kind = "prose"
+
+    return LineInfo(
+        kind=kind,
+        text=text,
+        title=parsed.title if parsed is not None else "",
+        due=due,
+        all_day=all_day,
+        repeat=repeat,
+        tags=parsed.tags if parsed is not None else (),
+        minutes=parsed.minutes if parsed is not None else None,
+        done=done,
+        marker=None,
+        has_box=has_box,
+        checked=checked,
+    )
+
+
+# ---------------------------------------------------------------------------
+# capture: the empty line under today's marker
+# ---------------------------------------------------------------------------
+
+
+def _find_marker(lines: Sequence[str], day: date) -> int | None:
+    for index, text in enumerate(lines):
+        if _is_archive(text):
+            continue
+        if parse_marker(text, day) == day:
+            return index
+    return None
+
+
+def ensure_capture(lines: Sequence[str], now: datetime) -> tuple[list[str], int]:
+    """Put today's marker at the top and an empty capture line under it.
+
+    Idempotent: when a blank line already sits directly under today's marker it
+    is reused exactly where it is, so opening the note twice does not grow it.
+    """
+    body = list(lines)
+    today = now.date()
+    marker_index = _find_marker(body, today)
+    if marker_index is None:
+        body.insert(0, today_marker(now))
+        body.insert(1, "")
+        return body, 1
+    capture = marker_index + 1
+    if capture < len(body) and body[capture].strip() == "":
+        return body, capture
+    body.insert(capture, "")
+    return body, capture
+
+
+def capture_index(lines: Sequence[str], now: datetime) -> int:
+    """The index the capture line has, or will have after :func:`ensure_capture`."""
+    return ensure_capture(lines, now)[1]
+
+
+# ---------------------------------------------------------------------------
+# age
+# ---------------------------------------------------------------------------
+
+
+def _marker_index_above(lines: Sequence[str], index: int) -> int | None:
+    """The closest day marker at or above ``index``; archives hide their lines."""
+    if not lines:
+        return None
+    start = min(index, len(lines) - 1)
+    for position in range(start, -1, -1):
+        text = lines[position]
+        if _is_archive(text):
+            return None
+        if parse_marker(text, date.today()) is not None:
+            return position
+    return None
+
+
+def marker_above(lines: Sequence[str], index: int) -> tuple[int, date] | None:
+    """``(index, date)`` of the day marker governing ``index``, or None.
+
+    The contract for this helper has no clock, so the year comes from
+    ``date.today()``. Callers that already hold ``now`` (``stale_age``) resolve
+    the marker against it instead, which keeps them reproducible.
+    """
+    position = _marker_index_above(lines, index)
+    if position is None:
+        return None
+    day = parse_marker(lines[position], date.today())
+    if day is None:
+        return None
+    return position, day
+
+
+def stale_age(lines: Sequence[str], index: int, now: datetime) -> int | None:
+    """Days old for an undated open line under a marker more than 7 days old.
+
+    Non-None only for prose or an open task with no date of its own. A dated
+    reminder has its own clock; a done task is done; a blank, a marker, or
+    anything under ``## archive`` is never stale.
+    """
+    if not (0 <= index < len(lines)):
+        return None
+    text = lines[index]
+    if not text.strip() or _is_archive(text):
+        return None
+    position = _marker_index_above(lines, index)
+    if position is None:
+        return None
+    day = parse_marker(lines[position], now.date())
+    if day is None:
+        return None
+    info = parse_line(text, now, marker=day)
+    if info.kind in {"blank", "marker", "task-done"}:
+        return None
+    if info.due is not None or info.repeat is not None:
+        return None
+    age = (now.date() - day).days
+    return age if age > 7 else None
+
+
+# ---------------------------------------------------------------------------
+# actions on one line
+# ---------------------------------------------------------------------------
+
+
+def complete_text(text: str, now: datetime) -> str:
+    """Complete, uncomplete, or promote one line. Returns the new raw text.
+
+    * prose becomes ``- [ ] text`` (a plain ``- text`` bullet loses one dash,
+      it does not gain a second one);
+    * an open task becomes ``- [x]``, a done task becomes ``- [ ]``;
+    * a repeating task keeps ``- [ ]`` and gains ``@done <today>`` — pressing
+      complete again on today's stamp removes it;
+    * a dated reminder has no checkbox to press, so it is unchanged.
+    """
+    if not text.strip() or _is_heading(text):
+        return text
+
+    info = parse_line(text, now)
+    if info.has_box:
+        if info.repeat is not None:
+            today = now.date()
+            bare = _strip_done(text)
+            if info.done == today:
+                return _set_box(bare, False)
+            stamped = _set_box(bare, False)
+            if stamped:
+                return f"{stamped} @done {today.isoformat()}"
+            return text
+        return _toggle_box(text)
+
+    if info.kind == "prose":
+        if text.startswith("- "):
+            return f"- [ ] {text[2:]}"
+        return f"- [ ] {text}"
+    return text
+
+
+def _date_span(text: str) -> tuple[int, int] | None:
+    """The first date expression the parser would read, as a character span.
+
+    Mirrors ``parse_when``'s precedence (ISO, today, tomorrow, month/day,
+    weekday) and protects weekday names inside an ``every mon,wed`` repeat.
+    """
+    for pattern in (_ISO_DATE, _TODAY, _TOMORROW):
+        match = pattern.search(text)
+        if match is not None:
+            return match.start(), match.end()
+    month_day = [match for match in (_MONTH_DAY.search(text), _DAY_MONTH.search(text)) if match]
+    if month_day:
+        first = min(month_day, key=lambda match: match.start())
+        return first.start(), first.end()
+    protected = [(match.start(), match.end()) for match in _EVERY_DAYS.finditer(text)]
+    for match in _WEEKDAY.finditer(text):
+        if any(start <= match.start() < end for start, end in protected):
+            continue
+        return match.start(), match.end()
+    return None
+
+
+def rescue_text(text: str, now: datetime) -> str:
+    """Re-date a line to today, keeping its clock time and everything else.
+
+    An existing date expression is replaced; an undated line gets `` today``
+    appended. A weekday inside a repeat phrase is not a date to replace.
+    """
+    if not text.strip():
+        return text
+    span = _date_span(text)
+    if span is None:
+        stripped = text.rstrip()
+        return f"{stripped} today" if stripped else "today"
+    start, end = span
+    return f"{text[:start]}today{text[end:]}"
+
+
+# ---------------------------------------------------------------------------
+# archive
+# ---------------------------------------------------------------------------
+
+
+def archive_lines(lines: Sequence[str], index: int) -> tuple[list[str], int]:
+    """Move one line under ``## archive`` at the bottom, creating it if needed.
+
+    The newest archived line goes directly under the marker. Markers, headings
+    and blank lines are not archivable; the note comes back unchanged.
+    """
+    body = list(lines)
+    if not (0 <= index < len(body)):
+        return body, index
+    text = body[index]
+    if not text.strip() or _is_heading(text):
+        return body, index
+
+    body.pop(index)
+    archive = next(
+        (position for position, line in enumerate(body) if _is_archive(line)),
+        None,
+    )
+    if archive is None:
+        if body and body[-1].strip():
+            body.append("")
+        body.append(ARCHIVE_MARKER)
+        archive = len(body) - 1
+    target = archive + 1
+    body.insert(target, text)
+    return body, target
+
+
+def unarchive_lines(
+    lines: Sequence[str],
+    index: int,
+    now: datetime,
+) -> tuple[list[str], int]:
+    """Restore a line to today's section, under the capture line.
+
+    The capture line stays directly under today's marker (inserting above it
+    would hide the place to type), so the restored line lands one row lower and
+    that index is returned.
+    """
+    body = list(lines)
+    if not (0 <= index < len(body)):
+        return body, index
+    text = body[index]
+    if not text.strip() or _is_heading(text):
+        return body, index
+
+    body.pop(index)
+    body, capture = ensure_capture(body, now)
+    target = capture + 1
+    body.insert(target, text)
+    return body, target
+
+
+# ---------------------------------------------------------------------------
+# search
+# ---------------------------------------------------------------------------
+
+
+def search_lines(lines: Sequence[str], query: str) -> list[int]:
+    """Indices of lines containing ``query``, case-insensitive and literal.
+
+    Queries shorter than three characters match nothing: one or two letters hit
+    almost every line and dimming the whole note is noise.
+    """
+    needle = query.strip()
+    if len(needle) < SEARCH_MIN:
+        return []
+    folded = needle.casefold()
+    return [index for index, text in enumerate(lines) if folded in text.casefold()]
+
+
+# ---------------------------------------------------------------------------
+# the file
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Note:
+    """``helm.md``: UTF-8, LF on disk, missing files read as empty."""
+
+    path: Path
+    _lines: list[str] = field(default_factory=list, repr=False)
+
+    def __post_init__(self) -> None:
+        self.path = Path(self.path)
+
+    @classmethod
+    def load(cls, path: Path) -> Note:
+        target = Path(path)
+        try:
+            data = target.read_bytes()
+        except OSError:
+            return cls(path=target, _lines=[])
+        # A note with one bad byte still opens; the byte becomes U+FFFD rather
+        # than taking the whole file down.
+        text = data.decode("utf-8", errors="replace")
+        return cls(path=target, _lines=text.splitlines())
+
+    def lines(self) -> list[str]:
+        return list(self._lines)
+
+    def save(self, lines: Sequence[str]) -> None:
+        """Write atomically: a temp file in the same directory, then rename.
+
+        The old note is either fully replaced or untouched. No CRLF and no
+        stray temporary file is left behind.
+        """
+        body = list(lines)
+        parent = self.path.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        text = "\n".join(body)
+        if body:
+            text += "\n"
+
+        handle_fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{self.path.name}.",
+            suffix=".tmp",
+            dir=parent,
+        )
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(handle_fd, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            try:
+                os.chmod(tmp, self.path.stat().st_mode & 0o777)
+            except OSError:
+                pass
+            os.replace(tmp, self.path)
+        except BaseException:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
+        self._lines = body
