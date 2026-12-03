@@ -279,9 +279,8 @@ async def test_alt_r_on_an_archived_line_brings_it_back_to_today(tmp_path: Path)
         # Restored under the capture line, the newest line of today.
         assert app.buffer.lines[2] == "bring me back"
         assert app.buffer.cursor.line == 2
-        # The archive section is emptied, not rewritten: ``unarchive_lines`` owns
-        # that decision, the app only asks for it.
-        assert app.buffer.lines[app.buffer.lines.index("## archive") + 1 :] == []
+        # The empty section is dropped, not left as a stub: one writer, one note.
+        assert "## archive" not in app.buffer.lines
 
 
 # ---------------------------------------------------------------------------
@@ -551,14 +550,16 @@ async def test_resize_below_the_minimum_shows_the_notice_and_comes_back(
     app = NoteApp(tmp_path / "helm.md")
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
+        before = list(app.buffer.lines)
         await pilot.resize_terminal(50, 16)
         await pilot.pause()
         notice = screen(app)
         assert "needs 60x18" in notice
         assert len(notice.split("\n")) == 16
-        # Still live below the minimum: the renderer draws the notice, typing works.
+        # Below the minimum the notice owns the screen: keys never reach the note.
         await type_text(pilot, "x")
-        assert app.buffer.lines[1] == "x"
+        assert app.buffer.lines == before
+        assert screen(app) == notice
 
         await pilot.resize_terminal(80, 24)
         await pilot.pause()
@@ -610,16 +611,21 @@ async def test_unreadable_note_shows_the_designed_error(tmp_path: Path) -> None:
     app = NoteApp(path)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
+        assert app.read_only
         assert app.error is not None
-        assert "note unavailable" in app.error
+        assert app.error.splitlines()[0] == "note unavailable · ctrl-l retry"
+        assert str(path) in app.error
         assert "note unavailable" in screen(app)
-        # Still a live editor: typing and a failing save never raise.
+        # Read-only, not a live editor: no key reaches the buffer, no save runs.
         assert_exact(app, 80, 24)
+        before = list(app.buffer.lines)
         await type_text(pilot, "still typeable")
-        assert app.buffer.lines[1] == "still typeable"
+        assert app.buffer.lines == before
         await pilot.press("ctrl+s")
-        await until(lambda: "could not save" in (app.error or ""), "the failed save was silent")
-        assert app.dirty
+        await pilot.pause()
+        assert app.read_only
+        assert "note unavailable" in (app.error or "")
+        assert not app.dirty
 
 
 async def test_ctrl_l_refuses_to_clobber_unsaved_edits(tmp_path: Path) -> None:

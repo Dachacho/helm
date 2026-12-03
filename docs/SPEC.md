@@ -278,6 +278,13 @@ normal, or command mode, and no `:` prompt.
 `alt-r`, `alt-z` and `F1` are the fallbacks. Nothing in the core loop depends on
 a shifted chord.
 
+`ctrl-g` archives/unarchives and `ctrl-y` redoes: one chord each that every
+terminal encodes. `alt` chords are dispatched before the printable branch, and
+an unhandled `alt+letter` is swallowed rather than typed. Autosave is the 400 ms
+debounce plus a maximum interval: a dirty note is flushed at least once a second
+even while typing continues, and `SIGTERM`/`SIGHUP`/`SIGINT` save synchronously
+and restore the terminal before exit.
+
 ### Search
 
 Incremental, case-insensitive, literal, in memory. Queries shorter than 3

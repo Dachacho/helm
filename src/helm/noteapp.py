@@ -16,8 +16,16 @@ Three pieces of state, in order of authority:
 I/O rules: the initial load happens on mount (``Note.load`` then
 ``ensure_capture``) because the note must be on screen before anything else
 runs; every later read and write goes through ``asyncio.to_thread`` so typing
-never waits on a disk. Saving is debounced 0.4 s and also happens on quit; the
-rail is rebuilt 0.25 s after the last edit, in a worker.
+never waits on a disk. Saving is debounced 0.4 s, flushed at least every 1 s
+while the note stays dirty, and also happens on quit and on a fatal signal. The
+rail (and, when the renderer offers one, its cache) is rebuilt 0.25 s after the
+last edit, in a worker.
+
+A note whose load failed is never editable: ``read_only`` is set from
+``Note.load_error``, the error is the body of the screen, and only ``ctrl-l``
+can clear it — by succeeding. ``Note`` is the only writer and it refuses to
+write over a file that changed on disk; that refusal is shown, not retried
+blindly.
 
 Demo mode (:class:`NoteApp` with ``demo=True``) builds the sample note from the
 clock and never touches its own path; the file is never read and never written.
@@ -26,11 +34,15 @@ clock and never touches its own path; the file is never read and never written.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
+import signal
 import stat
+import time
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
+from types import FrameType
 from typing import ClassVar
 
 from rich.text import Text
@@ -41,8 +53,11 @@ from textual.css.query import NoMatches
 from textual.geometry import Offset
 from textual.widgets import Static
 
+from . import note as note_module
+from . import noteui as noteui_module
 from .note import (
     ARCHIVE_MARKER,
+    SEARCH_MIN,
     Note,
     archive_lines,
     complete_text,
@@ -55,6 +70,8 @@ from .note import (
 from .notebuf import Buffer, Pos
 from .noterail import Rail, build_rail
 from .noteui import (
+    MIN_HEIGHT,
+    MIN_WIDTH,
     PAD,
     PANEL_MIN_WIDTH,
     PANEL_WIDTH,
@@ -67,6 +84,10 @@ from .noteui import (
 
 #: Autosave delay after the last keystroke. The brief's 400 ms.
 AUTOSAVE_SECONDS = 0.4
+#: The longest a dirty note may go unsaved while typing continues, in seconds.
+AUTOSAVE_MAX = 1.0
+#: How often the max-interval check runs; the check itself owns the deadline.
+AUTOSAVE_TICK = 0.5
 #: The rail is rebuilt after the note has been idle this long.
 RAIL_SECONDS = 0.25
 #: Rebuild on the next turn of the loop (a zero-delay Textual timer divides by zero).
@@ -83,6 +104,27 @@ CARD_KEYS = frozenset({"ctrl+/", "ctrl+underscore", "f1"})
 
 #: The message shown when the file on disk is newer than an unsaved buffer.
 FILE_CHANGED = "file changed · ctrl-l reload"
+
+#: Always ``alt+r``; the other two spellings are only encoded by some terminals.
+ARCHIVE_CHORDS = frozenset({"alt+r", "ctrl+shift+r", "ctrl+g"})
+#: Always ``alt+z``; the other two spellings are only encoded by some terminals.
+REDO_CHORDS = frozenset({"alt+z", "ctrl+shift+z", "ctrl+y"})
+
+#: The first line of the read-only body; the shortened path is the second.
+READ_ONLY_MESSAGE = "note unavailable · ctrl-l retry"
+
+# ---------------------------------------------------------------------------
+# feature detection, so the app runs before and after the v0.4.1 merges
+# ---------------------------------------------------------------------------
+
+#: ``Note.save`` raises this once the single-writer guard lands.
+_NOTE_CHANGED: type[BaseException] | None = getattr(note_module, "NoteChangedOnDisk", None)
+#: The renderer's prefix cache arrives with the frame stream.
+_RENDER_CACHE: type | None = getattr(noteui_module, "RenderCache", None)
+#: ``render_frame`` gains ``cache`` and ``read_only`` with the frame stream.
+_FRAME_PARAMS = frozenset(inspect.signature(render_frame).parameters)
+#: ``Buffer.replace_line`` arrives with the core stream.
+_HAS_REPLACE_LINE = hasattr(Buffer, "replace_line")
 
 
 def _unavailable(path: Path) -> str | None:
@@ -102,6 +144,80 @@ def _unavailable(path: Path) -> str | None:
     if not os.access(path, os.R_OK):
         return f"note unavailable · {path} · ctrl-l retry"
     return None
+
+
+def _load_error(note: Note) -> str | None:
+    """Why ``note`` could not be read, or None when the load was honest.
+
+    ``Note.load_error`` is the v0.4.1 source of truth. The stat-based check is
+    the fallback for a build whose note layer does not record the reason yet.
+    """
+    if hasattr(note, "load_error"):
+        return note.load_error
+    return _unavailable(note.path)
+
+
+def _tilde(path: Path) -> str:
+    """``/Users/me/helm.md`` -> ``~/helm.md``; anything else stays absolute."""
+    try:
+        relative = Path(path).expanduser().relative_to(Path.home())
+    except (ValueError, RuntimeError, OSError):
+        return str(path)
+    return f"~/{relative.as_posix()}" if relative.parts else "~"
+
+
+def _read_only_error(path: Path) -> str:
+    """The two-row body of an unreadable note: what happened, then where."""
+    return f"{READ_ONLY_MESSAGE}\n{_tilde(path)}"
+
+
+def _typeable(character: str | None) -> bool:
+    """True when a key event carries text the note should accept.
+
+    ``event.is_printable`` is False for the zero-width joiners (U+200B..U+200E,
+    U+200D in a family emoji) because Unicode files them as format characters;
+    they are text the note must keep. Only one control-free character passes.
+    """
+    if not character or len(character) != 1:
+        return False
+    point = ord(character)
+    # C0 and C1 controls are not text; everything above them is, including the
+    # zero-width joiners Textual reports as non-printable.
+    return not (point < 0x20 or 0x7F <= point <= 0x9F)
+
+
+def _is_alt_letter(key: str) -> bool:
+    """True for ``alt`` plus one letter, the chord form a raw terminal sends."""
+    return len(key) == len("alt+x") and key.startswith("alt+") and key[4:].isalpha()
+
+
+def _without_empty_archive(lines: Sequence[str], target: int) -> list[str]:
+    """Drop the ``## archive`` section once its last line has left.
+
+    Unarchiving is a move, not a stub: an empty archive is noise at the bottom
+    of the note. ``target`` (the restored line) always sits above the section,
+    so its index survives the trim.
+    """
+    body = list(lines)
+    archive = next(
+        (index for index, line in enumerate(body) if line.strip().lower() == ARCHIVE_MARKER),
+        None,
+    )
+    if archive is None or archive < target:
+        return body
+    if any(line.strip() for line in body[archive + 1 :]):
+        return body
+    kept = body[:archive]
+    while kept and not kept[-1].strip():
+        kept.pop()
+    return kept
+
+
+def _project(lines: Sequence[str], now: datetime) -> tuple[Rail, object | None]:
+    """Everything the text implies, built off the UI thread: rail and cache."""
+    rail = build_rail(lines, now)
+    cache = None if _RENDER_CACHE is None else _RENDER_CACHE.build(lines, now)
+    return rail, cache
 
 
 class NoteApp(App[None]):
@@ -128,10 +244,16 @@ class NoteApp(App[None]):
         self.note = Note(path=self.path)
         self.buffer = Buffer.from_lines([""], Pos(0, 0))
         self.rail = Rail(())
+        #: The renderer's prefix cache; None until the rail worker builds one.
+        self.render_cache: object | None = None
         self.frame: Frame | None = None
         self.scroll = 0
         self.capture = 0
         self.dirty = False
+        #: ``monotonic()`` of the first unsaved edit; None once saved.
+        self._dirty_since: float | None = None
+        #: True until a successful ``ctrl-l`` after a failed load.
+        self.read_only = False
         self.error: str | None = None
         # Search is the one transient that changes what typing means.
         self.search_open = False
@@ -145,6 +267,9 @@ class NoteApp(App[None]):
         self._search_origin = Pos(0, 0)
         self._autosave_timer = None
         self._rail_timer = None
+        self._tick_timer = None
+        #: Previous signal handlers, restored on unmount.
+        self._signals: dict[int, object] = {}
         self._save_lock = asyncio.Lock()
 
     # ------------------------------------------------------------------ lifecycle
@@ -154,44 +279,142 @@ class NoteApp(App[None]):
 
     def on_mount(self) -> None:
         self._open_note()
+        self._install_signal_handlers()
         self._paint()
         self.set_interval(CLOCK_SECONDS, self._tick_clock)
+        self._tick_timer = self.set_interval(AUTOSAVE_TICK, self._autosave_tick)
         # The first frame is already on screen; the rail arrives when it is built.
-        self._build_rail()
+        if not self.read_only:
+            self._build_rail()
 
     def on_unmount(self) -> None:
         # Last resort: a normal quit flushes in ``action_quit_note``. If the app
         # is torn down some other way, never leave a completed line unsaved.
-        for timer in (self._autosave_timer, self._rail_timer):
+        for timer in (self._autosave_timer, self._rail_timer, self._tick_timer):
             if timer is not None:
                 timer.stop()
+        self._restore_signal_handlers()
+        if self.read_only:
+            # A note that could not be read is never written, not even here.
+            return
         if self.dirty and not self.demo:
             try:
                 self.note.save(list(self.buffer.lines))
             except OSError:
                 pass
             self.dirty = False
+            self._dirty_since = None
 
     def on_resize(self, event: events.Resize) -> None:
         self._paint(event.size.width, event.size.height)
 
+    # ------------------------------------------------------------------ signals
+
+    def _install_signal_handlers(self) -> None:
+        """Save and restore the terminal when the process is asked to die.
+
+        ``SIGTERM`` (a closed window), ``SIGHUP`` (a lost terminal) and
+        ``SIGINT`` would otherwise kill the process mid-edit with the alt screen
+        still on and the cursor hidden.
+        """
+        self._restore_signal_handlers()
+        for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+            number = getattr(signal, name, None)
+            if number is None:
+                continue
+            try:
+                previous = signal.getsignal(number)
+                signal.signal(number, self._on_signal)
+            except (ValueError, OSError):
+                # Not the main thread, or a platform without this signal.
+                continue
+            self._signals[number] = previous
+
+    def _restore_signal_handlers(self) -> None:
+        for number, previous in self._signals.items():
+            try:
+                signal.signal(number, previous)  # type: ignore[arg-type]
+            except (ValueError, OSError, TypeError):
+                pass
+        self._signals.clear()
+
+    def _on_signal(self, signum: int, frame: FrameType | None) -> None:
+        """Never swallow a fatal signal into a live app: save, restore, exit."""
+        self._save_on_signal()
+        self._restore_terminal()
+        try:
+            self.exit(0)
+        except Exception:  # noqa: BLE001 - a dying process must still die
+            return
+
+    def _save_on_signal(self) -> None:
+        """The synchronous save a signal needs: no debounce, no worker."""
+        if self.read_only or self.demo or not self.dirty:
+            return
+        try:
+            self.note.save(list(self.buffer.lines))
+        except OSError:
+            # Includes ``NoteChangedOnDisk``: the other writer keeps their file.
+            return
+        self.dirty = False
+        self._dirty_since = None
+
+    def _restore_terminal(self) -> None:
+        """Leave the alt screen and show the cursor, if there is a driver."""
+        driver = getattr(self, "_driver", None)
+        stop = getattr(driver, "stop_application_mode", None)
+        if callable(stop):
+            try:
+                stop()
+            except Exception:  # noqa: BLE001 - best effort on the way out
+                return
+
     # ------------------------------------------------------------------ opening
 
     def _open_note(self) -> None:
-        """Load the note and put the caret on today's capture line."""
+        """Load the note and put the caret on today's capture line.
+
+        A note that could not be read is entered read-only: its reason is the
+        body, no capture line is invented, and nothing is ever saved over it.
+        """
         self.now = datetime.now()
+        self.read_only = False
+        self.render_cache = None
+        self._dirty_since = None
         if self.demo:
             from .__main__ import demo_note
 
             lines, capture = demo_note(self.now)
+            self.error = None
         else:
             self.note = Note.load(self.path)
+            if _load_error(self.note) is not None:
+                self._enter_read_only()
+                return
             lines, capture = ensure_capture(self.note.lines(), self.now)
+            self.error = None
         self.buffer = Buffer.from_lines(lines, Pos(capture, 0))
         self.capture = capture
         self.dirty = False
         self._revision = 0
-        self.error = None if self.demo else _unavailable(self.path)
+        self.search_open = False
+        self.query = ""
+        self.hits = []
+        self.hit_index = -1
+        self.card = False
+        self.scroll = 0
+
+    def _enter_read_only(self) -> None:
+        """Show why the note could not be read; it is not an editor any more."""
+        self.read_only = True
+        self.error = _read_only_error(self.path)
+        self.buffer = Buffer.from_lines(self.note.lines(), Pos(0, 0))
+        self.rail = Rail(())
+        self.render_cache = None
+        self.capture = 0
+        self.dirty = False
+        self._dirty_since = None
+        self._revision += 1
         self.search_open = False
         self.query = ""
         self.hits = []
@@ -220,6 +443,16 @@ class NoteApp(App[None]):
         if paint_width <= 0 or paint_height <= 0:
             return
 
+        error = self.error
+        if error and "\n" in error and "read_only" not in _FRAME_PARAMS:
+            # A renderer without the read-only body paints one danger row.
+            error = error.split("\n", 1)[0]
+        extra: dict[str, object] = {}
+        if "cache" in _FRAME_PARAMS:
+            extra["cache"] = self.render_cache
+        if "read_only" in _FRAME_PARAMS:
+            extra["read_only"] = self.read_only
+
         self.frame = render_frame(
             self.buffer.lines,
             self.buffer.cursor,
@@ -229,14 +462,15 @@ class NoteApp(App[None]):
             paint_width,
             paint_height,
             scroll=self.scroll,
-            show_caret=True,
+            show_caret=not self.read_only,
             query=self.query if self.search_open else "",
             hits=tuple(self.hits) if self.search_open else (),
             hit_index=self.hit_index if self.search_open else -1,
             card=self.card,
-            error=self.error,
+            error=error,
             demo=self.demo,
             search_open=self.search_open,
+            **extra,
         )
         self.scroll = self.frame.scroll
         screen.update(Text("\n").join(self.frame.lines))
@@ -244,7 +478,7 @@ class NoteApp(App[None]):
 
     def _place_cursor(self) -> None:
         """Put the terminal caret where the frame drew it; headless ignores it."""
-        if self.frame is None or self.frame.caret is None or self.card:
+        if self.frame is None or self.frame.caret is None or self.card or self.read_only:
             return
         row, column = self.frame.caret
         try:
@@ -311,25 +545,36 @@ class NoteApp(App[None]):
         """Every buffer mutation lands here: revision, autosave, rail, repaint."""
         self._revision += 1
         self.dirty = True
+        if self._dirty_since is None:
+            self._dirty_since = time.monotonic()
         self._schedule_autosave()
         self._schedule_rail()
         self._paint()
 
     def _set_line(self, index: int, text: str) -> None:
-        """Replace one line, undoably, leaving the caret in the same column."""
+        """Replace one line, undoably, keeping the caret's logical offset."""
         lines = self.buffer.lines
         if not (0 <= index < len(lines)) or lines[index] == text:
             return
-        column = self.buffer.cursor.col if self.buffer.cursor.line == index else len(text)
-        buffer = self.buffer
-        buffer.anchor = Pos(index, 0)
-        buffer.cursor = Pos(index, len(lines[index]))
-        if text:
-            buffer.insert(text)
+        old = lines[index]
+        anchored = self.buffer.cursor.line == index
+        column = self.buffer.cursor.col if anchored else len(text)
+        # A replacement anchored at the line start shifts the caret by exactly
+        # the length it added or removed; ctrl-d mid-word must not move it into
+        # the middle of the next word.
+        caret = min(max(0, column + len(text) - len(old)), len(text)) if anchored else len(text)
+        if _HAS_REPLACE_LINE:
+            self.buffer.replace_line(index, text, caret)
         else:
-            buffer.delete()
-        buffer.anchor = None
-        buffer.cursor = Pos(index, min(column, len(text)))
+            buffer = self.buffer
+            buffer.anchor = Pos(index, 0)
+            buffer.cursor = Pos(index, len(old))
+            if text:
+                buffer.insert(text)
+            else:
+                buffer.delete()
+            buffer.anchor = None
+            buffer.cursor = Pos(index, caret)
         self._changed()
 
     def _replace_lines(self, lines: Sequence[str], cursor: Pos, *, touch: bool = True) -> None:
@@ -343,6 +588,9 @@ class NoteApp(App[None]):
             buffer.delete()
         buffer.goto(cursor)
         buffer.clear_selection()
+        # A whole-buffer move invalidates the prefix cache: the rail worker
+        # rebuilds it, so the next paint after a reload or archive is honest.
+        self.render_cache = None
         if touch:
             self._changed()
         else:
@@ -352,6 +600,9 @@ class NoteApp(App[None]):
 
     def action_indent(self) -> None:
         """``tab`` types two spaces; it never moves focus or edits a transient."""
+        if self.read_only or self._below_minimum():
+            # An unreadable note and the resize notice accept no text.
+            return
         if self.card:
             self.card = False
             self._paint()
@@ -366,8 +617,35 @@ class NoteApp(App[None]):
         await self._flush()
         self.exit(0)
 
+    def _below_minimum(self) -> bool:
+        """True while the screen is too small for the layout (the notice is up)."""
+        try:
+            size = self.screen.size
+        except Exception:  # noqa: BLE001 - no screen yet, so no notice yet
+            return False
+        return size.width < MIN_WIDTH or size.height < MIN_HEIGHT
+
     def on_key(self, event: events.Key) -> None:
         key = event.key
+
+        if self._below_minimum():
+            # The resize notice owns the screen: `q` must not type a `q` line.
+            if key == "ctrl+c":
+                self.exit(0)
+            event.stop()
+            return
+
+        if self.read_only:
+            # An unreadable note is not an editor: only recovery and the card.
+            if key == "ctrl+l":
+                self._reload()
+            elif key == "ctrl+c":
+                self.exit(0)
+            elif key in CARD_KEYS:
+                self.card = not self.card
+                self._paint()
+            event.stop()
+            return
 
         if self.card:
             # A static card, not a mode: any key closes it and does nothing else.
@@ -387,7 +665,22 @@ class NoteApp(App[None]):
             event.stop()
             return
 
-        if event.is_printable and event.character:
+        # Alt chords are dispatched before the printable branch: a terminal that
+        # sends `alt+r` as a printable `r` must archive, never type. An alt
+        # letter with no action is swallowed for the same reason.
+        if key in ARCHIVE_CHORDS:
+            self._archive()
+            event.stop()
+            return
+        if key in REDO_CHORDS:
+            self._redo()
+            event.stop()
+            return
+        if _is_alt_letter(key):
+            event.stop()
+            return
+
+        if _typeable(event.character):
             self.buffer.insert(event.character)
             self._changed()
             event.stop()
@@ -396,10 +689,17 @@ class NoteApp(App[None]):
         if key in {"enter", "return"}:
             self._enter()
         elif key == "backspace":
+            lines_before = len(self.buffer.lines)
             self.buffer.backspace()
+            if len(self.buffer.lines) != lines_before:
+                # Joining two lines is a move, not an edit inside one line.
+                self.render_cache = None
             self._changed()
         elif key == "delete":
+            lines_before = len(self.buffer.lines)
             self.buffer.delete()
+            if len(self.buffer.lines) != lines_before:
+                self.render_cache = None
             self._changed()
         elif key in {"up", "down", "left", "right"}:
             self._move(key, extend=False)
@@ -438,8 +738,6 @@ class NoteApp(App[None]):
             self._complete()
         elif key == "ctrl+r":
             self._rescue()
-        elif key in {"ctrl+shift+r", "alt+r"}:
-            self._archive()
         elif key == "ctrl+f":
             self._open_search()
         elif key == "ctrl+t":
@@ -448,8 +746,6 @@ class NoteApp(App[None]):
             self._next_row()
         elif key == "ctrl+z":
             self._undo()
-        elif key in {"ctrl+shift+z", "alt+z"}:
-            self._redo()
         elif key == "ctrl+s":
             self._save_now()
         elif key == "ctrl+l":
@@ -459,6 +755,37 @@ class NoteApp(App[None]):
             self._paint()
         else:
             return
+        event.stop()
+
+    def on_paste(self, event: events.Paste) -> None:
+        """Bracketed paste is typing at the caret: same lines, same order.
+
+        While the note is read-only or the notice is up, a paste is swallowed
+        like any other key. In search the text lands in the query, and the keys
+        card closes on it, exactly as typing would.
+        """
+        if self.read_only or self._below_minimum():
+            event.stop()
+            return
+        if self.card:
+            self.card = False
+            self._paint()
+            event.stop()
+            return
+        if self.search_open:
+            typed = "".join(char for char in event.text if _typeable(char))
+            if typed:
+                self.query += typed
+                self._update_hits()
+            event.stop()
+            return
+        if not event.text:
+            event.stop()
+            return
+        self.buffer.insert(event.text)
+        # A paste may add lines: the prefix cache is no longer a prefix.
+        self.render_cache = None
+        self._changed()
         event.stop()
 
     def _move(self, direction: str, *, extend: bool) -> None:
@@ -526,9 +853,11 @@ class NoteApp(App[None]):
             self.buffer.insert("\n")
             self.buffer.goto(Pos(capture, 0))
             self.capture = capture
+            self.render_cache = None
             self._changed()
             return
         self.buffer.newline()
+        self.render_cache = None
         self._changed()
 
     # ------------------------------------------------------------------ actions
@@ -558,6 +887,7 @@ class NoteApp(App[None]):
         index = self.buffer.cursor.line
         if self._in_archive(index):
             lines, target = unarchive_lines(self.buffer.lines, index, self.now)
+            lines = _without_empty_archive(lines, target)
         else:
             lines, target = archive_lines(self.buffer.lines, index)
         if lines == self.buffer.lines:
@@ -591,6 +921,8 @@ class NoteApp(App[None]):
         if before == after:
             self._paint()
             return
+        # Undo is a whole-buffer move: the prefix cache cannot be trusted.
+        self.render_cache = None
         self._changed()
 
     def _redo(self) -> None:
@@ -600,6 +932,7 @@ class NoteApp(App[None]):
         if before == after:
             self._paint()
             return
+        self.render_cache = None
         self._changed()
 
     def _reload(self) -> None:
@@ -642,6 +975,12 @@ class NoteApp(App[None]):
         return False
 
     def _update_hits(self) -> None:
+        """Search under three characters is a no-op, not a failed search."""
+        if len(self.query) < SEARCH_MIN:
+            self.hits = []
+            self.hit_index = -1
+            self._paint()
+            return
         self.hits = search_lines(self.buffer.lines, self.query)
         self.hit_index = 0 if self.hits else -1
         if self.hits:
@@ -680,6 +1019,17 @@ class NoteApp(App[None]):
         self._autosave_timer = None
         self._save()
 
+    def _autosave_tick(self) -> None:
+        """The max interval: typing without a pause still reaches the disk.
+
+        A trailing debounce alone never fires while a key lands every 50 ms, so
+        the note is flushed at least once a second while it stays dirty.
+        """
+        if self._dirty_since is None or not self.dirty:
+            return
+        if time.monotonic() - self._dirty_since >= AUTOSAVE_MAX:
+            self._save_now()
+
     def _save_now(self) -> None:
         if self._autosave_timer is not None:
             self._autosave_timer.stop()
@@ -687,24 +1037,39 @@ class NoteApp(App[None]):
         self._save()
 
     def _save(self) -> None:
+        if self.read_only:
+            return
         if not self.dirty:
             return
         if self.demo:
             # A demo note is not a file: nothing is ever written.
             self.dirty = False
+            self._dirty_since = None
             self._schedule_rail()
             return
         self._save_worker(self._revision, list(self.buffer.lines))
+
+    def _file_changed(self) -> None:
+        """Another writer owns the file: say so, do not write, stay dirty."""
+        self.error = FILE_CHANGED
+        self._paint()
 
     @work(group="save")
     async def _save_worker(self, revision: int, lines: list[str]) -> None:
         """Write off the UI thread, one save at a time so the newest wins."""
         error: str | None = None
+        changed = False
         try:
             async with self._save_lock:
                 await asyncio.to_thread(self.note.save, lines)
         except OSError as exc:
-            error = f"could not save · {exc}"
+            if _NOTE_CHANGED is not None and isinstance(exc, _NOTE_CHANGED):
+                changed = True
+            else:
+                error = f"could not save · {exc}"
+        if changed:
+            self._file_changed()
+            return
         if error is not None:
             self.error = error
             self._paint()
@@ -712,6 +1077,7 @@ class NoteApp(App[None]):
         self.error = None
         if revision == self._revision:
             self.dirty = False
+            self._dirty_since = None
         self._schedule_rail()
 
     async def _flush(self) -> None:
@@ -719,24 +1085,29 @@ class NoteApp(App[None]):
         if self._autosave_timer is not None:
             self._autosave_timer.stop()
             self._autosave_timer = None
-        if not self.dirty:
+        if self.read_only or not self.dirty:
             return
         if self.demo:
             self.dirty = False
+            self._dirty_since = None
             return
         try:
             async with self._save_lock:
                 await asyncio.to_thread(self.note.save, list(self.buffer.lines))
         except OSError as exc:
+            if _NOTE_CHANGED is not None and isinstance(exc, _NOTE_CHANGED):
+                self._file_changed()
+                return
             self.error = f"could not save · {exc}"
             self._paint()
             return
         self.dirty = False
+        self._dirty_since = None
 
     # ------------------------------------------------------------------ the rail
 
     def _schedule_rail(self, delay: float = RAIL_SECONDS) -> None:
-        if not self.is_mounted:
+        if not self.is_mounted or self.read_only:
             return
         if self._rail_timer is not None:
             self._rail_timer.stop()
@@ -744,26 +1115,41 @@ class NoteApp(App[None]):
 
     def _build_rail(self) -> None:
         self._rail_timer = None
-        self._rail_worker(self._revision, list(self.buffer.lines), self.now)
+        if self.read_only:
+            return
+        self._rail_worker(self._revision, list(self.buffer.lines))
 
     @work(exclusive=True, group="rail")
-    async def _rail_worker(self, revision: int, lines: list[str], now: datetime) -> None:
+    async def _rail_worker(self, revision: int, lines: list[str]) -> None:
         """Project the note off the UI thread; discard the result if it went stale."""
-        rail = await asyncio.to_thread(build_rail, lines, now)
+        now = self.now
+        rail, cache = await asyncio.to_thread(_project, lines, now)
         if revision != self._revision:
             return
         self.rail = rail
+        self.render_cache = cache
         self._paint()
 
     # ------------------------------------------------------------------ reload
 
     @work(exclusive=True, group="load")
     async def _reload_worker(self) -> None:
-        lines = await asyncio.to_thread(lambda: Note.load(self.path).lines())
-        fresh, capture = ensure_capture(lines, self.now)
+        note = await asyncio.to_thread(Note.load, self.path)
+        if _load_error(note) is not None:
+            # The reason it is read-only survives a failed retry.
+            self.note = note
+            self._enter_read_only()
+            self._paint()
+            return
+        fresh, capture = ensure_capture(note.lines(), self.now)
+        self.note = note
         self.capture = capture
         self._revision += 1
         self.dirty = False
+        self._dirty_since = None
+        self.render_cache = None
+        # Only a successful load clears the read-only state and its reason.
+        self.read_only = False
         self.error = None
         if fresh != self.buffer.lines:
             self._replace_lines(fresh, Pos(capture, 0), touch=False)
