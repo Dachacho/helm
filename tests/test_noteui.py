@@ -850,7 +850,8 @@ def test_keys_card_replaces_the_body():
     text = " ".join(plain_rows(result))
     assert "KEYS" in text
     assert "ctrl-d" in text
-    assert "ctrl-shift-r" in text
+    assert "ctrl-g" in text
+    assert "ctrl-y" in text
     assert "ctrl-q" in text
     assert "any key closes" in text
     assert "- [ ] apply to one job" not in text
