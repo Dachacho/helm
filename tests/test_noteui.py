@@ -20,6 +20,8 @@ from helm.note import stale_age
 from helm.notebuf import Pos
 from helm.noterail import Rail, RailRow, RailSection, build_rail, empty_message
 from helm.noteui import (
+    _KEYS_CARD,
+    CARD_TWO_COLUMN_MIN,
     GHOST,
     GUTTER,
     NO_WRAP,
@@ -916,9 +918,10 @@ def test_keys_card_replaces_the_body():
     assert "ctrl-g" in text
     assert "ctrl-y" in text
     assert "ctrl-q" in text
-    assert "any key closes" in text
+    # The compact card gives its closing line to the footer, not to a missing
+    # key: the body's thirteen rows are the title plus all twenty-three keys.
+    assert plain_rows(result)[-2].strip() == "any key closes"
     assert "- [ ] apply to one job" not in text
-    assert plain_rows(result)[-2].startswith("  ctrl-d done")
 
 
 def test_keys_card_is_readable_at_120_too():
@@ -976,27 +979,40 @@ def test_keys_card_lists_every_key_aligned_in_a_column():
             assert row[51] == " ", row
             assert row[52] != " ", row
 
-    # One column at 60: the key column is 18 cells, so every label starts at
-    # the same cell (index 20 on screen: two pad, eighteen key cells).
+    # Two columns at 60: the card hides the marker row, so the note column is
+    # thirteen rows (the title plus twelve key rows) and every key is present.
     narrow = frame(60, 18, card=True)
     narrow_rows = [
         row
-        for row in note_column(plain_rows(narrow)[3:15], 60)
+        for row in note_column(plain_rows(narrow)[2:15], 60)
         if row.strip() and not row.startswith("KEYS")
     ]
-    assert narrow_rows
-    for row in narrow_rows[:-1]:
-        # Pad every key to 18 cells: the label starts at column 20 on screen
-        # (two pad cells plus eighteen key cells) on every row.
-        assert row[17] == " ", row
-        assert row[18] != " ", row
+    assert len(narrow_rows) == 12, narrow_rows
+    narrow_text = " ".join(narrow_rows)
+    for key, _, short in _KEYS_CARD:
+        assert key in narrow_text, f"the 60-column card is missing {key}"
+        assert short in narrow_text, f"the 60-column card lost the label {short!r}"
+    for row in narrow_rows:
+        # Key column 13, gap 2, second column 27: the label and the second key
+        # never start anywhere but their column. The last row has no second
+        # entry — 23 keys between two columns leave one column a row short.
+        assert row[12] == " ", row
+        assert row[13] != " ", row
+        if row[29:].strip():
+            assert row[28] == " ", row
+            assert row[29] != " ", row
 
 
 def test_keys_card_last_row_any_key_closes():
     for width, height in SIZES:
         rows = plain_rows(frame(width, height, card=True))
+        if width < CARD_TWO_COLUMN_MIN:
+            # The compact card spends its body on the keys and puts the way out
+            # in the footer.
+            assert rows[-2].strip() == "any key closes", (width, rows[-2:])
+            continue
         # A card replaces the body *and* the strip, so it gets those rows back.
-        body = 12 if width < STRIP_MIN_WIDTH else 19 if width < PANEL_MIN_WIDTH else 35
+        body = 19 if width < PANEL_MIN_WIDTH else 35
         card = [row for row in note_column(rows[3 : 3 + body], width) if row.strip()]
         assert "any key closes" in card[-1], (width, card[-2:])
 

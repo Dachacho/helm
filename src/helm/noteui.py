@@ -91,6 +91,8 @@ WHEN_COLUMN = 10
 #: The keys card: a fixed key column, then the label, at every column count.
 KEY_COLUMN = 18
 KEY_COLUMN_TWO = 13
+#: The 60-column two-column card: `ctrl-shift-r` (12) plus one cell.
+KEY_COLUMN_COMPACT = 13
 CARD_TWO_COLUMN_MIN = 72
 
 #: A search shorter than this is silent: no counter, no `no match`.
@@ -914,31 +916,33 @@ def _strip_window(rail: Rail, count: int, cursor_line: int | None) -> list[RailR
 # the keys card
 # ---------------------------------------------------------------------------
 
-#: Ordered by what a note needs first; a small frame shows the head of the list.
-_KEYS_CARD: tuple[tuple[str, str], ...] = (
-    ("enter", "new line"),
-    ("↑ ↓ ← →", "move"),
-    ("ctrl-d", "done · again reopens"),
-    ("ctrl-r", "move to today"),
-    ("ctrl-g", "archive · or back"),
-    ("ctrl-z", "undo"),
-    ("ctrl-y", "redo"),
-    ("ctrl-f", "find in the note"),
-    ("ctrl-t", "today's capture line"),
-    ("ctrl-q", "quit"),
-    ("ctrl-n", "next rail row"),
-    ("ctrl-a", "select the line"),
-    ("shift-arrow", "extend selection"),
-    ("home/end", "line start, end"),
-    ("pgup/pgdn", "one screen"),
-    ("ctrl-s", "save now · autosaves"),
-    ("ctrl-l", "reload from disk"),
-    ("ctrl-/", "this card"),
-    ("esc", "close, never destroys"),
-    ("ctrl-shift-r", "archive · shifted"),
-    ("alt-r", "archive · alt"),
-    ("ctrl-shift-z", "redo · shifted"),
-    ("alt-z", "redo · alt"),
+#: Ordered by what a note needs first. Each entry is
+#: ``(key, label, compact label)``: the compact label is what fits the
+#: two-column card at 60 columns, where the full sentence cannot.
+_KEYS_CARD: tuple[tuple[str, str, str], ...] = (
+    ("enter", "new line", "new line"),
+    ("↑ ↓ ← →", "move", "move"),
+    ("ctrl-d", "done · again reopens", "done / undo"),
+    ("ctrl-r", "move to today", "today"),
+    ("ctrl-g", "archive · or back", "archive"),
+    ("ctrl-z", "undo", "undo"),
+    ("ctrl-y", "redo", "redo"),
+    ("ctrl-f", "find in the note", "find"),
+    ("ctrl-t", "today's capture line", "today"),
+    ("ctrl-q", "quit", "quit"),
+    ("ctrl-n", "next rail row", "next row"),
+    ("ctrl-a", "select the line", "select line"),
+    ("shift-arrow", "extend selection", "extend"),
+    ("home/end", "line start, end", "line ends"),
+    ("pgup/pgdn", "one screen", "a screen"),
+    ("ctrl-s", "save now · autosaves", "save"),
+    ("ctrl-l", "reload from disk", "reload"),
+    ("ctrl-/", "this card", "this card"),
+    ("esc", "close, never destroys", "close"),
+    ("ctrl-shift-r", "archive · shifted", "archive"),
+    ("alt-r", "archive · alt", "archive"),
+    ("ctrl-shift-z", "redo · shifted", "redo"),
+    ("alt-z", "redo · alt", "redo"),
 )
 
 
@@ -958,23 +962,59 @@ def _card_entry(
     return _pad_text(out, width)
 
 
-def _card_rows(width: int, height: int, palette: Palette) -> list[Text]:
-    """The static keys card: a table, one column when narrow, two when wide."""
+def _card_rows(
+    width: int,
+    height: int,
+    palette: Palette,
+    *,
+    compact: bool = False,
+) -> list[Text]:
+    """The static keys card: a table, two columns when narrow or wide.
+
+    At 60 columns the card is two deliberate columns with a narrower key
+    column and one short label per key; every key is shown, and ``any key
+    closes`` moves to the footer, which has the room the body does not. No key
+    is ever dropped without saying so.
+    """
     rows: list[Text] = [Text("KEYS", style=palette.heading)]
     if height <= 1:
         return rows[: max(0, height)]
-    rooms = height - 2
 
+    if compact:
+        column = (width - GUTTER) // 2
+        per_column = (len(_KEYS_CARD) + 1) // 2
+        rooms = height - 1  # the title is the only reserved row
+        for index in range(min(per_column, max(0, rooms))):
+            out = Text()
+            key, _, short = _KEYS_CARD[index]
+            out.append_text(_card_entry(key, short, column, palette, KEY_COLUMN_COMPACT))
+            other = index + per_column
+            if other < len(_KEYS_CARD):
+                key, _, short = _KEYS_CARD[other]
+                out.append(" " * GUTTER)
+                out.append_text(
+                    _card_entry(
+                        key,
+                        short,
+                        width - column - GUTTER,
+                        palette,
+                        KEY_COLUMN_COMPACT,
+                    )
+                )
+            rows.append(out)
+        return rows[:height]
+
+    rooms = height - 2
     if width >= CARD_TWO_COLUMN_MIN:
         column = (width - GUTTER) // 2
         per_column = (len(_KEYS_CARD) + 1) // 2
         for index in range(min(per_column, max(0, rooms))):
             out = Text()
-            key, label = _KEYS_CARD[index]
+            key, label, _ = _KEYS_CARD[index]
             out.append_text(_card_entry(key, label, column, palette, KEY_COLUMN_TWO))
             other = index + per_column
             if other < len(_KEYS_CARD):
-                key, label = _KEYS_CARD[other]
+                key, label, _ = _KEYS_CARD[other]
                 out.append(" " * GUTTER)
                 out.append_text(
                     _card_entry(
@@ -987,7 +1027,7 @@ def _card_rows(width: int, height: int, palette: Palette) -> list[Text]:
                 )
             rows.append(out)
     else:
-        for key, label in _KEYS_CARD[: max(0, rooms)]:
+        for key, label, _ in _KEYS_CARD[: max(0, rooms)]:
             rows.append(_card_entry(key, label, width, palette, KEY_COLUMN))
 
     rows.append(Text("any key closes", style=palette.quiet))
@@ -1091,6 +1131,10 @@ def render_frame(
 
     # -- layout budget --------------------------------------------------------
     show_card = bool(card) and not read_only
+    # At 60 the card needs the sticky-marker row too: 23 keys in two columns
+    # plus the title is 13 rows, and hiding a key is worse than hiding a hint
+    # that the card itself replaces.
+    compact_card = show_card and width < CARD_TWO_COLUMN_MIN
     with_search = (search_open or bool(query)) and not read_only
     searching = with_search and len(query.strip()) >= SEARCH_FLOOR
     panel = width >= PANEL_MIN_WIDTH and not read_only
@@ -1105,7 +1149,7 @@ def render_frame(
     fixed = 2  # header + rule
     fixed += 1 if error and not read_only else 0
     fixed += 1 if with_search else 0
-    fixed += 1  # sticky marker
+    fixed += 0 if compact_card else 1  # sticky marker (the compact card uses it)
     fixed += strip_rows + spacer
     fixed += footer_rule + footer_rows
     body_height = max(1, height - fixed)
@@ -1131,7 +1175,7 @@ def render_frame(
         body = _error_body(error, note_width, palette)
     elif show_card:
         card_width = note_width if panel else content_width
-        body = _card_rows(card_width, body_height, palette)
+        body = _card_rows(card_width, body_height, palette, compact=compact_card)
         marker_day = _marker_for(body_lines, 0, today)
     else:
         # The note is never narrowed: a search dims non-matches in place and
@@ -1242,15 +1286,16 @@ def render_frame(
         rows.append(_error_row(error.splitlines()[0], width, palette))
     if with_search:
         rows.append(_search_row(query, hits, hit_index, width, palette))
-    rows.append(
-        _marker_row(
-            marker_day,
-            width,
-            palette,
-            redundant=marker_redundant or read_only,
-            hint=not read_only,
+    if not compact_card:
+        rows.append(
+            _marker_row(
+                marker_day,
+                width,
+                palette,
+                redundant=marker_redundant or read_only,
+                hint=not read_only,
+            )
         )
-    )
     body_start = len(rows)
 
     for index in range(body_height):
@@ -1278,7 +1323,8 @@ def render_frame(
         rows.extend(strip)
 
     rows.append(_rule(width, palette))
-    rows.extend(_footer_rows(width, palette, read_only=read_only, message=message))
+    footer_message = "any key closes" if compact_card else message
+    rows.extend(_footer_rows(width, palette, read_only=read_only, message=footer_message))
 
     if len(rows) < height:
         rows.extend(Text(" " * width) for _ in range(height - len(rows)))

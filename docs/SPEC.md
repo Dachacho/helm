@@ -294,7 +294,10 @@ normal, or command mode, and no `:` prompt.
 `ctrl-d` is the only overloaded key, and the footer calls it `done`. Shifted
 `ctrl` chords are only encoded by Kitty/Ghostty/WezTerm-class terminals;
 `alt-r`, `alt-z` and `F1` are the fallbacks. Nothing in the core loop depends on
-a shifted chord.
+a shifted chord. The keys card shows every key at every size: at 60 it is two
+columns with a 13-cell key column and short labels, and `any key closes` moves
+to the footer, because dropping seven keys silently is worse than a shorter
+label.
 
 `ctrl-g` archives/unarchives and `ctrl-y` redoes: one chord each that every
 terminal encodes. `alt` chords are dispatched before the printable branch, and
