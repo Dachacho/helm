@@ -43,6 +43,7 @@ from .editor.parse import (
     parse_quick_add,
     parse_weekday,
 )
+from .textutil import sanitize_text
 
 MARKER_PREFIX = "## "
 ARCHIVE_MARKER = "## archive"
@@ -613,6 +614,20 @@ def _not_regular(info: os.stat_result) -> str:
     return "not a regular file"
 
 
+def _split_lines(text: str) -> list[str]:
+    """Normalise CRLF/CR, split on LF only, sanitise every line.
+
+    ``str.splitlines`` also breaks on U+2028/U+2029 and the C1 separators, so a
+    line that legitimately holds one would come back as two lines and the whole
+    note would be rewritten on the next save. A single trailing newline is the
+    file ending, not an empty last line.
+    """
+    body = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if body and body[-1] == "":
+        body.pop()
+    return [sanitize_text(line, keep_newlines=False) for line in body]
+
+
 @dataclass
 class Note:
     """``helm.md``: UTF-8, LF on disk, missing files read as empty.
@@ -656,9 +671,10 @@ class Note:
         except OSError as error:
             return cls(path=target, _lines=[], load_error=_load_error(error, target))
         # A note with one bad byte still opens; the byte becomes U+FFFD rather
-        # than taking the whole file down.
-        text = data.decode("utf-8", errors="replace")
-        return cls(path=target, _lines=text.splitlines(), stamp=_stamp(info))
+        # than taking the whole file down. ``utf-8-sig`` drops the one leading
+        # BOM a Windows editor writes, so ``## thu 03 dec`` is still a marker.
+        text = data.decode("utf-8-sig", errors="replace")
+        return cls(path=target, _lines=_split_lines(text), stamp=_stamp(info))
 
     def lines(self) -> list[str]:
         return list(self._lines)
@@ -678,7 +694,7 @@ class Note:
             raise NoteChangedOnDisk(
                 f"note changed on disk · {self.path} · reload before saving",
             )
-        body = list(lines)
+        body = [sanitize_text(line, keep_newlines=False) for line in lines]
         parent = self.path.parent
         parent.mkdir(parents=True, exist_ok=True)
         text = "\n".join(body)
