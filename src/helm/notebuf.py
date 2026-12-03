@@ -420,6 +420,28 @@ class Buffer:
         if not clean:
             return
         self._push_undo()
+        self._insert_clean(clean)
+
+    def insert_block(self, text: str) -> None:
+        """Insert a multi-line block and leave a blank line above it, as one step.
+
+        This is the capture-line paste: the block is committed under a fresh
+        blank capture line, so the next typed line still goes on top. Paste and
+        the new line are a single undo step — one action, one undo.
+        """
+        clean = sanitize_text(text.replace("\r\n", "\n").replace("\r", "\n"), keep_newlines=True)
+        if not clean:
+            return
+        first = self.cursor.line
+        self._push_undo()
+        self._insert_clean(clean)
+        self.cursor = Pos(first, 0)
+        self._insert_clean("\n")
+        self.cursor = Pos(first, 0)
+        self.anchor = None
+
+    def _insert_clean(self, clean: str) -> None:
+        """Insert already-sanitised text; the caller owns the undo snapshot."""
         self._delete_selection()
         parts = clean.split("\n")
         line_number = self.cursor.line

@@ -956,6 +956,20 @@ class NoteApp(App[None]):
         if not event.text:
             event.stop()
             return
+        capture = self._capture_row()
+        on_capture = capture is not None and self.buffer.cursor.line == capture
+        multiline = "\n" in event.text or "\r" in event.text
+        if multiline and on_capture and capture is not None:
+            # A block pasted into the capture line is committed as a block: the
+            # empty line stays above it, so the ghost is back and the next typed
+            # line goes on top instead of below the paste. One action, one undo.
+            self.buffer.insert_block(event.text)
+            self.capture = capture
+            self.render_cache = None
+            self._changed()
+            self._show_message("pasted · ctrl-z undoes", seconds=NOTICE_SECONDS)
+            event.stop()
+            return
         self.buffer.insert(event.text)
         # A paste may add lines: the prefix cache is no longer a prefix.
         self.render_cache = None

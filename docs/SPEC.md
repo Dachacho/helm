@@ -53,6 +53,8 @@ read the attention paper, take notes
   placeholder, never file content.
 - `enter` on that fresh top line commits it and opens a new one above, so the
   newest line is always first. `enter` anywhere else is an ordinary newline.
+  A multi-line paste into that line commits the whole block and leaves a fresh
+  capture line above it, as one undo step; the next typed line still goes on top.
   `ctrl-t` returns to today's capture line from anywhere.
 - Day markers are inserted automatically on the first write of a new day. They
   are ordinary text: editable, deletable, greppable, and they give every line an

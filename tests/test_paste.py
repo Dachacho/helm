@@ -70,14 +70,18 @@ async def test_a_fifty_line_paste_keeps_its_order_and_reaches_the_disk(tmp_path:
         await pilot.pause()
         app.post_message(events.Paste("\n".join(pasted)))
         await until(
-            lambda: len(app.buffer.lines) >= 51,
+            lambda: len(app.buffer.lines) >= 52,
             "the paste never reached the buffer",
         )
-        assert app.buffer.lines[1:51] == pasted
+        # A block pasted into the capture line is committed under a fresh blank
+        # capture line, so the block starts one row lower.
+        assert app.buffer.lines[0].startswith("## ")
+        assert app.buffer.lines[1] == ""
+        assert app.buffer.lines[2:52] == pasted
 
         await pilot.press("ctrl+s")
         await until(lambda: "pasted line 49" in text_of(path), "the paste never reached the disk")
-        assert path.read_text(encoding="utf-8").splitlines()[1:51] == pasted
+        assert path.read_text(encoding="utf-8").splitlines()[2:52] == pasted
 
 
 async def test_a_paste_lands_at_the_caret_as_one_undo_step(tmp_path: Path) -> None:
@@ -90,11 +94,37 @@ async def test_a_paste_lands_at_the_caret_as_one_undo_step(tmp_path: Path) -> No
         await until(lambda: "second" in app.buffer.lines, "the paste never reached the buffer")
         line = app.buffer.lines.index("first")
         assert app.buffer.lines[line : line + 2] == ["first", "second"]
-        assert app.buffer.cursor == Pos(line + 1, len("second"))
+        # The capture line is still ready above the pasted block.
+        assert app.buffer.cursor == Pos(1, 0)
+        assert app.buffer.lines[1] == ""
 
         await pilot.press("ctrl+z")
         await pilot.pause()
         assert app.buffer.lines == before
+
+
+async def test_a_three_line_paste_on_the_capture_line_leaves_a_capture_line(
+    tmp_path: Path,
+) -> None:
+    app = NoteApp(tmp_path / "helm.md")
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        app.post_message(events.Paste("first\nsecond\nthird"))
+        await until(lambda: "third" in app.buffer.lines, "the paste never reached the buffer")
+
+        assert app.buffer.lines[0].startswith("## ")
+        assert app.buffer.lines[1] == ""
+        assert app.buffer.lines[2:5] == ["first", "second", "third"]
+        assert app.buffer.cursor == Pos(1, 0)
+        assert "type here" in app.painted(), "the ghost did not come back above the block"
+
+        for char in "on top":
+            await pilot.press("space" if char == " " else char)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.buffer.lines[1] == ""
+        assert app.buffer.lines[2] == "on top"
+        assert app.buffer.lines[3:6] == ["first", "second", "third"]
 
 
 async def test_paste_while_read_only_is_swallowed(tmp_path: Path) -> None:

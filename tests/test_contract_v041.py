@@ -319,13 +319,14 @@ async def test_a_fifty_line_paste_keeps_its_shape(tmp_path: Path) -> None:
         await pilot.pause()
         app.post_message(events.Paste("\n".join(pasted)))
         await until(
-            lambda: app.buffer.lines[1:] and len(app.buffer.lines) >= 51,
+            lambda: app.buffer.lines[1:] and len(app.buffer.lines) >= 52,
             "the paste never reached the buffer",
         )
-        assert app.buffer.lines[1:51] == pasted
+        assert app.buffer.lines[1] == ""
+        assert app.buffer.lines[2:52] == pasted
         await pilot.press("ctrl+s")
         await until(lambda: "pasted line 49" in path.read_text(encoding="utf-8"), "paste not saved")
-        assert path.read_text(encoding="utf-8").splitlines()[1:51] == pasted
+        assert path.read_text(encoding="utf-8").splitlines()[2:52] == pasted
 
 
 # ---------------------------------------------------------------------------
