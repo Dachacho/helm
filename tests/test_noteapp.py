@@ -657,3 +657,16 @@ async def test_ctrl_l_reloads_a_clean_buffer(tmp_path: Path) -> None:
         )
         assert app.buffer.cursor.line == 1
         assert not app.dirty
+
+
+async def test_the_app_geometry_matches_the_frame_at_every_size(tmp_path: Path) -> None:
+    """The buffer must wrap at the same cell the renderer does."""
+    expected = {60: (54, 10), 80: (74, 15), 120: (75, 35)}
+    app = NoteApp(tmp_path / "helm.md")
+    async with app.run_test(size=(60, 18)) as pilot:
+        await pilot.pause()
+        for width, height in ((60, 18), (80, 24), (120, 40)):
+            await pilot.resize_terminal(width, height)
+            await pilot.pause()
+            assert (app._text_width(), app._viewport_rows()) == expected[width]
+            assert_exact(app, width, height)
