@@ -327,6 +327,19 @@ unreadable config means defaults; it is never an error. Save is whole-file,
 UTF-8, LF, tmp + `os.replace`, debounced 400 ms after an edit and flushed on quit.
 No database, no network, no telemetry, no second file.
 
+The note is only written when the read was honest and the file is the one helm
+read. A load that fails — a directory, a FIFO or other non-regular path, an
+unreadable file, a broken symlink — records one reason and leaves the in-memory
+note empty; that note is never written, and the screen offers `ctrl-l` to retry.
+Each load and each save also records `(st_mtime_ns, st_size)`; if the file
+changed underneath, the save raises `NoteChangedOnDisk` before touching a byte,
+so a second window or `helm add` is never clobbered. Text is UTF-8 with
+`errors="replace"`, one leading BOM is dropped, CRLF/CR are normalised and the
+split is on LF only (U+2028 is text, not a line break). Every line is sanitised
+on load and on save: C0/C1 controls are dropped, tabs become two spaces, and
+ZWJ/ZWNJ joiners, combining marks and emoji sequences are preserved. One writer,
+one atomic replace, no silent loss.
+
 ---
 
 ## Gates
