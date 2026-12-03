@@ -11,6 +11,7 @@ tests are the unit-level statement of the guard.
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -58,10 +59,34 @@ def test_an_unreadable_note_records_the_reason_and_refuses_to_save(
 def test_a_directory_is_a_load_error_not_an_empty_note(tmp_path: Path) -> None:
     note = Note.load(tmp_path)
 
-    assert note.load_error, "a directory is not an empty note"
+    assert note.load_error == "is a directory"
     assert note.lines() == []
     with pytest.raises(OSError):
         note.save([MARKER, "clobber"])
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no FIFOs on this platform")
+def test_a_fifo_is_refused_without_being_opened(tmp_path: Path) -> None:
+    path = tmp_path / "helm.md"
+    os.mkfifo(path)
+
+    loaded: list[Note] = []
+
+    def load() -> None:
+        loaded.append(Note.load(path))
+
+    # A stat-based refusal returns; an open() on a writerless FIFO blocks for
+    # ever. The thread turns that regression into a failure, not a hung suite.
+    worker = threading.Thread(target=load, daemon=True)
+    worker.start()
+    worker.join(2.0)
+    assert not worker.is_alive(), "Note.load must stat a FIFO, not read it"
+
+    note = loaded[0]
+    assert note.load_error == "not a regular file"
+    assert note.lines() == []
+    with pytest.raises(OSError):
+        note.save(["clobber"])
 
 
 def test_a_broken_symlink_is_a_load_error(tmp_path: Path) -> None:

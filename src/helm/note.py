@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -585,6 +586,13 @@ def _load_error(error: OSError, path: Path) -> str:
     return _one_line(error.strerror or str(error) or type(error).__name__)
 
 
+def _not_regular(info: os.stat_result) -> str:
+    """The reason a path that exists is still not a note."""
+    if stat.S_ISDIR(info.st_mode):
+        return "is a directory"
+    return "not a regular file"
+
+
 @dataclass
 class Note:
     """``helm.md``: UTF-8, LF on disk, missing files read as empty.
@@ -606,11 +614,19 @@ class Note:
         """Read the note; a missing file is a new note, a bad one is an error."""
         target = Path(path)
         try:
-            data = target.read_bytes()
+            info = target.stat()
         except OSError as error:
             if isinstance(error, FileNotFoundError) and not _is_broken_link(target):
                 # No file yet: that is a new note, not a failed load.
                 return cls(path=target, _lines=[])
+            return cls(path=target, _lines=[], load_error=_load_error(error, target))
+        if not stat.S_ISREG(info.st_mode):
+            # A directory, a FIFO, a socket or a device is never a note. Stat is
+            # the only call made, so a FIFO with no writer cannot block forever.
+            return cls(path=target, _lines=[], load_error=_not_regular(info))
+        try:
+            data = target.read_bytes()
+        except OSError as error:
             return cls(path=target, _lines=[], load_error=_load_error(error, target))
         # A note with one bad byte still opens; the byte becomes U+FFFD rather
         # than taking the whole file down.
