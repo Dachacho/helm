@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from helm.note import Note
+from helm.note import Note, NoteChangedOnDisk
 
 MARKER = "## thu 03 dec"
 
@@ -124,3 +124,64 @@ def test_a_later_load_clears_the_stale_error(tmp_path: Path) -> None:
 
     assert fresh.load_error is None
     assert fresh.lines() == [MARKER, "readable now"]
+    assert fresh.stamp is not None
+
+
+# ---------------------------------------------------------------------------
+# one writer: the stamp
+# ---------------------------------------------------------------------------
+
+
+def test_save_refuses_a_file_written_since_the_load(tmp_path: Path) -> None:
+    path = seeded(tmp_path, MARKER, "- [ ] mine")
+    note = Note.load(path)
+    theirs = "someone else wrote a longer line\n"
+    path.write_text(theirs, encoding="utf-8")
+
+    with pytest.raises(NoteChangedOnDisk):
+        note.save([MARKER, "- [ ] clobber"])
+
+    assert path.read_text(encoding="utf-8") == theirs
+
+
+def test_a_file_appearing_after_a_missing_load_is_a_change(tmp_path: Path) -> None:
+    path = tmp_path / "helm.md"
+    note = Note.load(path)
+    assert note.stamp is None
+    path.write_text("another writer was here\n", encoding="utf-8")
+
+    with pytest.raises(NoteChangedOnDisk):
+        note.save(["clobber"])
+
+    assert path.read_text(encoding="utf-8") == "another writer was here\n"
+
+
+def test_a_save_records_the_new_stamp_so_the_next_one_goes_through(
+    tmp_path: Path,
+) -> None:
+    path = seeded(tmp_path, MARKER)
+    note = Note.load(path)
+
+    note.save([MARKER, "first"])
+    note.save([MARKER, "second"])
+
+    assert path.read_text(encoding="utf-8") == f"{MARKER}\nsecond\n"
+    assert Note.load(path).lines() == [MARKER, "second"]
+
+
+def test_a_failed_save_leaves_the_stamp_and_the_file_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = seeded(tmp_path, MARKER, "- [ ] original")
+    note = Note.load(path)
+
+    def boom(src: object, dst: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(OSError) as caught:
+        note.save([MARKER, "- [ ] half written"])
+
+    assert not isinstance(caught.value, NoteChangedOnDisk)
+    assert path.read_text(encoding="utf-8") == f"{MARKER}\n- [ ] original\n"
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["helm.md"]

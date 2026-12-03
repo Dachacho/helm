@@ -562,6 +562,26 @@ def search_lines(lines: Sequence[str], query: str) -> list[int]:
 # ---------------------------------------------------------------------------
 
 
+class NoteChangedOnDisk(OSError):
+    """The file changed since load/last save; the save must not clobber it."""
+
+
+def _stamp(info: os.stat_result) -> tuple[int, int]:
+    """The identity of a file version: its mtime in ns plus its size."""
+    return (info.st_mtime_ns, info.st_size)
+
+
+def _stamp_of(path: Path) -> tuple[int, int] | None:
+    """``(st_mtime_ns, st_size)`` of a regular file, ``None`` when there is none."""
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return _stamp(info)
+
+
 def _is_broken_link(path: Path) -> bool:
     """True for a symlink whose target does not exist (a link cannot be a note)."""
     try:
@@ -600,14 +620,21 @@ class Note:
     ``load_error`` is the one-line reason a load failed and is ``None`` when the
     load was honest. A note carrying one is never written: an unreadable file
     must not be replaced by the empty buffer a failed read leaves behind.
+    ``stamp`` is the ``(st_mtime_ns, st_size)`` this object last saw, so a
+    whole-file save can tell "the same file" from "someone else wrote it".
     """
 
     path: Path
     _lines: list[str] = field(default_factory=list, repr=False)
     load_error: str | None = None
+    stamp: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         self.path = Path(self.path)
+        if self.stamp is None:
+            # A note built without a load still remembers the file it was built
+            # beside: a file that appears later is a change, a new file is not.
+            self.stamp = _stamp_of(self.path)
 
     @classmethod
     def load(cls, path: Path) -> Note:
@@ -618,7 +645,7 @@ class Note:
         except OSError as error:
             if isinstance(error, FileNotFoundError) and not _is_broken_link(target):
                 # No file yet: that is a new note, not a failed load.
-                return cls(path=target, _lines=[])
+                return cls(path=target, _lines=[], stamp=None)
             return cls(path=target, _lines=[], load_error=_load_error(error, target))
         if not stat.S_ISREG(info.st_mode):
             # A directory, a FIFO, a socket or a device is never a note. Stat is
@@ -631,7 +658,7 @@ class Note:
         # A note with one bad byte still opens; the byte becomes U+FFFD rather
         # than taking the whole file down.
         text = data.decode("utf-8", errors="replace")
-        return cls(path=target, _lines=text.splitlines())
+        return cls(path=target, _lines=text.splitlines(), stamp=_stamp(info))
 
     def lines(self) -> list[str]:
         return list(self._lines)
@@ -640,11 +667,17 @@ class Note:
         """Write atomically: a temp file in the same directory, then rename.
 
         The old note is either fully replaced or untouched. No CRLF and no
-        stray temporary file is left behind. A note that failed to load is
-        refused before a byte is written: the other writer's bytes survive.
+        stray temporary file is left behind. A note that failed to load, or a
+        file that changed since this object last saw it, is refused before a
+        byte is written: the other writer's bytes survive and the caller decides
+        what to do.
         """
         if self.load_error is not None:
             raise OSError(f"note unavailable · {self.path} · {self.load_error}")
+        if _stamp_of(self.path) != self.stamp:
+            raise NoteChangedOnDisk(
+                f"note changed on disk · {self.path} · reload before saving",
+            )
         body = list(lines)
         parent = self.path.parent
         parent.mkdir(parents=True, exist_ok=True)
@@ -675,3 +708,4 @@ class Note:
                 pass
             raise
         self._lines = body
+        self.stamp = _stamp_of(self.path)
