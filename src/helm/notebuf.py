@@ -148,10 +148,19 @@ def wrap_line(text: str, width: int) -> list[tuple[int, int]]:
     infinite loop, and a non-positive width behaves like one cell. The spans
     always tile the line: the first starts at 0, every end is the next start,
     and the last ends at ``len(text)``. An empty line is one empty span.
+
+    ASCII is one cell per character and one character per cluster, so it is
+    sliced arithmetically: the common case must not pay for a grapheme scan on
+    every visible wrapped row of a 50,000-line note.
     """
     if not text:
         return [(0, 0)]
     width = max(1, width)
+    if text.isascii():
+        return [
+            (start, min(start + width, len(text)))
+            for start in range(0, len(text), width)
+        ]
     spans: list[tuple[int, int]] = []
     start = 0
     cells = 0

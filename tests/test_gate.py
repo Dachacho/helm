@@ -522,8 +522,14 @@ def test_the_small_bench_runs_and_reports_every_phase(tmp_path: Path) -> None:
         assert key in payload, f"the bench does not report {key}"
     assert payload["compose_p95_ms"] < 3.0
 
-    # The 50k last-line budget is the one that decides the release.
-    for key in ("keystroke_p95_ms", "keystroke_last_p95_ms"):
+    # The 50k last-line budget is the one that decides the release, at the
+    # strip size and at the panel size the grinder used.
+    for key in (
+        "keystroke_p95_ms",
+        "keystroke_last_p95_ms",
+        "keystroke_panel_p95_ms",
+        "keystroke_panel_last_p95_ms",
+    ):
         assert key in payload, f"the bench does not report {key}"
         assert payload[key] < 16.7, f"{key} is {payload[key]} ms"
 

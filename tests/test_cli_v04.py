@@ -359,7 +359,12 @@ def test_bench_measures_a_small_note(tmp_path: Path) -> None:
         "keystroke_p95_ms",
         "keystroke_last_p50_ms",
         "keystroke_last_p95_ms",
+        "keystroke_panel_p50_ms",
+        "keystroke_panel_p95_ms",
+        "keystroke_panel_last_p50_ms",
+        "keystroke_panel_last_p95_ms",
         "cache_ms",
+        "panel_cache_ms",
     }
     assert payload["lines"] == 200
     assert payload["rail_ms"] >= 0

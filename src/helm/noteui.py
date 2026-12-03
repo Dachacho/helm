@@ -41,6 +41,7 @@ from bisect import bisect_right
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from itertools import islice
 
 from rich.cells import cell_len
 from rich.text import Text
@@ -780,15 +781,10 @@ def _empty_message(rail: Rail) -> str:
     return getattr(rail, "message", "") or EMPTY_MESSAGE
 
 
-def _rail_sections(
-    rail: Rail,
-    hits: set[int] | None,
-) -> Iterable[tuple[str, tuple[RailRow, ...]]]:
-    """The rail's sections, narrowed to the search hits when a search is open."""
+def _iter_rows(rail: Rail) -> Iterable[RailRow]:
+    """Every row in section order, without materialising the whole rail."""
     for section in rail.sections:
-        rows = tuple(row for row in section.rows if hits is None or row.line in hits)
-        if rows:
-            yield section.label, rows
+        yield from section.rows
 
 
 def _rail_panel_rows(
@@ -806,12 +802,16 @@ def _rail_panel_rows(
             rows.append(Text("  " + piece, style=palette.quiet))
         return rows[:height]
     first = True
-    for label, section_rows in _rail_sections(rail, hits):
+    for section in rail.sections:
+        if hits is not None and not any(row.line in hits for row in section.rows):
+            continue
         if not first:
             rows.append(Text())
         first = False
-        rows.append(Text(f"  {label}", style=palette.rail_heading))
-        for row in section_rows:
+        rows.append(Text(f"  {section.label}", style=palette.rail_heading))
+        for row in section.rows:
+            if hits is not None and row.line not in hits:
+                continue
             rows.append(_rail_row_text(row, width, palette))
             if len(rows) >= height:
                 return rows[:height]
@@ -836,7 +836,7 @@ def _strip_rows(
         return []
     lead = PAD + GUTTER
     if hits is not None:
-        selected = [row for row in rail.rows if row.line in hits][:count]
+        selected = list(islice((row for row in _iter_rows(rail) if row.line in hits), count))
         if not selected:
             return [Text() for _ in range(count)]
     elif rail.is_empty():
@@ -851,7 +851,9 @@ def _strip_rows(
             rows.append(Text())
         return rows
     else:
-        selected = list(rail.rows[:count])
+        # Only the strip's rows, never the whole projection: a 4,000-row rail
+        # must not be copied to paint three of them.
+        selected = list(islice(_iter_rows(rail), count))
 
     rows: list[Text] = []
     for index, row in enumerate(selected):

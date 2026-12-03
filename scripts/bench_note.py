@@ -11,6 +11,8 @@ Three numbers decide whether the note is usable:
 | ``compose`` — ``render_frame`` at 60x18, p95 over 30 runs | < 3 ms |
 | ``keystroke`` — ``render_frame`` with a :class:`RenderCache`, caret at line 1 | < 16.7 ms p95 |
 | ``keystroke_last`` — the same with the caret on the last line | < 16.7 ms p95 |
+| ``keystroke_panel`` (120x40, the rail is a panel) — caret at line 1 | < 16.7 ms p95 |
+| ``keystroke_panel_last`` — the same with the caret on the last line | < 16.7 ms p95 |
 
 ``open`` is what the user waits for: the note is loaded, buffered and painted
 before the rail exists. The rail is a worker projection in the app (design
@@ -56,6 +58,9 @@ from helm.noterail import Rail, build_rail
 
 WIDTH = 60
 HEIGHT = 18
+#: The grinder's size: the rail is a 36-column panel here, not a strip.
+PANEL_TEST_WIDTH = 120
+PANEL_TEST_HEIGHT = 40
 COMPOSE_RUNS = 31  # one discarded warmup, 30 measured
 KEYSTROKE_RUNS = 41  # one discarded warmup, 40 measured
 COMPOSE_BUDGET_MS = 3.0
@@ -112,6 +117,15 @@ def text_width(width: int) -> int:
     return max(1, max(8, content) - GUTTER)
 
 
+def panel_text_width(width: int = PANEL_TEST_WIDTH) -> int:
+    """The note column when the rail is a panel rather than a strip."""
+    from helm.noteui import DIVIDER, GUTTER, GUTTER_BEFORE_DIVIDER, PAD, PANEL_WIDTH
+
+    content = max(4, width - 2 * PAD)
+    note_width = content - (PANEL_WIDTH + DIVIDER + GUTTER_BEFORE_DIVIDER)
+    return max(1, max(8, note_width) - GUTTER)
+
+
 def measure_open(path: Path, now: datetime) -> tuple[float, float, Buffer, Rail, object]:
     """First paint: load, buffer, first frame. The rail is not on this path.
 
@@ -146,15 +160,16 @@ def _render(buffer: Buffer, rail: object, now: datetime) -> object:
     )
 
 
-def measure_cache(buffer: Buffer, now: datetime) -> tuple[float, object]:
+def measure_cache(buffer: Buffer, now: datetime, width: int | None = None) -> tuple[float, object]:
     """The worker-side O(n) pass: the row prefix, capture line, stale ages."""
 
     from helm.noteui import RenderCache
 
+    column = text_width(WIDTH) if width is None else width
     started = time.perf_counter_ns()
-    cache = RenderCache.build(buffer.lines, now, text_width(WIDTH))
+    cache = RenderCache.build(buffer.lines, now, column)
     cache_ms = (time.perf_counter_ns() - started) / 1_000_000
-    if not cache.fits(buffer.lines, text_width(WIDTH)):
+    if not cache.fits(buffer.lines, column):
         raise SystemExit("the render cache does not fit the frame it was built for")
     return cache_ms, cache
 
@@ -165,12 +180,14 @@ def measure_keystrokes(
     cache: object,
     now: datetime,
     cursor: Pos,
+    width: int = WIDTH,
+    height: int = HEIGHT,
 ) -> tuple[float, float]:
     """p50/p95 of one cached repaint with the caret on ``cursor``, in ms.
 
-    Measured with the caret drawn and the real 60x18 frame in hand: if the
-    renderer fell back to the resize notice or a lazy scan, the row check fails
-    instead of reporting a fast number for the wrong screen.
+    Measured with the caret drawn and the real frame in hand: if the renderer
+    fell back to the resize notice or a lazy scan, the row check fails instead
+    of reporting a fast number for the wrong screen.
     """
     from rich.cells import cell_len
 
@@ -183,16 +200,16 @@ def measure_keystrokes(
             None,
             rail,
             now,
-            WIDTH,
-            HEIGHT,
+            width,
+            height,
             cache=cache,
             show_caret=True,
         )
 
     sample = paint()  # warmup, not measured
-    if len(sample.lines) != HEIGHT:
-        raise SystemExit(f"the keystroke frame has {len(sample.lines)} rows, not {HEIGHT}")
-    if any(cell_len(line.plain) != WIDTH for line in sample.lines):
+    if len(sample.lines) != height:
+        raise SystemExit(f"the keystroke frame has {len(sample.lines)} rows, not {height}")
+    if any(cell_len(line.plain) != width for line in sample.lines):
         raise SystemExit("a keystroke frame row is not exactly the terminal width")
 
     samples: list[float] = []
@@ -235,6 +252,30 @@ def run(count: int) -> dict[str, object]:
             buffer, rail, cache, now, Pos(len(buffer.lines) - 1, 0)
         )
 
+        # The same contract at the size where the rail is a panel and the note
+        # has 40 rows: the grinder's 120x40 case, first line and last line.
+        panel_cache_ms, panel_cache = measure_cache(
+            buffer, now, panel_text_width(PANEL_TEST_WIDTH)
+        )
+        panel_p50, panel_p95 = measure_keystrokes(
+            buffer,
+            rail,
+            panel_cache,
+            now,
+            Pos(1, 0),
+            PANEL_TEST_WIDTH,
+            PANEL_TEST_HEIGHT,
+        )
+        panel_last_p50, panel_last_p95 = measure_keystrokes(
+            buffer,
+            rail,
+            panel_cache,
+            now,
+            Pos(len(buffer.lines) - 1, 0),
+            PANEL_TEST_WIDTH,
+            PANEL_TEST_HEIGHT,
+        )
+
     return {
         "lines": count,
         "open_ms": round(open_ms, 1),
@@ -246,7 +287,12 @@ def run(count: int) -> dict[str, object]:
         "keystroke_p95_ms": round(keystroke_p95, 3),
         "keystroke_last_p50_ms": round(keystroke_last_p50, 3),
         "keystroke_last_p95_ms": round(keystroke_last_p95, 3),
+        "keystroke_panel_p50_ms": round(panel_p50, 3),
+        "keystroke_panel_p95_ms": round(panel_p95, 3),
+        "keystroke_panel_last_p50_ms": round(panel_last_p50, 3),
+        "keystroke_panel_last_p95_ms": round(panel_last_p95, 3),
         "cache_ms": round(cache_ms, 1),
+        "panel_cache_ms": round(panel_cache_ms, 1),
     }
 
 
@@ -273,7 +319,12 @@ def main(argv: list[str] | None = None) -> int:
     over_compose = float(result["compose_p95_ms"]) >= COMPOSE_BUDGET_MS
     over_open = float(result["open_ms"]) >= OPEN_BUDGET_MS
     over_keys = (
-        max(float(result["keystroke_p95_ms"]), float(result["keystroke_last_p95_ms"]))
+        max(
+            float(result["keystroke_p95_ms"]),
+            float(result["keystroke_last_p95_ms"]),
+            float(result["keystroke_panel_p95_ms"]),
+            float(result["keystroke_panel_last_p95_ms"]),
+        )
         >= KEYSTROKE_BUDGET_MS
     )
     return 1 if over_compose or over_open or over_keys else 0

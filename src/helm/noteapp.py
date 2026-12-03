@@ -319,6 +319,7 @@ class NoteApp(App[None]):
         self._search_origin = Pos(0, 0)
         self._autosave_timer = None
         self._rail_timer = None
+        self._rail_delay: float | None = None
         self._tick_timer = None
         self._message_timer = None
         #: Previous signal handlers, restored on unmount.
@@ -1196,7 +1197,10 @@ class NoteApp(App[None]):
 
     def _schedule_autosave(self) -> None:
         if self._autosave_timer is not None:
-            self._autosave_timer.stop()
+            # One timer, reset in place: a keystroke must not allocate two
+            # timers, which on a 50k note is most of the echo's cost.
+            self._autosave_timer.reset()
+            return
         self._autosave_timer = self.set_timer(AUTOSAVE_SECONDS, self._autosave)
 
     def _autosave(self) -> None:
@@ -1308,11 +1312,16 @@ class NoteApp(App[None]):
         if not self.is_mounted or self.read_only:
             return
         if self._rail_timer is not None:
+            if self._rail_delay == delay:
+                self._rail_timer.reset()
+                return
             self._rail_timer.stop()
+        self._rail_delay = delay
         self._rail_timer = self.set_timer(delay, self._build_rail)
 
     def _build_rail(self) -> None:
         self._rail_timer = None
+        self._rail_delay = None
         if self.read_only:
             return
         self._rail_worker(self._revision, list(self.buffer.lines), self._text_width())

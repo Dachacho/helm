@@ -387,12 +387,18 @@ Measured on the build machine at 50,000 lines:
 
 | Metric | Budget | Measured |
 |---|---|---|
-| Note open (`bench_note.py`) | < 350 ms | ~20–25 ms |
-| Frame compose | < 3 ms p95 | ~0.5 ms p95 |
-| RSS after open | < 80 MB | ~36–40 MB |
+| Note open (`bench_note.py`) | < 350 ms | ~33–35 ms |
+| Frame compose | < 3 ms p95 | ~0.23 ms p95 |
+| RSS after open | < 80 MB | ~48–61 MB |
 | Rail build, 50k lines | off the UI thread | ~0.3 s, in a worker |
 | Render cache build, 50k lines | off the UI thread | ~0.7 s, in the same worker |
-| Typing echo, line 1 and last line | < 16.7 ms p95 | 0.42 ms / 0.55 ms p95; `bench_note.py` gates both |
+| Typing echo, line 1 and last line | < 16.7 ms p95 | 0.24 ms / 0.17 ms p95; `bench_note.py` gates both |
+| Typing echo at 120×40 (panel) | < 16.7 ms p95 | ~1.2 ms / ~0.8 ms p95; gated too |
+
+A burst of keystrokes is coalesced into one paint of the latest buffer state:
+the request is made per edit, the frame is composed at paint time, and an
+intermediate frame can never win. That is why the caret's row is current after
+a 400-line burst and why the visible slice, not the document, is re-wrapped.
 
 Cold process start is ~280–290 ms wall, of which ~108 ms is Python + Textual
 import. The honest budget is < 350 ms to first frame, not 150 ms.
