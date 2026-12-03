@@ -690,6 +690,11 @@ class Note:
         """
         if self.load_error is not None:
             raise OSError(f"note unavailable · {self.path} · {self.load_error}")
+        if _stamp_of(self.path) is not None and not os.access(self.path, os.W_OK):
+            # A read-only file is a lock the user set on purpose. ``os.replace``
+            # would ignore it because only the directory must be writable, so
+            # the refusal has to happen here, before the temp file exists.
+            raise OSError(f"permission denied · {self.path}")
         if _stamp_of(self.path) != self.stamp:
             raise NoteChangedOnDisk(
                 f"note changed on disk · {self.path} · reload before saving",

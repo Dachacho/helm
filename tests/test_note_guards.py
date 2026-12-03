@@ -185,3 +185,20 @@ def test_a_failed_save_leaves_the_stamp_and_the_file_alone(
     assert not isinstance(caught.value, NoteChangedOnDisk)
     assert path.read_text(encoding="utf-8") == f"{MARKER}\n- [ ] original\n"
     assert sorted(entry.name for entry in tmp_path.iterdir()) == ["helm.md"]
+
+
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="root can write a 0444 file; the guard cannot be reproduced",
+)
+def test_a_read_only_note_is_not_replaced(tmp_path: Path) -> None:
+    path = seeded(tmp_path, MARKER, "- [ ] keep this line")
+    before = path.read_bytes()
+    note = Note.load(path)
+    path.chmod(0o444)
+    try:
+        with pytest.raises(OSError):
+            note.save([MARKER, "- [ ] clobber"])
+    finally:
+        path.chmod(0o600)
+    assert path.read_bytes() == before
