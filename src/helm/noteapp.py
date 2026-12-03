@@ -108,6 +108,12 @@ JUMP_LINES = 6
 #: ``tab`` inserts spaces; it never moves focus.
 TAB_SPACES = "  "
 
+#: DECSCUSR: a steady bar as the terminal caret, and the default shape back.
+#: Best effort — a terminal that ignores the sequence loses nothing, and the
+#: painted ``▌`` cell is still what shows the caret's position.
+CARET_SHAPE = "\x1b[5 q"
+CARET_RESTORE = "\x1b[0 q"
+
 #: Every spelling a terminal may use for the keys card.
 CARD_KEYS = frozenset({"ctrl+/", "ctrl+underscore", "f1"})
 
@@ -344,6 +350,7 @@ class NoteApp(App[None]):
         yield Static("", id="screen")
 
     def on_mount(self) -> None:
+        self._set_caret_shape()
         self._open_note()
         self._install_signal_handlers()
         self._paint()
@@ -361,6 +368,7 @@ class NoteApp(App[None]):
         # Last resort: a normal quit flushes in ``action_quit_note``. If the app
         # is torn down some other way, never leave a completed line unsaved
         # silently: a refusal on the way out says so on stderr.
+        self._restore_caret_shape()
         for timer in (
             self._autosave_timer,
             self._rail_timer,
@@ -464,7 +472,8 @@ class NoteApp(App[None]):
         return None
 
     def _restore_terminal(self) -> None:
-        """Leave the alt screen and show the cursor, if there is a driver."""
+        """Leave the alt screen, restore the caret and show it, if there is a driver."""
+        self._restore_caret_shape()
         driver = getattr(self, "_driver", None)
         stop = getattr(driver, "stop_application_mode", None)
         if callable(stop):
@@ -472,6 +481,31 @@ class NoteApp(App[None]):
                 stop()
             except Exception:  # noqa: BLE001 - best effort on the way out
                 return
+
+    def _write_terminal(self, data: str) -> bool:
+        """Write a raw terminal sequence through the driver; never raises.
+
+        Returns True when a driver accepted the bytes. A headless driver, a
+        driver with no ``write`` and a full pty are all just "best effort": the
+        app's own painting never depends on any of this.
+        """
+        driver = getattr(self, "_driver", None)
+        write = getattr(driver, "write", None)
+        if not callable(write):
+            return False
+        try:
+            write(data)
+        except Exception:  # noqa: BLE001 - a terminal that refuses loses nothing
+            return False
+        return True
+
+    def _set_caret_shape(self) -> None:
+        """Ask the terminal for a steady bar caret: once, on mount, no timer."""
+        self._write_terminal(CARET_SHAPE)
+
+    def _restore_caret_shape(self) -> None:
+        """Put the terminal's own caret shape back: every exit path calls this."""
+        self._write_terminal(CARET_RESTORE)
 
     # ------------------------------------------------------------------ opening
 
