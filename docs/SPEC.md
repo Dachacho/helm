@@ -97,7 +97,9 @@ Order: **overdue** (oldest first) → **today** (timed before all-day) → **nex
 
 - Overdue is a muted age in words (`3d late`), never a red badge.
 - Rows are pointers to lines, not copies. `ctrl-n` walks them and puts the cursor
-  on the line. The rail never takes focus and is never editable in place.
+  on the line. The rail never takes focus and is never editable in place. At
+  strip widths the strip is a window that follows the caret's row — a stale row
+  is reachable at 80×24 — and that row's title is bold, never gold.
 - No counts, no badges, no scores, no "23 more". A section with nothing is
   absent.
 - Checked non-repeating tasks never appear. A repeating line whose `@done` is

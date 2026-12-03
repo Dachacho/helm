@@ -416,6 +416,46 @@ async def test_ctrl_n_jumps_to_the_next_rail_line(tmp_path: Path) -> None:
         assert app.buffer.cursor.line == target
 
 
+async def test_ctrl_n_reaches_stale_rows_and_the_strip_follows(tmp_path: Path) -> None:
+    """At 80x24 the strip is a window, not the first three rail rows."""
+    path = seeded(
+        tmp_path,
+        today_marker(datetime.now()),
+        "",
+        "- [ ] dentist today 14:00",
+        "- [ ] apply today",
+        "- [ ] standup fri 10:00",
+        "- [ ] passport 13 dec",
+        "",
+        "## tue 24 nov",
+        "- [ ] read CSAPP",
+        "- [ ] clean desk",
+    )
+    app = NoteApp(path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        await until(lambda: app.rail.rows, "the rail never built")
+        stale = [row for row in app.rail.rows if row.section == "stale"]
+        assert len(stale) == 2
+
+        seen: set[int] = set()
+        for _ in range(len(app.rail.rows)):
+            await pilot.press("ctrl+n")
+            await pilot.pause()
+            row = app.rail.by_line(app.buffer.cursor.line)
+            assert row is not None, "ctrl-n landed off the rail"
+            seen.add(row.line)
+            rows = screen(app).splitlines()
+            rule = max(
+                index
+                for index, line in enumerate(rows)
+                if line.strip() and set(line.strip()) == {"─"}
+            )
+            strip = "\n".join(rows[rule - 3 : rule])
+            assert row.title in strip, "the strip does not show the caret's row"
+        assert {row.line for row in stale} <= seen
+
+
 # ---------------------------------------------------------------------------
 # undo, save, quit
 # ---------------------------------------------------------------------------

@@ -20,8 +20,8 @@ sentence and no need for one.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import date, datetime
 
 from helm.note import ARCHIVE_MARKER, LineInfo, marker_above, parse_line, stale_age
@@ -73,10 +73,16 @@ class Rail:
     ``message`` is the designed empty state, filled by :func:`build_rail` during
     the projection pass so a renderer never has to re-parse the note to paint an
     empty rail. It is ``""`` whenever the rail has rows.
+
+    ``positions`` maps a note line to its index in the flattened rail, so a
+    strip can window to the caret's row in O(1) instead of scanning a
+    4,000-row projection on every keystroke. It is empty on a bare rail built
+    by hand; callers fall back to a scan then.
     """
 
     sections: tuple[RailSection, ...]
     message: str = ""
+    positions: Mapping[int, int] = field(default_factory=dict)
 
     @property
     def rows(self) -> tuple[RailRow, ...]:
@@ -176,8 +182,14 @@ def build_rail(lines: Sequence[str], now: datetime) -> Rail:
         for key in _SECTION_ORDER
         if buckets[key]
     )
+    positions: dict[int, int] = {}
+    index = 0
+    for key in _SECTION_ORDER:
+        for row in buckets[key]:
+            positions[row.line] = index
+            index += 1
     message = "" if sections else _message_for(has_prose, has_content, has_date)
-    return Rail(sections, message)
+    return Rail(sections, message, positions)
 
 
 def empty_message(lines: Sequence[str]) -> str:

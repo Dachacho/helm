@@ -830,8 +830,15 @@ def _strip_rows(
     count: int,
     palette: Palette,
     hits: set[int] | None = None,
+    cursor_line: int | None = None,
 ) -> list[Text]:
-    """`NEXT` strip: `when` at PAD+2, title at PAD+2+WHEN+2, label right-aligned."""
+    """`NEXT` strip: `when` at PAD+2, title at PAD+2+WHEN+2, label right-aligned.
+
+    The strip is a window, not the head of the rail: the row holding the caret
+    is always one of the visible rows, so ``ctrl-n`` can reach a stale line the
+    first three rows would never show. With the caret off the rail the window
+    is the head, exactly as before.
+    """
     if count <= 0:
         return []
     lead = PAD + GUTTER
@@ -851,21 +858,20 @@ def _strip_rows(
             rows.append(Text())
         return rows
     else:
-        # Only the strip's rows, never the whole projection: a 4,000-row rail
-        # must not be copied to paint three of them.
-        selected = list(islice(_iter_rows(rail), count))
+        selected = _strip_window(rail, count, cursor_line)
 
     rows: list[Text] = []
     for index, row in enumerate(selected):
         label = "NEXT" if index == 0 else ""
         timed_today = row.section == "today" and not row.all_day
         when_style = palette.warm if timed_today else palette.quiet
+        title_style = palette.strong if row.line == cursor_line else palette.quiet
         out = Text(" " * lead)
         out.append(fit(_clean(row.when), WHEN_COLUMN), style=when_style)
         out.append("  ")
         out.append(
             truncate(_clean(row.title), _strip_title_width(width, label=bool(label))),
-            style=palette.quiet,
+            style=title_style,
         )
         if label:
             gap = max(1, width - PAD - cell_len(out.plain) - cell_len(label))
@@ -875,6 +881,33 @@ def _strip_rows(
     while len(rows) < count:
         rows.append(Text())
     return rows
+
+
+def _strip_window(rail: Rail, count: int, cursor_line: int | None) -> list[RailRow]:
+    """The strip's rows, slid so the caret's rail row is visible.
+
+    ``Rail.positions`` makes the caret lookup O(1) and the slice at most
+    ``count`` rows; a hand-built rail without positions falls back to a scan,
+    and a caret off the rail gets the unchanged head window.
+    """
+    head = list(islice(_iter_rows(rail), count))
+    if cursor_line is None:
+        return head
+    index = rail.positions.get(cursor_line)
+    if index is not None:
+        start = max(0, index - count + 1)
+        return list(islice(_iter_rows(rail), start, index + 1))
+    if rail.positions:
+        return head
+    # A rail constructed by hand (tests, a synthetic frame): one scan.
+    window: list[RailRow] = []
+    for row in _iter_rows(rail):
+        window.append(row)
+        if len(window) > count:
+            window.pop(0)
+        if row.line == cursor_line:
+            return list(window)
+    return head
 
 
 # ---------------------------------------------------------------------------
@@ -1237,7 +1270,9 @@ def render_frame(
         rows.append(row)
 
     if strip_rows:
-        strip = _strip_rows(rail, width, strip_rows, palette, hits_filter)
+        strip = _strip_rows(
+            rail, width, strip_rows, palette, hits_filter, cursor_line=caret_pos.line
+        )
         if spacer:
             rows.append(Text(" " * PAD))
         rows.extend(strip)

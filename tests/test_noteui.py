@@ -814,6 +814,56 @@ def test_search_dims_non_matches_and_marks_the_hit():
     assert "pay rent" not in panel
 
 
+def test_strip_follows_the_caret_to_a_stale_row():
+    """A window that follows ctrl-n: stale rows are reachable at 80x24."""
+    lines = [
+        "## thu 03 dec",
+        "",
+        "- [ ] dentist today 14:00",
+        "- [ ] apply to one job today",
+        "- [ ] standup fri 10:00",
+        "- [ ] passport 13 dec",
+        "",
+        "## tue 24 nov",
+        "- [ ] read CSAPP",
+        "- [ ] clean the desk",
+    ]
+    rail = build_rail(lines, NOW)
+    head = frame(80, 24, lines=lines, cursor=Pos(1, 0), rail=rail)
+    assert "read CSAPP" not in strip_text(head, 80)
+    assert "dentist" in strip_text(head, 80)
+
+    stale = frame(80, 24, lines=lines, cursor=Pos(8, 0), rail=rail)
+    assert "read CSAPP" in strip_text(stale, 80)
+    # The window ends on the caret's row; the rows above it come along.
+    assert "clean the desk" in strip_text(frame(80, 24, lines=lines, cursor=Pos(9, 0), rail=rail), 80)
+
+    # A mark is weight, never the accent: the caret still owns the gold.
+    chosen = next(
+        line
+        for line in stale.lines
+        if "read CSAPP" in line.plain
+        and line.plain[PAD + GUTTER :].startswith("9d")
+    )
+    assert has_token(chosen, "read CSAPP", DARK.strong)
+    assert not has_token(chosen, "read CSAPP", DARK.accent)
+
+
+def test_strip_is_unchanged_when_the_caret_is_not_on_a_rail_row():
+    lines = [
+        "## thu 03 dec",
+        "",
+        "- [ ] dentist today 14:00",
+        "- [ ] apply to one job today",
+        "- [ ] standup fri 10:00",
+        "- [ ] passport 13 dec",
+    ]
+    rail = build_rail(lines, NOW)
+    capture = frame(80, 24, lines=lines, cursor=Pos(1, 0), rail=rail)
+    elsewhere = frame(80, 24, lines=lines, cursor=Pos(0, 0), rail=rail)
+    assert strip_rows(capture, 80) == strip_rows(elsewhere, 80)
+
+
 def test_search_narrows_the_strip_to_the_hits():
     lines = [
         "## thu 03 dec",
