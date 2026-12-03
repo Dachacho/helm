@@ -5,31 +5,40 @@ projection and the clock. It paints one screen and returns it as ``height``
 Rich ``Text`` rows, each exactly ``width`` cells, so the app, the CLI preview and
 the real-TTY check all agree cell for cell.
 
-Only the visible window is touched. The scroll anchor and the caret are located
-by counting wrap rows lazily — a 50,000-line note composes the same 18 lines as
-a five-line one — and every string is cut with ``textutil`` so a wide CJK glyph
-or an emoji never spills a cell.
+Only the visible window is touched. With a :class:`RenderCache` -- built off the
+UI thread, beside the rail -- the caret row, the scroll anchor and the sticky
+day marker are O(1)/O(log n) lookups, so a 50,000-line note composes the same 18
+lines as a five-line one. Without a cache (preview, CLI, first paint, tests) a
+lazy scan of the visible window is the fallback and stays correct. Every width
+is measured in terminal cells with ``textutil``/``rich.cells``, never in code
+points: a CJK line wraps by cells, and a wide glyph or an emoji never spills a
+cell or gets truncated away.
 
 Layout, at every size:
 
 * two columns of outer padding;
 * ``helm`` bold at the left, the lowercase clock at the right, one faint rule;
 * an optional danger line under the rule, an optional search band, then the
-  sticky day marker with ``ctrl-t today``;
-* the note in a two-cell cursor gutter, soft-wrapped to the column;
+  sticky day marker with ``ctrl-t today`` (the date is dropped when the note
+  already shows it);
+* the note in a two-cell cursor gutter, soft-wrapped to the column; the accent
+  ``▌`` sits on the caret's own visual row and nowhere else;
 * a 36-column rail panel at >= 108 columns, else a two- or three-row ``NEXT``
   strip above the footer;
-* keys in accent, labels muted; one line at >= 80, two at 60.
+* one faint rule above the footer at every size; keys in bold body, labels
+  muted. The accent belongs to the cursor gutter and today's timed rail row.
 
-Below 60x18 the layout is abandoned for the padded resize notice. The renderer
-never raises and never emits ANSI itself: it builds ``Text``, the app decides
-how to paint it.
+Below 60x18 the layout is abandoned for the padded resize notice. A read-only
+frame (an unreadable note) paints the error as the body: no ghost, no caret, no
+rail. The renderer never raises and never emits ANSI itself: it builds ``Text``,
+the app decides how to paint it.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from bisect import bisect_right
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -42,30 +51,61 @@ from .noterail import Rail, RailRow
 from .textutil import fit, truncate
 from .theme import DARK, Palette
 
-__all__ = ["Frame", "render_frame"]
+try:  # the one sanitiser, owned by the data stream
+    from .textutil import sanitize_text as _clean
+except ImportError:  # pragma: no cover - only until that module lands
+
+    def _clean(text: str) -> str:
+        """Strip C0/C1 controls and expand tabs; no control byte reaches a frame."""
+        if not text:
+            return text
+        expanded = text.replace("\t", "  ")
+        return "".join(
+            char
+            for char in expanded
+            if not (ord(char) < 32 or 0x7F <= ord(char) <= 0x9F)
+        )
+
+
+__all__ = ["Frame", "RenderCache", "render_frame"]
 
 MIN_WIDTH = 60
 MIN_HEIGHT = 18
 PAD = 2
+#: The cursor column: one accent cell and one space, inside the outer padding.
+GUTTER = 2
 
 PANEL_MIN_WIDTH = 108
 PANEL_WIDTH = 36
+DIVIDER = 1
+#: Air between the last body cell and the ``│``, so no text touches the rule.
+GUTTER_BEFORE_DIVIDER = 2
 STRIP_MIN_WIDTH = 80
 STRIP_ROWS = 3
 STRIP_ROWS_SMALL = 2
 
-# The rail's `when` column: wide enough for `fri 10:00`, `! 12d` and `· 10d`.
+#: The rail's `when` column: wide enough for `fri 10:00`, `3d late`, `all day`.
 WHEN_COLUMN = 10
 
-GHOST = "type a line — it sorts itself"
+#: The keys card: a fixed key column, then the label, at every column count.
+KEY_COLUMN = 18
+KEY_COLUMN_TWO = 13
+CARD_TWO_COLUMN_MIN = 72
+
+#: A search shorter than this is silent: no counter, no `no match`.
+SEARCH_FLOOR = 3
+
+GHOST = "type — it goes on top"
 # The rail computes its designed empty state during ``build_rail`` and carries
 # it on ``Rail.message``. A first frame may hold a bare ``Rail(())``; the
 # generic line is the cheap fallback, so the renderer never re-parses the note.
 EMPTY_MESSAGE = "nothing dated · the note is the list"
 STALE_DAYS = 7
 
+#: ``RenderCache.build`` sentinel: one visual row per logical line.
+NO_WRAP = 0
+
 _STRIKE = " strike"
-_CARET = " reverse"
 
 
 @dataclass
@@ -75,6 +115,114 @@ class Frame:
     lines: list[Text]
     scroll: int
     caret: tuple[int, int] | None
+
+
+@dataclass(frozen=True)
+class RenderCache:
+    """The note's geometry, computed once off the UI thread.
+
+    ``rows_before[i]`` is the number of visual rows above line ``i``; its length
+    is ``len(lines) + 1`` and the last entry is the note's total row count.
+    ``capture`` is the blank line under today's marker, ``stale`` maps a line to
+    its age in days, and ``markers`` is the governing day marker per line.
+
+    Every field is a prefix or a point lookup: typing at line ``L`` changes the
+    text but not ``rows_before[L]``, which is exactly what a keystroke needs.
+    Whole-buffer moves, a reload or an undo rebuild the cache in the worker.
+    """
+
+    rows_before: tuple[int, ...]
+    capture: int | None
+    stale: Mapping[int, int]
+    markers: tuple[date | None, ...]
+    #: The wrap width the row counts were measured at, or ``NO_WRAP``.
+    width: int = NO_WRAP
+    #: Widest line in cells; lets an unwrapped cache serve any wide enough frame.
+    longest: int = 0
+
+    @classmethod
+    def build(
+        cls,
+        lines: Sequence[str],
+        now: datetime,
+        width: int | None = None,
+    ) -> RenderCache:
+        """One O(n) pass: row prefix, capture line, stale ages and day markers.
+
+        ``width`` is the note's text width in cells. Without it the cache counts
+        one row per line and records the longest line, so a frame whose text
+        column is at least that wide can still use it -- and anything narrower
+        falls back to the lazy scan instead of lying about the caret row.
+        """
+        measured = NO_WRAP if width is None else max(1, int(width))
+        today = now.date()
+        rows_before: list[int] = [0]
+        markers: list[date | None] = []
+        stale: dict[int, int] = {}
+        marker: date | None = None
+        capture: int | None = None
+        capture_open = True
+        longest = 0
+        rows = 0
+
+        for index, text in enumerate(lines):
+            stripped = text.strip()
+            lower = stripped.lower()
+
+            if lower == ARCHIVE_MARKER:
+                marker = None
+                markers.append(None)
+                capture_open = False
+            elif stripped.startswith("#"):
+                day = parse_marker(text, today)
+                if day is not None:
+                    marker = day
+                markers.append(marker)
+                # The capture line is the blank row under today's marker; the
+                # first today marker decides, and a missing blank row ends it.
+                if capture_open and day == today:
+                    capture_open = False
+                    if index + 1 < len(lines) and not lines[index + 1].strip():
+                        capture = index + 1
+            else:
+                markers.append(marker)
+                if marker is not None and stripped:
+                    age = (today - marker).days
+                    if (
+                        age > STALE_DAYS
+                        and not _BOX_DONE.match(text)
+                        and not _has_schedule(text)
+                    ):
+                        stale[index] = age
+
+            if measured == NO_WRAP:
+                count = 1
+                longest = max(longest, cell_len(text))
+            else:
+                count = _wrap_count(text, measured)
+            rows += count
+            rows_before.append(rows)
+
+        if capture is None and len(lines) == 1 and not lines[0].strip():
+            capture = 0
+        return cls(
+            rows_before=tuple(rows_before),
+            capture=capture,
+            stale=stale,
+            markers=tuple(markers),
+            width=measured,
+            longest=longest,
+        )
+
+    def fits(self, lines: Sequence[str], text_width: int) -> bool:
+        """True when this cache's row counts are valid for ``text_width``."""
+        if len(self.rows_before) != len(lines) + 1:
+            return False
+        if len(self.markers) != len(lines):
+            return False
+        if self.width == NO_WRAP:
+            return self.longest <= text_width
+        return self.width == text_width
 
 
 # ---------------------------------------------------------------------------
@@ -102,7 +250,8 @@ def _clock(now: datetime) -> str:
 
 
 def _day_label(day: date) -> str:
-    return f"{day:%a %d %b}".lower()
+    """``thu 3 dec`` for chrome; the note's own ``## thu 03 dec`` is not rewritten."""
+    return f"{day:%a} {day.day} {day:%b}".lower()
 
 
 def _wrap_words(text: str, width: int) -> list[str]:
@@ -204,7 +353,7 @@ def _base_style(kind: str, stale: int | None, palette: Palette) -> str:
     if kind == "marker":
         return palette.quiet
     if stale is not None:
-        return palette.done
+        return palette.stale
     return palette.body
 
 
@@ -217,7 +366,7 @@ def _styled_slice(
 ) -> Text:
     """One visual row of a line, with the token spans that fall inside it."""
     if not spans:
-        return Text(text[start:end], style=base)
+        return Text(_clean(text[start:end]), style=base)
     out = Text()
     index = start
     for span_start, span_end, style in spans:
@@ -228,23 +377,12 @@ def _styled_slice(
         cut_start = max(span_start, start)
         cut_end = min(span_end, end)
         if cut_start > index:
-            out.append(text[index:cut_start], style=base)
-        out.append(text[cut_start:cut_end], style=style)
+            out.append(_clean(text[index:cut_start]), style=base)
+        out.append(_clean(text[cut_start:cut_end]), style=style)
         index = cut_end
     if index < end:
-        out.append(text[index:end], style=base)
+        out.append(_clean(text[index:end]), style=base)
     return out
-
-
-def _apply_caret(out: Text, local: int, style: str) -> None:
-    """Reverse-style the cell at code-point ``local`` (clamped into the row)."""
-    plain = out.plain
-    if not plain:
-        return
-    local = max(local, 0)
-    if local >= len(plain):
-        local = len(plain) - 1
-    out.stylize(style, local, local + 1)
 
 
 # ---------------------------------------------------------------------------
@@ -253,21 +391,25 @@ def _apply_caret(out: Text, local: int, style: str) -> None:
 
 
 def _wrap_rows(text: str, width: int) -> list[tuple[int, int]]:
-    """Span list for one line; a line that fits never pays for a wrap scan."""
-    if len(text) <= width:
+    """Span list for one line; a line that fits never pays for a wrap scan.
+
+    The guard is in cells, not code points: a 40-character CJK line is 80
+    cells, and at a 54-cell column it must wrap instead of being cut.
+    """
+    if cell_len(text) <= width:
         return [(0, len(text))]
     return wrap_line(text, width)
 
 
 def _wrap_count(text: str, width: int) -> int:
-    if len(text) <= width:
+    if cell_len(text) <= width:
         return 1
     return len(wrap_line(text, width))
 
 
 def _row_in_line(text: str, width: int, col: int) -> tuple[int, int]:
     """Visual row index inside a line, and the caret's display column."""
-    if len(text) <= width:
+    if cell_len(text) <= width:
         return 0, cell_len(text[:col])
     rows = wrap_line(text, width)
     for index, (start, end) in enumerate(rows):
@@ -280,7 +422,7 @@ def _row_in_line(text: str, width: int, col: int) -> tuple[int, int]:
 
 
 def _cursor_visual(lines: Sequence[str], width: int, cursor: Pos) -> tuple[int, int]:
-    """Absolute visual row of the caret and its display column."""
+    """Absolute visual row of the caret and its display column (lazy scan)."""
     row = 0
     for index in range(min(cursor.line, len(lines))):
         row += _wrap_count(lines[index], width)
@@ -289,7 +431,7 @@ def _cursor_visual(lines: Sequence[str], width: int, cursor: Pos) -> tuple[int, 
 
 
 def _anchor(lines: Sequence[str], width: int, scroll: int) -> tuple[int, int]:
-    """``(line, row_offset)`` for absolute visual row ``scroll``."""
+    """``(line, row_offset)`` for absolute visual row ``scroll`` (lazy scan)."""
     if scroll <= 0:
         return 0, 0
     seen = 0
@@ -299,6 +441,15 @@ def _anchor(lines: Sequence[str], width: int, scroll: int) -> tuple[int, int]:
             return index, scroll - seen
         seen += count
     return max(0, len(lines) - 1), 0
+
+
+def _anchor_from_rows(rows_before: Sequence[int], scroll: int) -> tuple[int, int]:
+    """``(line, row_offset)`` for ``scroll``, by binary search in the prefix."""
+    if scroll <= 0:
+        return 0, 0
+    line = bisect_right(rows_before, scroll) - 1
+    line = max(0, min(line, len(rows_before) - 2))
+    return line, max(0, scroll - rows_before[line])
 
 
 def _visible_rows(
@@ -315,6 +466,29 @@ def _visible_rows(
     for index in range(anchor_line, len(lines)):
         for offset, (start, end) in enumerate(_wrap_rows(lines[index], width)):
             if index == anchor_line and offset < anchor_offset:
+                continue
+            rows.append((index, start, end))
+            if len(rows) >= count:
+                return rows
+    return rows
+
+
+def _search_window(
+    lines: Sequence[str],
+    width: int,
+    order: Sequence[int],
+    scroll: int,
+    count: int,
+) -> list[tuple[int, int, int]]:
+    """The visual rows of the hit lines, from result row ``scroll``."""
+    rows: list[tuple[int, int, int]] = []
+    if count <= 0:
+        return rows
+    skipped = 0
+    for index in order:
+        for start, end in _wrap_rows(lines[index], width):
+            if skipped < scroll:
+                skipped += 1
                 continue
             rows.append((index, start, end))
             if len(rows) >= count:
@@ -415,20 +589,34 @@ def _rule(width: int, palette: Palette) -> Text:
     return Text(" " * PAD + "─" * cells, style=palette.whisper)
 
 
-def _marker_row(day: date | None, width: int, palette: Palette) -> Text:
-    label = _day_label(day) if day is not None else "top"
+def _marker_row(
+    day: date | None,
+    width: int,
+    palette: Palette,
+    *,
+    redundant: bool = False,
+    hint: bool = True,
+) -> Text:
+    """The sticky marker: the day you are in, and how to get back to today.
+
+    ``redundant`` drops the date when the note's first visible row already shows
+    it, so the screen never says the same day twice in a row.
+    """
     out = Text(" " * PAD)
-    out.append(label, style=palette.quiet)
-    hint = "ctrl-t today"
-    gap = width - PAD - cell_len(label) - cell_len(hint) - PAD
-    out.append(" " * max(1, gap))
-    out.append(hint, style=palette.quiet)
+    label = "" if redundant else (_day_label(day) if day is not None else "top")
+    if label:
+        out.append(label, style=palette.quiet)
+    if hint:
+        text = "ctrl-t today"
+        gap = width - PAD - cell_len(label) - cell_len(text) - PAD
+        out.append(" " * max(1, gap))
+        out.append(text, style=palette.quiet)
     return out
 
 
 def _error_row(message: str, width: int, palette: Palette) -> Text:
     out = Text(" " * PAD)
-    out.append(truncate(message, max(0, width - 2 * PAD)), style=palette.bad)
+    out.append(truncate(_clean(message), max(0, width - 2 * PAD)), style=palette.bad)
     return out
 
 
@@ -439,16 +627,21 @@ def _search_row(
     width: int,
     palette: Palette,
 ) -> Text:
+    query = _clean(query)
     left = Text()
     left.append("find ", style=palette.quiet)
     left.append(query, style=palette.body)
-    left.append("█", style=palette.warm)
+    left.append("█", style=palette.strong)
 
-    if not hits:
-        right = Text("no match · esc", style=palette.quiet)
-    else:
+    if hits:
         current = hit_index + 1 if 0 <= hit_index < len(hits) else 1
         right = Text(f"{current}/{len(hits)}", style=palette.quiet)
+    elif len(query.strip()) >= SEARCH_FLOOR:
+        right = Text("no match · esc", style=palette.quiet)
+    else:
+        # A query under three characters matches nothing on purpose: say
+        # nothing rather than scold a half-typed word.
+        right = Text()
 
     inner = max(0, width - 2 * PAD)
     right_width = cell_len(right.plain)
@@ -496,12 +689,18 @@ _FOOT_SMALL: tuple[tuple[tuple[str, str], ...], ...] = (
 )
 
 
-def _keys(pairs: Sequence[tuple[str, str]], palette: Palette) -> Text:
+def _keys(
+    pairs: Sequence[tuple[str, str]],
+    palette: Palette,
+    *,
+    sep: str = "  ",
+) -> Text:
+    """Keys in bold body, labels muted: the accent is not chrome."""
     out = Text()
     for index, (key, label) in enumerate(pairs):
         if index:
-            out.append("  ")
-        out.append(key, style=palette.warm_bold)
+            out.append(sep)
+        out.append(key, style=palette.strong)
         out.append(" ")
         out.append(label, style=palette.quiet)
     return out
@@ -510,8 +709,12 @@ def _keys(pairs: Sequence[tuple[str, str]], palette: Palette) -> Text:
 def _footer_rows(width: int, palette: Palette) -> list[Text]:
     if width >= STRIP_MIN_WIDTH:
         pairs = _FOOT_FULL if width >= PANEL_MIN_WIDTH else _FOOT_MID
+        one = _keys(pairs, palette)
+        if cell_len(one.plain) + PAD > width - PAD:
+            # Six pairs with two-cell gaps are 78 cells; at 80 the rule is 76.
+            one = _keys(pairs, palette, sep=" ")
         out = Text(" " * PAD)
-        out.append_text(_keys(pairs, palette))
+        out.append_text(one)
         return [out]
     rows: list[Text] = []
     for pairs in _FOOT_SMALL:
@@ -530,10 +733,10 @@ def _rail_row_text(row: RailRow, width: int, palette: Palette) -> Text:
     out = Text("  ")
     timed_today = row.section == "today" and not row.all_day
     when_style = palette.warm if timed_today else palette.quiet
-    out.append(fit(row.when, WHEN_COLUMN), style=when_style)
+    out.append(fit(_clean(row.when), WHEN_COLUMN), style=when_style)
     out.append("  ")
     title_width = max(0, width - 2 - WHEN_COLUMN - 2)
-    out.append(truncate(row.title, title_width), style=palette.body)
+    out.append(truncate(_clean(row.title), title_width), style=palette.quiet)
     return out
 
 
@@ -546,30 +749,46 @@ def _empty_message(rail: Rail) -> str:
     return getattr(rail, "message", "") or EMPTY_MESSAGE
 
 
+def _rail_sections(
+    rail: Rail,
+    hits: set[int] | None,
+) -> Iterable[tuple[str, tuple[RailRow, ...]]]:
+    """The rail's sections, narrowed to the search hits when a search is open."""
+    for section in rail.sections:
+        rows = tuple(row for row in section.rows if hits is None or row.line in hits)
+        if rows:
+            yield section.label, rows
+
+
 def _rail_panel_rows(
     rail: Rail,
     width: int,
     height: int,
     palette: Palette,
+    hits: set[int] | None = None,
 ) -> list[Text]:
     rows: list[Text] = []
-    if rail.is_empty():
-        for piece in _wrap_words(_empty_message(rail), width):
+    if hits is None and rail.is_empty():
+        for piece in _wrap_words(_clean(_empty_message(rail)), width):
             rows.append(Text(piece, style=palette.quiet))
         return rows[:height]
     first = True
-    for section in rail.sections:
-        if not section.rows:
-            continue
+    for label, section_rows in _rail_sections(rail, hits):
         if not first:
             rows.append(Text())
         first = False
-        rows.append(Text(f"  {section.label}", style=palette.heading))
-        for row in section.rows:
+        rows.append(Text(f"  {label}", style=palette.rail_heading))
+        for row in section_rows:
             rows.append(_rail_row_text(row, width, palette))
             if len(rows) >= height:
                 return rows[:height]
     return rows[:height]
+
+
+def _strip_title_width(width: int, *, label: bool) -> int:
+    """Cells left for a strip title; the first row reserves room for `NEXT`."""
+    reserve = cell_len("NEXT") + GUTTER if label else 0
+    return max(1, width - PAD - GUTTER - WHEN_COLUMN - 2 - reserve - PAD)
 
 
 def _strip_rows(
@@ -577,35 +796,47 @@ def _strip_rows(
     width: int,
     count: int,
     palette: Palette,
+    hits: set[int] | None = None,
 ) -> list[Text]:
-    """`NEXT` strip: label plus the first row, then `count - 1` more rows."""
-    rows: list[Text] = []
+    """`NEXT` strip: `when` at PAD+2, title at PAD+2+WHEN+2, label right-aligned."""
     if count <= 0:
+        return []
+    lead = PAD + GUTTER
+    if hits is not None:
+        selected = [row for row in rail.rows if row.line in hits][:count]
+        if not selected:
+            return [Text() for _ in range(count)]
+    elif rail.is_empty():
+        rows = [
+            Text(
+                " " * lead
+                + truncate(_clean(_empty_message(rail)), max(1, width - lead - PAD)),
+                style=palette.quiet,
+            )
+        ]
+        while len(rows) < count:
+            rows.append(Text())
         return rows
-    if rail.is_empty():
-        out = Text(" " * PAD)
-        out.append("NEXT", style=palette.heading)
+    else:
+        selected = list(rail.rows[:count])
+
+    rows: list[Text] = []
+    for index, row in enumerate(selected):
+        label = "NEXT" if index == 0 else ""
+        timed_today = row.section == "today" and not row.all_day
+        when_style = palette.warm if timed_today else palette.quiet
+        out = Text(" " * lead)
+        out.append(fit(_clean(row.when), WHEN_COLUMN), style=when_style)
         out.append("  ")
         out.append(
-            truncate(_empty_message(rail), max(1, width - PAD - 6)),
+            truncate(_clean(row.title), _strip_title_width(width, label=bool(label))),
             style=palette.quiet,
         )
+        if label:
+            gap = max(1, width - PAD - cell_len(out.plain) - cell_len(label))
+            out.append(" " * gap)
+            out.append(label, style=palette.heading)
         rows.append(out)
-    else:
-        for index, row in enumerate(rail.rows[:count]):
-            out = Text(" " * PAD)
-            if index == 0:
-                out.append("NEXT", style=palette.heading)
-                out.append("  ")
-            else:
-                out.append(" " * 6)
-            timed_today = row.section == "today" and not row.all_day
-            when_style = palette.warm if timed_today else palette.quiet
-            out.append(fit(row.when, WHEN_COLUMN), style=when_style)
-            out.append("  ")
-            title_width = max(0, width - PAD - 6 - WHEN_COLUMN - 2)
-            out.append(truncate(row.title, title_width), style=palette.body)
-            rows.append(out)
     while len(rows) < count:
         rows.append(Text())
     return rows
@@ -615,52 +846,83 @@ def _strip_rows(
 # the keys card
 # ---------------------------------------------------------------------------
 
+#: Ordered by what a note needs first; a small frame shows the head of the list.
 _KEYS_CARD: tuple[tuple[str, str], ...] = (
-    ("type", "prints as you type"),
-    ("enter", "newline and capture"),
+    ("enter", "new line"),
     ("↑ ↓ ← →", "move"),
-    ("ctrl-d", "done / reopen / promote"),
-    ("ctrl-r", "rescue: move to today"),
-    ("ctrl-shift-r/alt-r", "archive"),
+    ("ctrl-d", "done · again reopens"),
+    ("ctrl-r", "move to today"),
+    ("ctrl-shift-r", "archive · or back"),
     ("ctrl-f", "find in the note"),
-    ("ctrl-t", "today: capture line"),
+    ("ctrl-t", "today's capture line"),
+    ("ctrl-q", "quit"),
     ("ctrl-n", "next rail row"),
     ("ctrl-z", "undo"),
-    ("ctrl-s", "save now (autosave on)"),
-    ("ctrl-q", "quit"),
+    ("ctrl-shift-z", "redo · or back"),
+    ("alt-r", "archive, any terminal"),
+    ("ctrl-g", "archive, any terminal"),
+    ("alt-z", "redo, any terminal"),
+    ("ctrl-y", "redo, any terminal"),
+    ("ctrl-a", "select the line"),
+    ("shift-arrow", "extend selection"),
+    ("home/end", "line start, end"),
+    ("pgup/pgdn", "one screen"),
+    ("ctrl-s", "save now · autosaves"),
+    ("ctrl-l", "reload from disk"),
     ("ctrl-/", "this card"),
     ("esc", "close, never destroys"),
 )
 
 
-def _card_entry(key: str, label: str, width: int, palette: Palette) -> Text:
+def _card_entry(
+    key: str,
+    label: str,
+    width: int,
+    palette: Palette,
+    key_column: int,
+) -> Text:
+    """One card row: the key in a fixed column, the label at the same cell."""
     out = Text()
-    out.append(key, style=palette.warm_bold)
-    out.append(" ")
-    out.append(truncate(label, max(0, width - cell_len(key) - 1)), style=palette.quiet)
+    out.append(key, style=palette.strong)
+    pad = max(1, key_column - cell_len(key))
+    out.append(" " * pad)
+    out.append(truncate(label, max(0, width - cell_len(key) - pad)), style=palette.quiet)
     return _pad_text(out, width)
 
 
 def _card_rows(width: int, height: int, palette: Palette) -> list[Text]:
+    """The static keys card: a table, one column when narrow, two when wide."""
     rows: list[Text] = [Text("KEYS", style=palette.heading)]
-    if height >= len(_KEYS_CARD) + 1:
-        for key, label in _KEYS_CARD:
-            rows.append(_card_entry(key, label, width, palette))
-        return rows[:height]
-    column = max(1, (width - 2) // 2)
-    half = (len(_KEYS_CARD) + 1) // 2
-    for index in range(half):
-        out = Text()
-        for slot, position in enumerate((index, index + half)):
-            if position >= len(_KEYS_CARD):
-                break
-            if slot:
-                out.append("  ")
-            key, label = _KEYS_CARD[position]
-            out.append_text(_card_entry(key, label, column, palette))
-        rows.append(out)
-        if len(rows) >= height:
-            break
+    if height <= 1:
+        return rows[: max(0, height)]
+    rooms = height - 2
+
+    if width >= CARD_TWO_COLUMN_MIN:
+        column = (width - GUTTER) // 2
+        per_column = (len(_KEYS_CARD) + 1) // 2
+        for index in range(min(per_column, max(0, rooms))):
+            out = Text()
+            key, label = _KEYS_CARD[index]
+            out.append_text(_card_entry(key, label, column, palette, KEY_COLUMN_TWO))
+            other = index + per_column
+            if other < len(_KEYS_CARD):
+                key, label = _KEYS_CARD[other]
+                out.append(" " * GUTTER)
+                out.append_text(
+                    _card_entry(
+                        key,
+                        label,
+                        width - column - GUTTER,
+                        palette,
+                        KEY_COLUMN_TWO,
+                    )
+                )
+            rows.append(out)
+    else:
+        for key, label in _KEYS_CARD[: max(0, rooms)]:
+            rows.append(_card_entry(key, label, width, palette, KEY_COLUMN))
+
+    rows.append(Text("any key closes", style=palette.quiet))
     return rows[:height]
 
 
@@ -669,10 +931,29 @@ def _card_rows(width: int, height: int, palette: Palette) -> list[Text]:
 # ---------------------------------------------------------------------------
 
 
-def _note_cell(gutter: str, gutter_style: str, piece: Text, note_width: int) -> Text:
-    cell = Text(gutter, style=gutter_style or None)
+def _note_cell(marked: bool, piece: Text, note_width: int, palette: Palette) -> Text:
+    """The two-cell gutter plus the row's text: the accent is one cell."""
+
+    cell = Text()
+    if marked:
+        cell.append("▌", style=palette.warm)
+        cell.append(" ")
+    else:
+        cell.append(" " * GUTTER)
     cell.append_text(piece)
     return _pad_text(cell, note_width)
+
+
+def _error_body(error: str | None, note_width: int, palette: Palette) -> list[Text]:
+    """The unreadable-note body: the message, then the path, in the note column."""
+    text_width = max(1, note_width - GUTTER)
+    pieces = (error or "").splitlines() or [""]
+    rows: list[Text] = []
+    for index, message in enumerate(pieces):
+        style = palette.bad if index == 0 else palette.whisper
+        piece = Text(truncate(_clean(message.strip()), text_width), style=style)
+        rows.append(_note_cell(False, piece, note_width, palette))
+    return rows
 
 
 def _resize_notice(width: int, height: int) -> Frame:
@@ -680,7 +961,7 @@ def _resize_notice(width: int, height: int) -> Frame:
     rows: list[Text] = [
         Text(fit("  helm", safe_width)),
         Text(fit(f"  needs 60x18 · this is {width}x{height}", safe_width), style=DARK.quiet),
-        Text(fit("  resize the window or press q", safe_width), style=DARK.whisper),
+        Text(fit("  resize the window or press ctrl-q", safe_width), style=DARK.whisper),
     ]
     notice = [row for row in rows[: max(0, height)]]
     while len(notice) < height:
@@ -711,6 +992,8 @@ def render_frame(
     error: str | None = None,
     demo: bool = False,
     search_open: bool = False,
+    cache: RenderCache | None = None,
+    read_only: bool = False,
 ) -> Frame:
     """Compose one screen. Exact ``height`` rows, exact ``width`` cells each.
 
@@ -726,6 +1009,7 @@ def render_frame(
     # every frame would be a scan disguised as hygiene.
     body_lines = lines if lines else [""]
     line_count = len(body_lines)
+    today = now.date()
 
     # -- the caret, clamped into the document ---------------------------------
     cursor_line = min(max(cursor.line, 0), line_count - 1)
@@ -733,18 +1017,20 @@ def render_frame(
     caret_pos = Pos(cursor_line, cursor_col)
 
     # -- layout budget --------------------------------------------------------
-    panel = width >= PANEL_MIN_WIDTH and not card
+    show_card = bool(card) and not read_only
+    with_search = (search_open or bool(query)) and not read_only
+    searching = with_search and len(query.strip()) >= SEARCH_FLOOR
+    panel = width >= PANEL_MIN_WIDTH and not read_only
     strip_rows = 0
     spacer = 0
-    if not panel and not card:
+    if not panel and not show_card and not read_only:
         strip_rows = STRIP_ROWS if width >= STRIP_MIN_WIDTH else STRIP_ROWS_SMALL
-        spacer = 1
+        spacer = 0 if width < STRIP_MIN_WIDTH else 1
     footer_rows = 1 if width >= STRIP_MIN_WIDTH else 2
-    footer_rule = 1 if width >= STRIP_MIN_WIDTH else 0
-    with_search = search_open or bool(query)
+    footer_rule = 1  # one bottom at every size
 
     fixed = 2  # header + rule
-    fixed += 1 if error else 0
+    fixed += 1 if error and not read_only else 0
     fixed += 1 if with_search else 0
     fixed += 1  # sticky marker
     fixed += strip_rows + spacer
@@ -753,36 +1039,83 @@ def render_frame(
 
     # -- widths ---------------------------------------------------------------
     content_width = max(4, width - 2 * PAD)
-    note_width = content_width - (PANEL_WIDTH + 1) if panel else content_width
+    if panel:
+        note_width = content_width - (PANEL_WIDTH + DIVIDER + GUTTER_BEFORE_DIVIDER)
+    else:
+        note_width = content_width
     note_width = max(8, note_width)
-    text_width = max(1, note_width - 2)
+    text_width = max(1, note_width - GUTTER)
 
     # -- body ----------------------------------------------------------------
     body: list[Text] = []
     caret_col: int | None = None
     caret_row_in_body: int | None = None
-    marker_day: date | None
+    marker_day: date | None = None
+    marker_redundant = False
     new_scroll = max(0, scroll)
 
-    if card:
-        body = _card_rows(note_width, body_height, palette)
-        marker_day = _marker_for(body_lines, 0, now.date())
+    if read_only:
+        body = _error_body(error, note_width, palette)
+    elif show_card:
+        card_width = note_width if panel else content_width
+        body = _card_rows(card_width, body_height, palette)
+        marker_day = _marker_for(body_lines, 0, today)
     else:
-        cursor_row, _cursor_column = _cursor_visual(body_lines, text_width, caret_pos)
-        new_scroll = scroll_for(cursor_row, scroll, body_height)
-        anchor_line, anchor_offset = _anchor(body_lines, text_width, new_scroll)
-        visible = _visible_rows(body_lines, text_width, anchor_line, anchor_offset, body_height)
-        first_line = visible[0][0] if visible else anchor_line
-        marker_day = _marker_for(body_lines, first_line, now.date())
-        stale = _stale_map(body_lines, [row[0] for row in visible], now)
+        cached = cache is not None and cache.fits(body_lines, text_width)
+        capture: int | None = None
+        if searching:
+            # A search is a results view: the note narrows to the hit lines, in
+            # note order, and the caret stays on the current hit. The rail
+            # narrows to the same rows, so the two never disagree about what
+            # "matches" means. Under three characters nothing has been searched
+            # yet and the note is painted exactly as it was.
+            order = sorted({index for index in hits if 0 <= index < line_count})
+            cursor_row = 0
+            for index in order:
+                if index >= caret_pos.line:
+                    break
+                cursor_row += _wrap_count(body_lines[index], text_width)
+            new_scroll = scroll_for(cursor_row, 0, body_height)
+            visible = _search_window(body_lines, text_width, order, new_scroll, body_height)
+        else:
+            if cached:
+                in_line, _ = _row_in_line(
+                    body_lines[caret_pos.line], text_width, caret_pos.col
+                )
+                cursor_row = cache.rows_before[caret_pos.line] + in_line
+            else:
+                cursor_row, _ = _cursor_visual(body_lines, text_width, caret_pos)
+            new_scroll = scroll_for(cursor_row, scroll, body_height)
+            if cached:
+                anchor_line, anchor_offset = _anchor_from_rows(cache.rows_before, new_scroll)
+            else:
+                anchor_line, anchor_offset = _anchor(body_lines, text_width, new_scroll)
+            visible = _visible_rows(
+                body_lines, text_width, anchor_line, anchor_offset, body_height
+            )
+            capture = cache.capture if cached else _capture_line(body_lines, today)
+            if capture is None and line_count == 1 and not body_lines[0].strip():
+                capture = 0
 
-        capture = _capture_line(body_lines, now.date())
-        if capture is None and line_count == 1 and not body_lines[0].strip():
-            capture = 0
-        ghost_line = capture if capture == caret_pos.line else None
+        first_line = visible[0][0] if visible else 0
+        if cached and 0 <= first_line < len(cache.markers):
+            marker_day = cache.markers[first_line]
+        else:
+            marker_day = _marker_for(body_lines, first_line, today)
+        shown = list(dict.fromkeys(row[0] for row in visible))
+        if cached:
+            window_stale = {index: cache.stale[index] for index in shown if index in cache.stale}
+        else:
+            window_stale = _stale_map(body_lines, shown, now)
+        ghost_line = capture if (capture is not None and capture == caret_pos.line) else None
+        if searching:
+            ghost_line = None
+        marker_redundant = (
+            new_scroll == 0
+            and bool(visible)
+            and _kind_of(body_lines[visible[0][0]], today) == "marker"
+        )
 
-        caret_body_index = cursor_row - new_scroll
-        hit_lines = set(hits)
         current_hit = hits[hit_index] if 0 <= hit_index < len(hits) else None
         kind_cache: dict[int, str] = {}
         span_cache: dict[int, list[tuple[int, int, str]]] = {}
@@ -790,65 +1123,65 @@ def render_frame(
             text = body_lines[line_index]
             kind = kind_cache.get(line_index)
             if kind is None:
-                kind = _kind_of(text, now.date())
+                kind = _kind_of(text, today)
                 kind_cache[line_index] = kind
-            age = stale.get(line_index)
+            age = window_stale.get(line_index)
             base = _base_style(kind, age, palette)
             spans: Sequence[tuple[int, int, str]] = ()
-            if with_search:
-                # Search dims in place: non-matches faint, matches body, the
-                # current hit accent — one flat style per line, as the brief says.
-                if line_index == current_hit:
-                    base = palette.warm
-                elif line_index in hit_lines:
-                    base = palette.body
-                else:
-                    base = palette.whisper
+            if searching:
+                # One flat style per searched line: the current hit is bold
+                # body, every other hit is body, and no date token competes.
+                base = palette.strong if line_index == current_hit else palette.body
             elif kind not in {"task-done", "marker"} and age is None:
-                cached = span_cache.get(line_index)
-                if cached is None:
-                    cached = _token_spans(text, palette)
-                    span_cache[line_index] = cached
-                spans = cached
+                cached_spans = span_cache.get(line_index)
+                if cached_spans is None:
+                    cached_spans = _token_spans(text, palette)
+                    span_cache[line_index] = cached_spans
+                spans = cached_spans
 
             if line_index == ghost_line:
-                piece = Text(GHOST, style=palette.whisper)
+                piece = Text(_clean(GHOST), style=palette.quiet)
             else:
                 piece = _styled_slice(text, start, end, base, spans)
                 if age is not None and end == len(text):
-                    piece.append(f" · {age}d", style=palette.done)
+                    piece.append(f" · {age}d", style=palette.quiet)
 
-            if show_caret and body_index == caret_body_index:
-                # The caret is a code-point column; the screen cell is measured
-                # with cell_len, so a wide glyph never shifts it.
-                _pad_text(piece, text_width)
-                local = min(max(cursor_col - start, 0), max(0, end - start))
-                _apply_caret(piece, local, palette.warm + _CARET)
+            on_caret_row = new_scroll + body_index == cursor_row
+            if show_caret and line_index == caret_pos.line and on_caret_row:
+                caret_col = PAD + GUTTER + min(
+                    cell_len(text[start:caret_pos.col]), max(0, text_width - 1)
+                )
                 caret_row_in_body = body_index
-                caret_col = PAD + 2 + min(cell_len(piece.plain[:local]), text_width - 1)
 
-            gutter = "▌ " if line_index == caret_pos.line else "  "
-            gutter_style = palette.warm if line_index == caret_pos.line else ""
-            body.append(_note_cell(gutter, gutter_style, piece, note_width))
+            marked = line_index == caret_pos.line and on_caret_row
+            body.append(_note_cell(marked, piece, note_width, palette))
 
     # -- rail / strip ---------------------------------------------------------
+    # Nothing has been searched under three characters, so nothing narrows.
+    hits_filter: set[int] | None = set(hits) if searching else None
     strip: list[Text] = []
     rail_rows: list[Text] = []
     if panel:
-        rail_rows = _rail_panel_rows(rail, PANEL_WIDTH, body_height, palette)
-    elif not card:
-        strip = _strip_rows(rail, width, strip_rows, palette)
+        rail_rows = _rail_panel_rows(rail, PANEL_WIDTH, body_height, palette, hits_filter)
 
     # -- assemble -------------------------------------------------------------
     rows: list[Text] = [
         _header(now, width, palette),
         _rule(width, palette),
     ]
-    if error:
-        rows.append(_error_row(error, width, palette))
+    if error and not read_only:
+        rows.append(_error_row(error.splitlines()[0], width, palette))
     if with_search:
         rows.append(_search_row(query, hits, hit_index, width, palette))
-    rows.append(_marker_row(marker_day, width, palette))
+    rows.append(
+        _marker_row(
+            marker_day,
+            width,
+            palette,
+            redundant=marker_redundant or read_only,
+            hint=not read_only,
+        )
+    )
     body_start = len(rows)
 
     for index in range(body_height):
@@ -858,7 +1191,8 @@ def render_frame(
             if piece is None:
                 row.append(" " * note_width)
             else:
-                row.append_text(piece)
+                row.append_text(_pad_text(piece, note_width))
+            row.append(" " * GUTTER_BEFORE_DIVIDER)
             row.append("│", style=palette.whisper)
             if index < len(rail_rows):
                 row.append_text(rail_rows[index])
@@ -866,12 +1200,13 @@ def render_frame(
             row.append_text(piece)
         rows.append(row)
 
-    if not panel and not card:
-        rows.append(Text(" " * PAD))
+    if strip_rows:
+        strip = _strip_rows(rail, width, strip_rows, palette, hits_filter)
+        if spacer:
+            rows.append(Text(" " * PAD))
         rows.extend(strip)
 
-    if footer_rule:
-        rows.append(_rule(width, palette))
+    rows.append(_rule(width, palette))
     rows.extend(_footer_rows(width, palette))
 
     if len(rows) < height:
@@ -880,7 +1215,13 @@ def render_frame(
     rows = [_pad_text(row, width) for row in rows]
 
     caret: tuple[int, int] | None = None
-    if show_caret and caret_row_in_body is not None and caret_col is not None:
+    if (
+        show_caret
+        and not read_only
+        and caret_row_in_body is not None
+        and caret_col is not None
+        and caret_row_in_body < body_height
+    ):
         caret = (body_start + caret_row_in_body, caret_col)
 
     return Frame(lines=rows, scroll=new_scroll, caret=caret)
