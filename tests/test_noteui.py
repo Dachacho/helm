@@ -249,8 +249,9 @@ def test_header_clock_and_rule():
     result = frame(80, 24)
     header = result.lines[0]
     assert header.plain.startswith("  helm")
-    assert header.plain.rstrip().endswith("thu 03 dec · 09:41")
-    assert has_token(header, "thu 03 dec · 09:41", DARK.muted)
+    # Chrome is not zero-padded; the note's own `## thu 03 dec` keeps its text.
+    assert header.plain.rstrip().endswith("thu 3 dec · 09:41")
+    assert has_token(header, "thu 3 dec · 09:41", DARK.muted)
 
     rule = result.lines[1]
     assert rule.plain == "  " + "─" * 76 + "  "
@@ -760,22 +761,38 @@ def test_search_open_without_a_query_still_shows_the_band():
 
 
 def test_search_dims_non_matches_and_marks_the_hit():
-    """v0.4.1: search narrows the note to its hits; the current hit is bold.
-
-    The contract's ``test_search_narrows_the_wide_rail_to_the_hits`` asserts a
-    non-matching note line is absent from the frame, so a search is a results
-    view rather than a dim-in-place pass. The hit itself stays body weight.
-    """
-    lines = ["## thu 03 dec", "", "call the dentist", "buy milk"]
+    """The note dims in place; only the rail narrows to the hits (05 D1)."""
+    lines = [
+        "## thu 03 dec",
+        "",
+        "- [ ] dentist today 14:00",
+        "- [ ] pay rent today",
+    ]
     rail = build_rail(lines, NOW)
     result = frame(
-        80, 24, lines=lines, cursor=Pos(2, 0), rail=rail, query="dentist", hits=[2], hit_index=0
+        120,
+        40,
+        lines=lines,
+        cursor=Pos(2, 0),
+        rail=rail,
+        query="dentist",
+        hits=[2],
+        hit_index=0,
+        search_open=True,
     )
-    assert "call the dentist" in "".join(plain_rows(result))
-    assert "buy milk" not in "".join(plain_rows(result))
-    hit = row_with(result, "call the dentist")
-    assert has_token(hit, "call the dentist", DARK.text)
-    assert has_token(hit, "call the dentist", "bold")
+    body = "".join(plain_rows(result)[3:38])
+    # Both note lines stay on screen: the non-match is dimmed, never hidden.
+    assert "dentist today" in body
+    assert "pay rent" in body
+    hit = row_with(result, "dentist today")
+    other = row_with(result, "pay rent")
+    assert has_token(hit, "dentist today", DARK.accent)
+    assert has_token(other, "pay rent", DARK.faint)
+
+    # The rail is the only thing that narrows.
+    panel = rail_text(result, 120)
+    assert "dentist" in panel
+    assert "pay rent" not in panel
 
 
 def test_search_narrows_the_strip_to_the_hits():
@@ -793,7 +810,8 @@ def test_search_narrows_the_strip_to_the_hits():
     strip = strip_text(result, 80)
     assert "dentist" in strip
     assert "pay rent" not in strip
-    assert "pay rent" not in "".join(plain_rows(result))
+    # The note itself is untouched: it dims the non-match in place.
+    assert "pay rent" in "".join(plain_rows(result)[3:18])
 
 
 def test_search_with_no_hits_paints_nothing_in_the_rail():
@@ -809,10 +827,10 @@ def test_search_with_no_hits_paints_nothing_in_the_rail():
         hits=(), hit_index=-1, search_open=True,
     )
     assert_exact(result, 120, 40)
-    rail_part = rail_text(result, 120)
-    assert rail_part.strip() == ""
-    # Nothing dated leaks into the body either: the band owns the message.
-    assert "dentist" not in "".join(plain_rows(result)[3:38])
+    # No hits: the rail paints nothing at all. The note keeps its lines.
+    assert rail_text(result, 120).strip() == ""
+    assert "dentist" in "".join(plain_rows(result)[3:38])
+    assert "no match · esc" in plain_rows(result)[2]
 
 
 # ---------------------------------------------------------------------------

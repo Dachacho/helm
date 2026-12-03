@@ -245,8 +245,13 @@ def _pad_text(out: Text, width: int) -> Text:
 
 
 def _clock(now: datetime) -> str:
-    """``thu 03 dec · 09:41`` — lowercase, no locale surprises in the date."""
-    return f"{now:%a %d %b}".lower() + f" · {now:%H:%M}"
+    """``thu 3 dec · 09:41`` — lowercase, no locale surprises, no zero pad.
+
+    The note's own ``## thu 03 dec`` is the user's text and is never rewritten;
+    the chrome around it uses an unpadded day so the two cannot be mistaken for
+    the same object.
+    """
+    return f"{now:%a} {now.day} {now:%b}".lower() + f" · {now:%H:%M}"
 
 
 def _day_label(day: date) -> str:
@@ -466,29 +471,6 @@ def _visible_rows(
     for index in range(anchor_line, len(lines)):
         for offset, (start, end) in enumerate(_wrap_rows(lines[index], width)):
             if index == anchor_line and offset < anchor_offset:
-                continue
-            rows.append((index, start, end))
-            if len(rows) >= count:
-                return rows
-    return rows
-
-
-def _search_window(
-    lines: Sequence[str],
-    width: int,
-    order: Sequence[int],
-    scroll: int,
-    count: int,
-) -> list[tuple[int, int, int]]:
-    """The visual rows of the hit lines, from result row ``scroll``."""
-    rows: list[tuple[int, int, int]] = []
-    if count <= 0:
-        return rows
-    skipped = 0
-    for index in order:
-        for start, end in _wrap_rows(lines[index], width):
-            if skipped < scroll:
-                skipped += 1
                 continue
             rows.append((index, start, end))
             if len(rows) >= count:
@@ -1061,41 +1043,24 @@ def render_frame(
         body = _card_rows(card_width, body_height, palette)
         marker_day = _marker_for(body_lines, 0, today)
     else:
+        # The note is never narrowed: a search dims non-matches in place and
+        # only the rail narrows to the hits. Nothing under three characters has
+        # been searched yet, so nothing dims either.
         cached = cache is not None and cache.fits(body_lines, text_width)
-        capture: int | None = None
-        if searching:
-            # A search is a results view: the note narrows to the hit lines, in
-            # note order, and the caret stays on the current hit. The rail
-            # narrows to the same rows, so the two never disagree about what
-            # "matches" means. Under three characters nothing has been searched
-            # yet and the note is painted exactly as it was.
-            order = sorted({index for index in hits if 0 <= index < line_count})
-            cursor_row = 0
-            for index in order:
-                if index >= caret_pos.line:
-                    break
-                cursor_row += _wrap_count(body_lines[index], text_width)
-            new_scroll = scroll_for(cursor_row, 0, body_height)
-            visible = _search_window(body_lines, text_width, order, new_scroll, body_height)
+        if cached:
+            in_line, _ = _row_in_line(body_lines[caret_pos.line], text_width, caret_pos.col)
+            cursor_row = cache.rows_before[caret_pos.line] + in_line
         else:
-            if cached:
-                in_line, _ = _row_in_line(
-                    body_lines[caret_pos.line], text_width, caret_pos.col
-                )
-                cursor_row = cache.rows_before[caret_pos.line] + in_line
-            else:
-                cursor_row, _ = _cursor_visual(body_lines, text_width, caret_pos)
-            new_scroll = scroll_for(cursor_row, scroll, body_height)
-            if cached:
-                anchor_line, anchor_offset = _anchor_from_rows(cache.rows_before, new_scroll)
-            else:
-                anchor_line, anchor_offset = _anchor(body_lines, text_width, new_scroll)
-            visible = _visible_rows(
-                body_lines, text_width, anchor_line, anchor_offset, body_height
-            )
-            capture = cache.capture if cached else _capture_line(body_lines, today)
-            if capture is None and line_count == 1 and not body_lines[0].strip():
-                capture = 0
+            cursor_row, _ = _cursor_visual(body_lines, text_width, caret_pos)
+        new_scroll = scroll_for(cursor_row, scroll, body_height)
+        if cached:
+            anchor_line, anchor_offset = _anchor_from_rows(cache.rows_before, new_scroll)
+        else:
+            anchor_line, anchor_offset = _anchor(body_lines, text_width, new_scroll)
+        visible = _visible_rows(body_lines, text_width, anchor_line, anchor_offset, body_height)
+        capture = cache.capture if cached else _capture_line(body_lines, today)
+        if capture is None and line_count == 1 and not body_lines[0].strip():
+            capture = 0
 
         first_line = visible[0][0] if visible else 0
         if cached and 0 <= first_line < len(cache.markers):
@@ -1108,14 +1073,13 @@ def render_frame(
         else:
             window_stale = _stale_map(body_lines, shown, now)
         ghost_line = capture if (capture is not None and capture == caret_pos.line) else None
-        if searching:
-            ghost_line = None
         marker_redundant = (
             new_scroll == 0
             and bool(visible)
             and _kind_of(body_lines[visible[0][0]], today) == "marker"
         )
 
+        hit_lines = set(hits)
         current_hit = hits[hit_index] if 0 <= hit_index < len(hits) else None
         kind_cache: dict[int, str] = {}
         span_cache: dict[int, list[tuple[int, int, str]]] = {}
@@ -1129,9 +1093,15 @@ def render_frame(
             base = _base_style(kind, age, palette)
             spans: Sequence[tuple[int, int, str]] = ()
             if searching:
-                # One flat style per searched line: the current hit is bold
-                # body, every other hit is body, and no date token competes.
-                base = palette.strong if line_index == current_hit else palette.body
+                # Dimmed in place: a non-match fades, a match keeps body
+                # weight, the current hit carries the accent (the caret is
+                # already on it). One flat style per line, no token spans.
+                if line_index == current_hit:
+                    base = palette.warm
+                elif line_index in hit_lines:
+                    base = palette.body
+                else:
+                    base = palette.whisper
             elif kind not in {"task-done", "marker"} and age is None:
                 cached_spans = span_cache.get(line_index)
                 if cached_spans is None:
