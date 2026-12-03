@@ -639,6 +639,12 @@ def test_empty_message_in_the_wide_panel_wraps_without_overflow():
     result = frame(120, 40, lines=lines, rail=rail_with_cached_message(message))
     assert_exact(result, 120, 40)
     assert message in rail_text(result, 120)
+    panel_start = 2 + (120 - 4 - 37) + 1
+    first_panel = next(
+        row.plain[panel_start:] for row in result.lines[3:] if "nothing dated" in row.plain
+    )
+    assert first_panel.startswith("  "), "the empty rail is inset like a section row"
+    assert not first_panel.startswith("   ")
 
 
 # ---------------------------------------------------------------------------

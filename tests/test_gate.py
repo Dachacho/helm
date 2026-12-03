@@ -522,12 +522,10 @@ def test_the_small_bench_runs_and_reports_every_phase(tmp_path: Path) -> None:
         assert key in payload, f"the bench does not report {key}"
     assert payload["compose_p95_ms"] < 3.0
 
-    # The keystroke numbers ride beside the pinned stdout schema, one JSON line
-    # on stderr: the 50k last-line budget is the one that decides the release.
-    report = json.loads(result.stderr.strip().splitlines()[-1])
+    # The 50k last-line budget is the one that decides the release.
     for key in ("keystroke_p95_ms", "keystroke_last_p95_ms"):
-        assert key in report, f"the bench does not report {key}"
-        assert report[key] < 16.7, f"{key} is {report[key]} ms"
+        assert key in payload, f"the bench does not report {key}"
+        assert payload[key] < 16.7, f"{key} is {payload[key]} ms"
 
 
 def test_a_thousand_line_note_types_under_the_keystroke_budget() -> None:

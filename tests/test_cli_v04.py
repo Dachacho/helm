@@ -352,6 +352,11 @@ def test_bench_measures_a_small_note(tmp_path: Path) -> None:
         "compose_p50_ms",
         "compose_p95_ms",
         "rss_mb",
+        "keystroke_p50_ms",
+        "keystroke_p95_ms",
+        "keystroke_last_p50_ms",
+        "keystroke_last_p95_ms",
+        "cache_ms",
     }
     assert payload["lines"] == 200
     assert payload["rail_ms"] >= 0

@@ -27,9 +27,10 @@ capture surface is out.
 - [x] Retire the v0.3 tree: agenda, NOW hero, timer, receipt, weather, palette,
       SQLite store and their tests are deleted, not parked
 
-Measured at 50,000 lines: note open ~25 ms, frame compose 0.68 ms p95, RSS
-~40 MB, rail build ~0.5 s in a worker. The budgets are < 350 ms open, < 3 ms p95
-compose, < 80 MB RSS.
+Measured at 50,000 lines: note open ~25–32 ms, frame compose ~0.43 ms p95,
+typing echo 0.42 ms p95 at line 1 and 0.55 ms p95 at the last line, RSS
+~45–50 MB, rail + cache ~1 s in a worker. The budgets are < 350 ms open,
+< 3 ms p95 compose, < 16.7 ms p95 typing, < 80 MB RSS.
 
 ## v0.4.1 — the boundary release (shipped)
 

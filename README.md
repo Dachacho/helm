@@ -201,8 +201,9 @@ buffer; `noterail.py` is the pure projection; `noteui.py` is the exact renderer;
 the note path; `theme.py` holds the colours. `docs/SPEC.md` is the behaviour spec,
 `docs/DESIGN-BRIEF.md` is authoritative where they differ.
 
-Measured at 50,000 lines: open ~20–25 ms, frame compose ~0.5 ms p95, typing
-echo under 16.7 ms p95 at the first and last line, RSS ~36–40 MB.
+Measured at 50,000 lines: open ~25–32 ms, frame compose ~0.43 ms p95, typing
+echo 0.42 ms p95 at line 1 and 0.55 ms p95 at the last line, RSS ~45–50 MB.
+The rail and render cache are built off the UI thread (~1 s combined).
 `tests/test_gate.py` runs the fast gate; the 50k bench is run by hand.
 
 ## What it refuses

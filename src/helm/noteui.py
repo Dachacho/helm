@@ -407,6 +407,16 @@ def _wrap_rows(text: str, width: int) -> list[tuple[int, int]]:
 
 
 def _wrap_count(text: str, width: int) -> int:
+    """Rows a line occupies at ``width`` cells.
+
+    ASCII is the 50k-line common case and every character is one cell, so the
+    count is arithmetic; ``wrap_line`` only runs for text where a cluster can
+    be wider than one cell. The result is identical either way.
+    """
+    if width <= 0:
+        return 1
+    if text.isascii():
+        return max(1, (len(text) + width - 1) // width)
     if cell_len(text) <= width:
         return 1
     return len(wrap_line(text, width))
@@ -751,8 +761,10 @@ def _rail_panel_rows(
 ) -> list[Text]:
     rows: list[Text] = []
     if hits is None and rail.is_empty():
-        for piece in _wrap_words(_clean(_empty_message(rail)), width):
-            rows.append(Text(piece, style=palette.quiet))
+        # The message shares the section/row gutter: two cells, never flush
+        # against the divider.
+        for piece in _wrap_words(_clean(_empty_message(rail)), max(1, width - 2)):
+            rows.append(Text("  " + piece, style=palette.quiet))
         return rows[:height]
     first = True
     for label, section_rows in _rail_sections(rail, hits):

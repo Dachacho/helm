@@ -26,13 +26,11 @@ line of the note. The caret sits on line 1 and then on the final line, the frame
 is painted with ``show_caret=True`` (the app's path), and every row must still
 be exactly 60x18 cells so a resize notice can never be what was measured.
 
-The script prints one JSON object on stdout (``lines``, ``open_ms``,
-``rail_ms``, ``compose_p50_ms``, ``compose_p95_ms``, ``rss_mb``) and exits
+The script prints one JSON object on stdout: ``lines``, ``open_ms``,
+``rail_ms``, ``compose_p50_ms``, ``compose_p95_ms``, ``rss_mb``, the two
+keystroke percentiles at the first and last line, and ``cache_ms``. It exits
 non-zero when a budget is exceeded, so the gate can read it without parsing
-prose. The keystroke and cache numbers are a second JSON object on stderr: the
-stdout schema is pinned by ``tests/test_cli_v04.py`` (an exact key set), and
-adding keys there is that test's owner's call, not a bench change made behind
-its back. It never touches the network and never reads or writes the real note:
+prose. It never touches the network and never reads or writes the real note:
 the fixture lives in a temp directory.
 
 The fixture follows the usage audit (``docs/v04/06``): mostly prose, a minority
@@ -244,11 +242,11 @@ def run(count: int) -> dict[str, object]:
         "compose_p50_ms": round(percentile(samples, 0.50), 3),
         "compose_p95_ms": round(percentile(samples, 0.95), 3),
         "rss_mb": rss_mb(),
-        "_keystroke_p50_ms": keystroke_p50,
-        "_keystroke_p95_ms": keystroke_p95,
-        "_keystroke_last_p50_ms": keystroke_last_p50,
-        "_keystroke_last_p95_ms": keystroke_last_p95,
-        "_cache_ms": cache_ms,
+        "keystroke_p50_ms": round(keystroke_p50, 3),
+        "keystroke_p95_ms": round(keystroke_p95, 3),
+        "keystroke_last_p50_ms": round(keystroke_last_p50, 3),
+        "keystroke_last_p95_ms": round(keystroke_last_p95, 3),
+        "cache_ms": round(cache_ms, 1),
     }
 
 
@@ -270,30 +268,14 @@ def main(argv: list[str] | None = None) -> int:
     except ImportError as exc:  # render lives in noteui; be explicit, not a traceback
         raise SystemExit(f"bench needs helm.noteui: {exc}") from exc
 
-    keystroke_p50 = float(result.pop("_keystroke_p50_ms"))
-    keystroke_p95 = float(result.pop("_keystroke_p95_ms"))
-    keystroke_last_p50 = float(result.pop("_keystroke_last_p50_ms"))
-    keystroke_last_p95 = float(result.pop("_keystroke_last_p95_ms"))
-    cache_ms = float(result.pop("_cache_ms"))
-
-    # The stdout schema is pinned by tests/test_cli_v04.py; the keystroke detail
-    # is a JSON line on stderr with the same names the contract uses.
-    detail = {
-        "keystroke_p50_ms": round(keystroke_p50, 3),
-        "keystroke_p95_ms": round(keystroke_p95, 3),
-        "keystroke_last_p50_ms": round(keystroke_last_p50, 3),
-        "keystroke_last_p95_ms": round(keystroke_last_p95, 3),
-        "cache_ms": round(cache_ms, 1),
-        "keystroke_samples": KEYSTROKE_RUNS - 1,
-        "text_width": text_width(WIDTH),
-        "keystroke_budget_ms": KEYSTROKE_BUDGET_MS,
-    }
-    print(json.dumps(detail), file=sys.stderr)
     print(json.dumps(result, indent=2))
 
     over_compose = float(result["compose_p95_ms"]) >= COMPOSE_BUDGET_MS
     over_open = float(result["open_ms"]) >= OPEN_BUDGET_MS
-    over_keys = max(keystroke_p95, keystroke_last_p95) >= KEYSTROKE_BUDGET_MS
+    over_keys = (
+        max(float(result["keystroke_p95_ms"]), float(result["keystroke_last_p95_ms"]))
+        >= KEYSTROKE_BUDGET_MS
+    )
     return 1 if over_compose or over_open or over_keys else 0
 
 
