@@ -366,7 +366,7 @@ Five rules, in order of enforcement:
 | `home` `end` / `ctrl-home` `ctrl-end` | line / note start and end |
 | `shift-arrow` / `ctrl-a` | extend selection / select the line |
 | `ctrl-d` | complete / uncomplete; on a non-task line, promote to `- [ ]` first |
-| `ctrl-r` | rescue: move a stale line to today and add `today`; re-date a future line to today |
+| `ctrl-r` | rescue: move a stale line to today and add `today`; re-date a future line to today; say `nothing to rescue` on a plain line |
 | `ctrl-shift-r` / `alt-r` | archive / unarchive under `## archive` |
 | `ctrl-f` | find; `enter` next, `shift-enter` previous, `esc` close |
 | `ctrl-t` `ctrl-n` | jump to today's capture line / next rail row |

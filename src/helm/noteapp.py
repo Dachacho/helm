@@ -63,9 +63,11 @@ from .note import (
     archive_lines,
     complete_text,
     ensure_capture,
+    parse_line,
     parse_marker,
     rescue_text,
     search_lines,
+    stale_age,
     unarchive_lines,
 )
 from .notebuf import Buffer, Pos
@@ -1040,9 +1042,24 @@ class NoteApp(App[None]):
         self._set_line(line, text)
 
     def _rescue(self) -> None:
-        line = self.buffer.cursor.line
-        text = rescue_text(self.buffer.lines[line], self.now)
-        self._set_line(line, text)
+        """``ctrl-r``: re-date a stale or future line to today, and say so.
+
+        A plain line under today's marker is neither stale nor dated: rescue
+        refuses to type a word into someone's sentence and says there was
+        nothing to rescue. A repeating line computes its own next date, so it is
+        not re-dated either.
+        """
+        index = self.buffer.cursor.line
+        text = self.buffer.lines[index]
+        info = parse_line(text, self.now)
+        stale = stale_age(self.buffer.lines, index, self.now) is not None
+        dated = info.due is not None or info.repeat is not None
+        new = rescue_text(text, self.now) if dated or stale else text
+        if new == text or info.repeat is not None:
+            self._show_message("nothing to rescue", seconds=NOTICE_SECONDS)
+            return
+        self._set_line(index, new)
+        self._show_message("re-dated to today · ctrl-z undoes", seconds=NOTICE_SECONDS)
 
     def _in_archive(self, index: int) -> bool:
         """True when the line at ``index`` sits under ``## archive``."""

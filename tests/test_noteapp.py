@@ -244,11 +244,49 @@ async def test_ctrl_r_redates_a_line_to_today(tmp_path: Path) -> None:
         await pilot.press("ctrl+r")
         await pilot.pause()
         assert app.buffer.lines[2] == "- [ ] dentist today"
+        assert "re-dated to today · ctrl-z undoes" in screen(app)
 
+        # A plain line under today's marker is neither stale nor dated: rescue
+        # does not type a word into the sentence, and says there was nothing.
         await pilot.press("down")
         await pilot.press("ctrl+r")
         await pilot.pause()
-        assert app.buffer.lines[3] == "call nika about the referral today"
+        assert app.buffer.lines[3] == "call nika about the referral"
+        assert "nothing to rescue" in screen(app)
+
+
+async def test_ctrl_r_rescues_a_stale_line_and_reports_it(tmp_path: Path) -> None:
+    path = seeded(
+        tmp_path,
+        today_marker(datetime.now()),
+        "",
+        "## tue 24 nov",
+        "- [ ] read CSAPP",
+    )
+    app = NoteApp(path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        await pilot.press("ctrl+end")
+        await pilot.press("ctrl+r")
+        await pilot.pause()
+        assert app.buffer.lines[3] == "- [ ] read CSAPP today"
+        assert "re-dated to today · ctrl-z undoes" in screen(app)
+
+        await pilot.press("ctrl+z")
+        await pilot.pause()
+        assert app.buffer.lines[3] == "- [ ] read CSAPP"
+
+
+async def test_ctrl_r_leaves_a_repeating_line_alone(tmp_path: Path) -> None:
+    path = today_note(tmp_path, "- [ ] gym every mon,wed 18:00")
+    app = NoteApp(path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        await pilot.press("down")
+        await pilot.press("ctrl+r")
+        await pilot.pause()
+        assert app.buffer.lines[2] == "- [ ] gym every mon,wed 18:00"
+        assert "nothing to rescue" in screen(app)
 
 
 async def test_alt_r_archives_and_undo_brings_the_line_back(tmp_path: Path) -> None:

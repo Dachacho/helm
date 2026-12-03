@@ -114,7 +114,7 @@ insert mode and no normal mode.
 | `shift-arrow` / `ctrl-a` | extend selection / select the line |
 | `tab` | two spaces, never focus |
 | `ctrl-d` | done / undone; on a plain line, promote it to `- [ ]` first |
-| `ctrl-r` | rescue: move a stale or future line to today and add `today` |
+| `ctrl-r` | rescue: re-date a stale or future line to today; a plain line gets `nothing to rescue` |
 | `ctrl-shift-r` / `alt-r` / `ctrl-g` | archive / unarchive under `## archive` |
 | `ctrl-f` | find; `enter` next, `shift-enter` previous, `esc` close and select |
 | `ctrl-t` `ctrl-n` | today's capture line / next rail row |

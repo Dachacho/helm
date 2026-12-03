@@ -284,7 +284,7 @@ normal, or command mode, and no `:` prompt.
 | `home` `end` / `ctrl-home` `ctrl-end` | line / note start and end |
 | `shift-arrow` / `ctrl-a` | extend selection / select the line |
 | `ctrl-d` | complete / uncomplete; on a plain line, promote to `- [ ]` first |
-| `ctrl-r` | rescue: move a stale line to today and add `today`; re-date a future line to today |
+| `ctrl-r` | rescue: move a stale line to today and add `today`; re-date a future line to today; on a plain line say `nothing to rescue` |
 | `ctrl-shift-r` / `alt-r` / `ctrl-g` | archive / unarchive under `## archive` |
 | `ctrl-f` | find; `enter` next, `shift-enter` previous, `esc` close and select the hit |
 | `ctrl-t` `ctrl-n` | jump to today's capture line / next rail row |
