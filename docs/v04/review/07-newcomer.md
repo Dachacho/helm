@@ -1,0 +1,9 @@
+# newcomer · fresh 80×24 pty, 12-line day over a pre-seeded 24 nov section, then find/rescue/archive/undo/quit/reopen
+
+[major] My two forgotten lines were on screen at cold open (`9d read CSAPP ch 3`) and then disappeared: once 12 lines existed the NEXT strip showed only 3 dated rows, `## tue 24 nov` looked empty at the fold, and 6× ctrl-n cycled invisibly among those three rows without ever landing on the stale ones · type 12 lines, then ctrl-n ×6 · I expected STALE to stay reachable in the strip (or a fourth row) and to see which rail row the cursor was on.
+[major] ctrl-r silently rewrote a line I did not mean to touch and typed a word into my own text · ctrl-n ×6 then ctrl-r turned `dentist fri 14:00 #health` into `dentist today 14:00 #health` · I expected rescue to refuse or say so on a line that was not stale, and never to insert "today" as if I had written it.
+[minor] Find said `1/2` and then stopped telling me anything · ctrl-f, `dent`, esc · I expected the band or the keys card to show `enter next · shift-enter prev`; neither mentioned it, so I did not dare press enter and gave up on hit 2.
+[minor] Newest-first inside today put my first thought 12 lines below the cursor · typed `dentist fri 14:00 #health` first, then eleven more lines · I expected the line I cared about most at the top of the day, and had to scan the whole block twice to find it at the bottom.
+[minor] Archiving moved the whole frame without a word · ctrl-g on the rescue line · `## thu 03 dec` and my top lines scrolled off, the visible note began at `- [x] ship the parser fix`, a rail row changed, and ctrl-z then jumped me to the bottom past blank rows; I expected the cursor to stay put and one line saying it went to the archive.
+
+Keep using it tomorrow: yes — because typing was instant and ceremony-free at 131 ms to first frame and every printable key just wrote, so the note felt like mine even though the rail lost the two lines I actually needed to be reminded of.

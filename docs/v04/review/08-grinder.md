@@ -1,0 +1,9 @@
+# grinder · 400 lines at 2 ms/char, a 50k note at 120×40, two windows on one note, an outside `helm add`, a 3-line paste and SIGTERM, all in a real pty
+
+[blocker] A second window's typing vanished at quit with exit 0; the only signal was "file changed · ctrl-l reload", and ctrl-l is the one key that throws the buffer away · open A and B on one note, A types "from window A" and autosaves, B types "from window B" then ctrl-q · expected a quit guard, a merge, or a refusal — never a clean exit with the line gone
+[blocker] Everything typed after an outside write was silently dropped at quit; only the line committed before the add survived · A open and typing, run `helm add "external line fri 10:00"`, type "typing continues after add", wait 1.6 s, ctrl-q · expected the external line adopted and my later line kept, or a blocked quit
+[major] 400 lines at 2 ms/char left the screen parked at line 007 showing a half-drawn "▌ plain lin" for ~5 s after I stopped, while the caret was at the top the whole time · send 400 lines, delay 0.002, enter between, idle · expected the viewport on the capture line; the file itself was exact (400/400, order, café/☕/🧪) so this is pure paint lag
+[minor] At 50k lines the first key after jumping to the bottom took 58–105 ms to surface against 15–21 ms at line 1 · ctrl-end `\x1b[1;5F`, then one char at 120×40 · expected one echo budget everywhere; the jump works, but typing right after it feels like a beat of dead air
+[minor] A 3-line paste kept its shape but left the caret on the last line with no capture line, so the next enter was a plain newline · `\x1b[200~first\nsecond\nthird\x1b[201~` into an empty note · expected the block placed and the capture line still ready above
+
+Keep using it tomorrow: no — because both data-loss paths are one ordinary command away and the only offered remedy, ctrl-l, deletes the work it is meant to save.
