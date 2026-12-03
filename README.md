@@ -180,7 +180,8 @@ no database. `helm` without a TTY prints the note path and a hint.
 - Metadata is dim, content is body, rules are faint. Done lines are struck
   through, never green.
 - Every empty state is written: `type — it goes on top`,
-  `nothing dated · the note is the list`, `no match · esc`,
+  `no dates yet — add one to a line`, `no dates — ctrl-d makes a task`,
+  `nothing due today`, `no match · esc`,
   `note unavailable · ctrl-l retry` with the path on the next row.
 - Done lines are muted and struck, stale lines are muted, and neither drops
   below 4.5:1. The accent belongs to the cursor and today's time, not the

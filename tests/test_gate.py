@@ -262,7 +262,7 @@ def test_an_empty_strip_has_no_label_and_insets_its_message(tmp_path: Path) -> N
         assert cell_len(line) == 80
 
     assert "NEXT" not in result.stdout, "an empty strip must not be labelled NEXT"
-    message = "nothing dated · ctrl-d turns a line into a task"
+    message = "no dates — ctrl-d makes a task"
     row = next((line for line in lines if message in line), None)
     assert row is not None, result.stdout
     assert row.startswith("    " + message), f"the message is out of column: {row!r}"

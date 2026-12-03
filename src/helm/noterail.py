@@ -123,6 +123,7 @@ def build_rail(lines: Sequence[str], now: datetime) -> Rail:
     marker: date | None = None
     has_prose = False
     has_content = False
+    has_open = False
     has_date = False
 
     for index, text in enumerate(lines):
@@ -140,6 +141,10 @@ def build_rail(lines: Sequence[str], now: datetime) -> Rail:
             continue
 
         has_content = True
+        if info.kind in {"task", "reminder"} or (
+            info.kind == "task-done" and info.repeat is not None
+        ):
+            has_open = True
         if info.due is not None or info.repeat is not None:
             has_date = True
         if info.kind == "task-done" and info.repeat is None:
@@ -188,7 +193,7 @@ def build_rail(lines: Sequence[str], now: datetime) -> Rail:
         for row in buckets[key]:
             positions[row.line] = index
             index += 1
-    message = "" if sections else _message_for(has_prose, has_content, has_date)
+    message = "" if sections else _message_for(has_prose, has_content, has_open, has_date)
     return Rail(sections, message, positions)
 
 
@@ -200,6 +205,7 @@ def empty_message(lines: Sequence[str]) -> str:
     """
     has_prose = False
     has_content = False
+    has_open = False
     has_date = False
 
     for text in lines:
@@ -215,10 +221,14 @@ def empty_message(lines: Sequence[str]) -> str:
             has_prose = True
         else:
             has_content = True
+            if info.kind in {"task", "reminder"} or (
+                info.kind == "task-done" and info.repeat is not None
+            ):
+                has_open = True
         if info.due is not None or info.repeat is not None:
             has_date = True
 
-    return _message_for(has_prose, has_content, has_date)
+    return _message_for(has_prose, has_content, has_open, has_date)
 
 
 # ---------------------------------------------------------------------------
@@ -226,18 +236,19 @@ def empty_message(lines: Sequence[str]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _message_for(has_prose: bool, has_content: bool, has_date: bool) -> str:
+def _message_for(has_prose: bool, has_content: bool, has_open: bool, has_date: bool) -> str:
     """The one empty-state decision, shared by the projection and the helper.
 
     * a note of prose only -> offer the promotion key
-    * a note that has dated material but nothing waiting -> the note is the record
-    * an empty (or undated-task) note -> the note is the list
+    * every open line is done (or dated material has nothing left) -> the
+      note is the record
+    * an empty note, or undated open work -> no dates yet, add one
     """
     if has_prose and not has_content:
-        return "nothing dated · ctrl-d turns a line into a task"
-    if has_date:
-        return "nothing waiting · the note is the record"
-    return "nothing dated · the note is the list"
+        return "no dates — ctrl-d makes a task"
+    if has_date or (has_content and not has_open):
+        return "nothing due today"
+    return "no dates yet — add one to a line"
 
 
 def _row(

@@ -102,7 +102,7 @@ GHOST = "type — it goes on top"
 # The rail computes its designed empty state during ``build_rail`` and carries
 # it on ``Rail.message``. A first frame may hold a bare ``Rail(())``; the
 # generic line is the cheap fallback, so the renderer never re-parses the note.
-EMPTY_MESSAGE = "nothing dated · the note is the list"
+EMPTY_MESSAGE = "no dates yet — add one to a line"
 STALE_DAYS = 7
 
 #: ``RenderCache.build`` sentinel: one visual row per logical line.
@@ -849,13 +849,10 @@ def _strip_rows(
         if not selected:
             return [Text() for _ in range(count)]
     elif rail.is_empty():
-        rows = [
-            Text(
-                " " * lead
-                + truncate(_clean(_empty_message(rail)), max(1, width - lead - PAD)),
-                style=palette.quiet,
-            )
-        ]
+        # Wrap whole words into the strip's own rows: a hanging indent at the
+        # note's column, never an orphan word on a line of its own.
+        pieces = _wrap_words(_clean(_empty_message(rail)), max(1, width - lead - PAD))
+        rows = [Text(" " * lead + piece, style=palette.quiet) for piece in pieces[:count]]
         while len(rows) < count:
             rows.append(Text())
         return rows

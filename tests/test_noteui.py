@@ -585,7 +585,7 @@ def test_empty_strip_has_no_label_and_the_message_after_the_gutter():
     strip = strip_rows(result, 80)
     assert all("NEXT" not in row for row in strip)
     assert strip[0].startswith(" " * (PAD + GUTTER))
-    assert strip[0].strip() == "nothing dated · the note is the list"
+    assert strip[0].strip() == "no dates yet — add one to a line"
 
 
 def test_rail_rows_are_when_then_title():
@@ -606,7 +606,7 @@ def test_empty_message_prose_only():
     lines = ["## thu 03 dec", "", "read the attention paper, take notes"]
     assert build_rail(lines, NOW).is_empty()
     message = empty_message(lines)
-    assert message == "nothing dated · ctrl-d turns a line into a task"
+    assert message == "no dates — ctrl-d makes a task"
     result = frame(80, 24, lines=lines, rail=rail_with_cached_message(message))
     assert message in strip_text(result, 80)
 
@@ -615,7 +615,7 @@ def test_empty_message_no_dates_anywhere():
     lines = ["## thu 03 dec", "", "- [ ] water plants"]
     assert build_rail(lines, NOW).is_empty()
     message = empty_message(lines)
-    assert message == "nothing dated · the note is the list"
+    assert message == "no dates yet — add one to a line"
     result = frame(80, 24, lines=lines, rail=rail_with_cached_message(message))
     assert message in strip_text(result, 80)
 
@@ -624,7 +624,7 @@ def test_empty_message_nothing_waiting():
     lines = ["## thu 03 dec", "", "- [x] dentist 2026-12-20"]
     assert build_rail(lines, NOW).is_empty()
     message = empty_message(lines)
-    assert message == "nothing waiting · the note is the record"
+    assert message == "nothing due today"
     result = frame(80, 24, lines=lines, rail=rail_with_cached_message(message))
     assert message in strip_text(result, 80)
 
@@ -632,7 +632,7 @@ def test_empty_message_nothing_waiting():
 def test_empty_rail_without_a_cached_message_uses_the_generic_line():
     lines = ["## thu 03 dec", "", "read the attention paper, take notes"]
     result = frame(80, 24, lines=lines, rail=Rail(()))
-    assert "nothing dated · the note is the list" in strip_text(result, 80)
+    assert "no dates yet — add one to a line" in strip_text(result, 80)
 
 
 def test_empty_message_in_the_wide_panel_wraps_without_overflow():
@@ -643,7 +643,7 @@ def test_empty_message_in_the_wide_panel_wraps_without_overflow():
     assert message in rail_text(result, 120)
     panel_start = 2 + (120 - 4 - 37) + 1
     first_panel = next(
-        row.plain[panel_start:] for row in result.lines[3:] if "nothing dated" in row.plain
+        row.plain[panel_start:] for row in result.lines[3:] if "no dates" in row.plain
     )
     assert first_panel.startswith("  "), "the empty rail is inset like a section row"
     assert not first_panel.startswith("   ")
@@ -1217,7 +1217,7 @@ def test_50k_empty_rail_composes_without_scanning_the_note():
     # The renderer has no business owning the rail's empty state any more.
     assert not hasattr(noteui, "empty_message")
 
-    fallback = "nothing dated · the note is the list"
+    fallback = "no dates yet — add one to a line"
     rails = (
         Rail(()),
         rail_with_cached_message(fallback),
@@ -1239,7 +1239,7 @@ def test_50k_empty_rail_composes_without_scanning_the_note():
 
 def test_50k_empty_rail_keeps_the_designed_message_when_cached():
     lines = ["## thu 03 dec", ""] + [f"line {index} of the note" for index in range(50_000)]
-    message = "nothing dated · ctrl-d turns a line into a task"
+    message = "no dates — ctrl-d makes a task"
     result = render_frame(
         lines, Pos(1, 0), None, rail_with_cached_message(message), NOW, 60, 18
     )

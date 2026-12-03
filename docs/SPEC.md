@@ -255,9 +255,9 @@ Every empty state is written:
 
 | State | What the screen says |
 |---|---|
-| no note yet | cursor on line 1, ghost `type — it goes on top`; rail `nothing dated · the note is the list` |
-| prose only | rail `nothing dated · ctrl-d turns a line into a task` |
-| nothing left today | rail `nothing waiting · the note is the record` |
+| no note yet | cursor on line 1, ghost `type — it goes on top`; rail `no dates yet — add one to a line` |
+| prose only | rail `no dates — ctrl-d makes a task` |
+| nothing left today (everything open is done) | rail `nothing due today` |
 | no search hits | `no match · esc`; under three characters, no message |
 | file unreadable | body is `note unavailable · ctrl-l retry` and the `~`-shortened path; no ghost, no caret, no rail |
 | below 60×18 | the resize notice, padded to the real size |

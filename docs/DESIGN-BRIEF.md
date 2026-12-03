@@ -325,9 +325,9 @@ written:
 
 | State | What the screen says |
 |---|---|
-| no note yet | cursor on line 1, ghost `type anything — it sorts itself`; rail `nothing dated · the note is the list` |
-| prose only | rail `nothing dated · ctrl-d turns a line into a task` |
-| nothing left today | rail `nothing waiting · the note is the record` |
+| no note yet | cursor on line 1, ghost `type here`; rail `no dates yet — add one to a line` |
+| prose only | rail `no dates — ctrl-d makes a task` |
+| nothing left today | rail `nothing due today` |
 | no search hits | `no match · esc` |
 | file unreadable | body is `note unavailable · ctrl-l retry` and the `~`-shortened path; no ghost, no caret, no rail |
 

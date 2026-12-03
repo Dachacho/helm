@@ -253,23 +253,34 @@ def test_reminders_and_repeating_prose_appear_but_plain_bullets_do_not():
 
 
 def test_empty_messages_are_the_designed_states():
-    assert empty_message([]) == "nothing dated · the note is the list"
-    assert empty_message(["## thu 03 dec", ""]) == "nothing dated · the note is the list"
+    assert empty_message([]) == "no dates yet — add one to a line"
+    assert empty_message(["## thu 03 dec", ""]) == "no dates yet — add one to a line"
     assert (
         empty_message(["## thu 03 dec", "read the attention paper", "take notes"])
-        == "nothing dated · ctrl-d turns a line into a task"
+        == "no dates — ctrl-d makes a task"
     )
     assert (
         empty_message(["## thu 03 dec", "read the paper", "- [ ] apply to one job"])
-        == "nothing dated · the note is the list"
+        == "no dates yet — add one to a line"
     )
+    # A done-only note is not `nothing dated`: everything open is finished.
     assert (
         empty_message(["## thu 03 dec", "- [x] ship the parser fix 2026-12-01"])
-        == "nothing waiting · the note is the record"
+        == "nothing due today"
+    )
+    assert (
+        empty_message(
+            [
+                "## thu 03 dec",
+                "- [x] ship the parser fix 2026-12-01",
+                "a done day, read the paper",
+            ]
+        )
+        == "nothing due today"
     )
     assert (
         empty_message(["## thu 03 dec", "## archive", "- [ ] old"])
-        == "nothing dated · the note is the list"
+        == "no dates yet — add one to a line"
     )
 
 
@@ -290,7 +301,7 @@ def test_fifty_thousand_line_prose_note_builds_its_message_in_one_pass():
     rail = build_rail(lines, NOW)
 
     assert rail.is_empty()
-    assert rail.message == "nothing dated · ctrl-d turns a line into a task"
+    assert rail.message == "no dates — ctrl-d makes a task"
 
 
 def test_empty_rail_default_has_no_message_and_rows_suppress_it():
