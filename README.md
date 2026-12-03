@@ -1,250 +1,182 @@
 # helm
 
-helm is a terminal agenda that picks one move for right now, runs a timer for
-it, logs what you finish, and shows the last seven days. One screen, keyboard
-only, one warm accent, no boxes.
+helm is a terminal note that sorts itself. One plain-text file, `~/helm.md`,
+opens with the cursor already in it. Beside it (at wide sizes) or under it (at
+small sizes) is a rail: a read-only view of the same lines, ordered by date and
+age. Typing is capture. There is no second place to write and no second place to
+look.
 
-It exists because the plan is never the problem — the decision is. Calendars,
-notes and task lists store state; helm makes the call, in the ten seconds before
-you open something else.
+It exists because the plan is never the problem. A task manager with a note
+attached sees only the 4% of your lines that are checkboxes; a note with a task
+view sees all of it.
 
 ## Install
 
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -e .
-.venv/bin/helm init      # write ~/.config/helm/config.toml
 .venv/bin/helm
 ```
 
-Python 3.12+. The only dependencies are `textual` and `httpx`. `helm init` writes
-absolute paths derived from the directory you run it in; `--force` overwrites.
+Python 3.12+. The only dependency is `textual`. The note defaults to
+`~/helm.md`; set `HELM_NOTE=/path/to/note.md`, or `[paths] note` in
+`~/.config/helm/config.toml` (see `config.example.toml`), to point it elsewhere.
 
-## Ten seconds
+## Use it
 
-1. **Type like you talk.** Press `a`, type `dentist tomorrow 14:00 #health`,
-   press `⏎`. helm lifts out the date, tag and estimate; the title is what is
-   left.
-2. **Read `NOW`.** One item, its estimate, the reason it won, and what is next
-   on the calendar.
-3. **Press `f`.** A timer starts for that block. `space` pauses, `f` resumes.
-4. **Press `d`.** It is done, one move is logged with its minutes.
-5. **The receipt grows.** `last 7 days ▆▂·▅▃█▅ 19 moves · 8h55` — no streaks, no
-   targets, no guilt.
-6. `:` is the escape hatch, `?` is the guide, `q` quits.
+Type. `enter` commits the line and opens a fresh one above, so the newest line
+is always at the top of today. `ctrl-d` completes a task or promotes the line
+under the cursor into one. `ctrl-t` comes back to today from anywhere in the
+note. Autosave is on; `ctrl-q` quits.
 
-The daily nudge — `Apply to one job`, 20 minutes — is seeded on first run so
-the first morning has something real in it.
+### 80×24
 
-## What it looks like
-
-At 80×24, real output of `helm --demo --preview 80x24`:
+Real output of `helm --demo --preview 80x24`:
 
 ```text
-  helm                                           thu 03 dec · 09:41 · 7° clear
+  helm                                                      thu 03 dec · 14:11
   ────────────────────────────────────────────────────────────────────────────
+  thu 03 dec                                                      ctrl-t today
+    ## thu 03 dec
+  ▌ type a line — it sorts itself
+    - [ ] apply to one job today
+    - [ ] dentist today 14:00 #health
+    read the attention paper, take notes
+    - [ ] renew passport 2026-11-30
+    - [x] ship the parser fix
+    - [ ] gym every mon,wed 18:00
+    - [ ] standup fri 10:00
+    - [ ] passport photo 2026-12-13
+    - [ ] taxes 2027-01-12
 
-  ▌ NOW                                                                f focus
-  ▌ Apply to one job
-  ▌ 20 min · daily nudge · not done today · Standup at 10:00
+    ## tue 24 nov
+    - [ ] read CSAPP ch 3 · 9d
+    - [ ] clean the desk · 9d
 
-  TODAY
-  ▌○        Apply to one job                                     ↻ daily · 20m
-   ○ 10:00  Standup                                                        30m
-   ○ 11:00  Read CSAPP chapter 3                                           45m
-   ○ 14:00  Dentist  #health                                               60m
-   ○ 16:00  Ship helm v0.3                                                 90m
-
-  TOMORROW
-   ○ 10:00  Coffee with Nika                              Tomorrow 10:00 · 60m
-   ○ 15:00  Draft the README                              Tomorrow 15:00 · 45m
-
-  THIS WEEK
-   ○ 09:00  Review the parser tests                            Sun 09:00 · 30m
-
+  NEXT  ! 3d        renew passport
+        14:00       dentist
+        ·           apply to one job
   ────────────────────────────────────────────────────────────────────────────
-  last 7 days  ▆▂·▅▃█▅  19 moves · 8h55                         today 3 · 1h40
-  a add  ⏎ edit  d done  f focus  u undo  : cmd  ? help  q quit
+  ctrl-d done  ctrl-f find  ctrl-r rescue  ctrl-n next  ctrl-/ keys  ctrl-q quit
 ```
 
-At 120×40, real output of `helm --demo --preview 120x40` — agenda left, receipt
-right, week chart, `UP NEXT`:
+### 60×18
+
+The minimum. The note keeps 10 rows and the rail becomes a two-row strip:
 
 ```text
-  helm                                                                                   thu 03 dec · 09:41 · 7° clear
-  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  helm                                  thu 03 dec · 14:11
+  ────────────────────────────────────────────────────────
+  thu 03 dec                                  ctrl-t today
+    ## thu 03 dec
+  ▌ type a line — it sorts itself
+    - [ ] apply to one job today
+    - [ ] dentist today 14:00 #health
+    read the attention paper, take notes
+    - [ ] renew passport 2026-11-30
+    - [x] ship the parser fix
+    - [ ] gym every mon,wed 18:00
+    - [ ] standup fri 10:00
+    - [ ] passport photo 2026-12-13
 
-  ▌
-  ▌ NOW                                                                                                        f focus
-  ▌ Apply to one job
-  ▌ 20 min · daily nudge · not done today · Standup at 10:00
-  ▌
-
-  TODAY                                                              │ RECEIPT
-  ▌○        Apply to one job                           ↻ daily · 20m │
-   ○ 10:00  Standup                                              30m │ fri  ████████████░░░░░░                4   1h50
-   ○ 11:00  Read CSAPP chapter 3                                 45m │ sat  ███░░░░░░░░░░░░░░░                1    25m
-   ○ 14:00  Dentist  #health                                     60m │ sun  ░░░░░░░░░░░░░░░░░░                ·      —
-   ○ 16:00  Ship helm v0.3                                       90m │ mon  ██████████░░░░░░░░                3   1h30
-                                                                     │ tue  ██████░░░░░░░░░░░░                2    50m
-  TOMORROW                                                           │ wed  ██████████████████                6   2h40
-   ○ 10:00  Coffee with Nika                    Tomorrow 10:00 · 60m │ thu  ███████████░░░░░░░                3   1h40
-   ○ 15:00  Draft the README                    Tomorrow 15:00 · 45m │
-                                                                     │ THIS WEEK
-  THIS WEEK                                                          │ 19 moves  ·  8h55
-   ○ 09:00  Review the parser tests                  Sun 09:00 · 30m │ best wed  ·  2h40
-                                                                     │
-  LATER                                                              │ MINUTES
-   ○        Renew passport                                    12 Dec │                     ██
-   ○        Book a dentist follow-up                          17 Dec │                     ██
-                                                                     │ ██                  ██
-  SOMEDAY                                                            │ ██          ██      ██  ██
-   ◌        Inbox zero                                          wait │ ██          ██      ██  ██
-   ◌        Read Deep Learning ch. 5                         someday │ ██          ██  ██  ██  ██
-   ◌        Learn vim macros                                 someday │ ██  ██      ██  ██  ██  ██
-                                                                     │ fri sat sun mon tue wed thu
-  OPEN                                                               │
-  10:30 → 14:00                                                 3h30 │ UP NEXT
-  15:00 → 22:00                                                   7h │ 10:00  Standup                           in 19m
-                                                                     │ 14:00  Dentist                          in 4h19
-
-
-  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  a add  ⏎ edit  d done  f focus  u undo  : cmd  ? help  q quit
+  NEXT  ! 3d        renew passport
+        14:00       dentist
+  ctrl-d done  ctrl-f find  ctrl-r rescue
+  ctrl-n next  ctrl-/ keys  ctrl-q quit
 ```
 
-Both are generated from the same `View` and renderer the app paints, not
-mockups. At 60×18 the screen still has the header, the hero, a shorter agenda,
-the receipt line and a shorter footer; below 60×18 it prints a resize notice
-instead.
+Below 60×18 the app shows a resize notice instead of a broken layout.
+
+### 120×40
+
+At 108 columns and up the rail becomes a 36-column right margin with labelled
+sections — `OVERDUE`, `TODAY`, `NEXT`, `LATER`, `STALE` — and the note gets 35
+rows. `helm --demo --preview 120x40` prints the full frame; the layout is the
+same one the app paints.
 
 ## Keys
 
+Printable keys always type. Actions are `ctrl`/`alt` chords, so there is no
+insert mode and no normal mode.
+
 | Key | What it does |
 |---|---|
-| `a` | New item — an inline editor at the top of the agenda |
-| `⏎` | Edit the selected item; the preview line shows the parse |
-| `d` | Finish it; logs one move at its estimate (0 if it has none) |
-| `f` | Start the focus timer; again to pause, again to resume |
-| `space` | Pause / resume the timer |
-| `u` | Undo the last change in this session |
-| `↑ ↓ j k` | Select |
-| `g G` | Top / bottom |
-| `:` | Command palette |
-| `?` | Help: keys, parse examples, receipt |
-| `r` | Rebuild from the database |
-| `q` | Quit |
-| `esc` | Cancel the editor, palette or timer |
+| `enter` | newline; on today's capture line, commit and open a fresh line above |
+| `↑ ↓ ← →` | one line; `alt-↑ ↓` moves six |
+| `pgup` `pgdn` | one viewport |
+| `home` `end` / `ctrl-home` `ctrl-end` | line / note start and end |
+| `shift-arrow` / `ctrl-a` | extend selection / select the line |
+| `tab` | two spaces, never focus |
+| `ctrl-d` | done / undone; on a plain line, promote it to `- [ ]` first |
+| `ctrl-r` | rescue: move a stale or future line to today and add `today` |
+| `ctrl-shift-r` / `alt-r` | archive / unarchive under `## archive` |
+| `ctrl-f` | find; `enter` next, `shift-enter` previous, `esc` close and select |
+| `ctrl-t` `ctrl-n` | today's capture line / next rail row |
+| `ctrl-z` `ctrl-shift-z` / `alt-z` | undo / redo |
+| `ctrl-s` `ctrl-q` | save now / quit |
+| `ctrl-l` | reload when the file changed on disk and the buffer is clean |
+| `ctrl-/` / `F1` | the keys card; any key closes it |
+| `esc` | close the transient, clear the selection |
 
-While editing, only `enter` (save), `esc` (cancel) and text keys work. While the
-palette is open, only typing, arrows, `enter` and `esc` work.
+## The note
 
-## Type like you talk
+Plain text, UTF-8. Day markers are `## thu 03 dec`. A task is a box; anything
+with a date or time is a reminder; everything else is prose. `ctrl-d` is the
+only promotion path.
 
-| You type | helm lifts out |
-|---|---|
-| `dentist tomorrow 14:00` | tomorrow 14:00 |
-| `standup today 9am` | today 09:00 |
-| `read csapp mon` | next Monday, all day |
-| `renew passport 12 dec` | 12 December, all day |
-| `taxes 2027-03-01` | 1 March 2027 |
-| `gym every mon,wed 18:00` | repeats Monday and Wednesday |
-| `water plants weekly` | repeats weekly |
-| `write the spec 45m` | 45-minute estimate |
-| `deep work 1h30` | 90-minute estimate |
-| `dentist tomorrow 14:00 #health` | tagged `health` |
+```markdown
+## thu 03 dec
 
-No syntax to learn: a bare number is only a time when a date word is present,
-so `Lesson 3.3` stays a title. Repeating items never vanish — finishing one
-advances its due date.
+- [ ] apply to one job
+- [ ] dentist tomorrow 14:00 #health
+read the attention paper, take notes
+- [ ] renew passport 12 dec
+- [x] ship the parser fix
+- [ ] gym every mon,wed 18:00
+- [ ] taxes 2027-03-01
 
-## How the focus is chosen
+## wed 02 dec
+- [x] draft the v0.4 brief
+```
 
-Integer scores, no model, no randomness:
+Dates: `today`, `tomorrow`, a weekday (the next one, never today), `12 dec`,
+`2026-12-05`. Times: `14:00`, `9am`, `6pm`. Repeats: `daily`, `weekly`,
+`monthly`, `every mon,wed`. Tags: `#word`. Estimates: `45m`, `1h30` (kept as
+text; the rail ignores them). A bare hour is a time only when a date word is
+present, so `Lesson 3.3` stays a title.
 
-| Candidate | Score |
-|---|---:|
-| overdue, soonest first | 90 |
-| prep for an exam/interview/quiz 0–2 days out | 80 |
-| daily apply nudge, due today | 60 |
-| item due today, time not past | 55 |
-| `NEXT` | 50 |
-| next TinyGPT lesson | 40 |
-| open backlog (no due date) | 30 |
-
-A future item is not a candidate until its day arrives, unless it is marked
-`NEXT`. That is how a finished daily nudge steps aside: its due date advances to
-tomorrow and it leaves the focus list. Highest wins; ties break by key
-ascending. The hero prints the winning reason (`2d overdue`, `daily nudge · not
-done today`, `due 14:00`, `next in line`, `next lesson`, `open`), so the
-decision is always explainable.
-
-## Receipt
-
-Every finished item and every timed block is one move with a title and minutes.
-The last seven days show as a sparkline on the 80×24 screen and as a seven-day
-bar chart plus totals at 120×40. `helm receipt` prints the same numbers without
-a terminal. Nothing is a streak; a day with nothing is a `·`.
-
-## Where the data lives
-
-| What | Where |
-|---|---|
-| Config | `~/.config/helm/config.toml` (paths, coordinates, day start/end, refresh) |
-| Agenda + receipt | `~/.local/share/helm/helm.db` (SQLite, WAL) — `items` and `moves` |
-| Weather | the same database, cached for 30 minutes |
-| Notes | `inbox/YYYY-MM-DD-HHMMSS.md` via `helm note` or the palette |
-| Tasks | `tasks.md` is imported into the agenda once; after that the database is the source of truth |
-| Learning | `PROGRESS.md` is still read for the next lesson and ticked when you finish a lesson focus |
-
-All paths are configurable. Relative paths resolve from the current working
-directory; `helm init` writes absolute ones. `helm --demo` uses an in-memory
-database and never touches the real files.
+Completing a repeating line keeps it open and appends `@done 2026-12-03`; the
+next occurrence is computed from that stamp, so the line honestly returns
+instead of silently reappearing. Done lines stay in the note, struck through and
+dim, and leave the rail.
 
 ## CLI
 
-The same product without the screen. Every write goes through the same `Agenda`
-the TUI uses.
-
 ```bash
-helm add "dentist tomorrow 14:00 #health 45m"   # added 3f9a1c2b: dentist · Tomorrow 14:00 · 45m
-helm list                                       # id  box  due  title  #tags  minutes
-helm list --all                                 # include finished
-helm done dentist                               # id prefix, exact title, or unique substring
-helm done 3f9a -m 55                            # override the logged minutes
-helm edit dentist "tooth doctor 30m"            # keep what you did not retype
-helm rm dentist
-helm log 25 "wrote the parser"                  # time without an item
-helm receipt                                    # last 7 days, totals, best day
-helm now                                        # NOW  <one move> · 45m · due 14:00 · Standup at 10:00
-helm focus --for 30                             # FOCUS  <one move> · 30 min · <reason>
-helm doctor                                     # config, database, source health
-helm weather                                    # the only network call
-helm init                                       # write a config with absolute paths
-helm --demo --preview 80x24                     # a fixed frame, no terminal
-helm --dump-view                                # the whole View as JSON
+helm                                              # open the note
+helm add "dentist fri 14:00 #health"              # the same line the app writes
+helm --demo --preview 60x18                       # a real frame, no TTY
+helm --demo --preview 80x24
+helm --demo --preview 120x40
+helm --dump-note                                  # the note model as JSON
 ```
 
-`helm cal add "Dentist" --at "14:00" --for 60`, `helm cal list`, `helm cal rm`,
-`helm task add` and `helm task list` are aliases onto the agenda. `helm` with no
-arguments outside a terminal prints the `now` line plus a hint instead of
-launching the TUI.
+`--dump-note` prints `path` plus every line's raw text and parsed fields, and is
+`json.loads`-able. There is no other command: no `list`, no `done`, no `--view`,
+no database. `helm` without a TTY prints the note path and a hint.
 
 ## Design notes
 
-- Near-black background (`#0B0C0E`), one warm accent (`#E5B567`), five grays,
-  nothing else. `danger` and `success` exist for errors and completions.
-- No boxes inside boxes. Thin `─` rules, one `▌` bar for the selected move, one
-  `│` divider at wide sizes.
-- Metadata is muted; content is bright; rules are faint. Uppercase only for
-  section labels.
-- Every empty state is written: `— nothing queued`, `nothing logged yet — f
-  starts a timer`, `weather —`, `no commitments left · the day is yours`.
-- No animations and no spinners. Data swaps in place.
-- `NO_COLOR=1` or `helm --no-color` uses the mono palette; the layout is
-  identical.
-- UTF-8 glyphs are assumed (`─ ▌ ⏎ ○ ◐ ◌ ✓ ▓ ░ ▁▂▃▄▅▆▇█`). There is no ASCII
-  fallback yet.
+- Near-black paper (`#0B0C0E`), one warm accent (`#E5B567`), five grays.
+- No boxes inside boxes. Thin `─` rules, one `▌` cursor bar, one `│` divider at
+  wide sizes. Uppercase only for rail section labels.
+- Metadata is dim, content is body, rules are faint. Done lines are struck
+  through, never green.
+- Every empty state is written: `type a line — it sorts itself`,
+  `nothing dated · the note is the list`, `no match · esc`,
+  `note unavailable · <path> · ctrl-l retry`.
+- No animation, no spinners, no network. Widths are measured in terminal cells,
+  so CJK and emoji never shift a column.
 
 ## Development
 
@@ -252,22 +184,23 @@ launching the TUI.
 python3 -m venv .venv
 .venv/bin/pip install -e . pytest ruff
 PYTHONPATH=src .venv/bin/python -m pytest -q
-PYTHONPATH=src .venv/bin/helm --demo --preview 80x24
 .venv/bin/ruff check src tests scripts
+PYTHONPATH=src .venv/bin/python -m helm --demo --preview 80x24
+PYTHONPATH=src .venv/bin/python scripts/tty_check.py 60x18 80x24 120x40
+PYTHONPATH=src .venv/bin/python scripts/bench_note.py --lines 50000
 ```
 
-`editor/model.py` holds the frozen dataclasses; `editor/parse.py` is the
-plain-language parser; `editor/focus.py` scores the move, builds the receipt and
-runs the timer; `editor/service.py` is the only writer (`Agenda`); `ui.py` is
-pure `View + size -> Rich Text`; `app.py` owns time, keys and the terminal;
-`__main__.py` is the CLI. `docs/SPEC.md` is the authoritative behaviour spec.
+`note.py` owns the file and the grammar adapter; `notebuf.py` is the modeless
+buffer; `noterail.py` is the pure projection; `noteui.py` is the exact renderer;
+`noteapp.py` is the Textual shell; `__main__.py` is the CLI; `config.py` resolves
+the note path; `theme.py` holds the colours. `docs/SPEC.md` is the behaviour spec,
+`docs/DESIGN-BRIEF.md` is authoritative where they differ.
 
-## Limits
+Measured at 50,000 lines: open ~25 ms, frame compose 0.68 ms p95, RSS ~40 MB.
+`tests/test_gate.py` runs the fast gate; the 50k bench is run by hand.
 
-- No recurrence beyond daily/weekly/monthly/weekday lists, no invites,
-  attendees, time zones, or month/week views.
-- No accounts, sync, telemetry, plugins, or AI.
-- No mouse support.
-- Weather is current temperature and condition only.
-- `helm --dump-state` is the legacy v0 JSON kept for older scripts; new
-  integrations should use `--dump-view`.
+## What it refuses
+
+No clock, no score, no counter, no forecast, no command mode, no dashboard, no
+counts, no streak, no tags UI, no projects, no second capture surface, no
+network, no accounts, no sync, no telemetry, no plugin, no AI.

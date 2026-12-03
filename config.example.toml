@@ -1,16 +1,7 @@
-[weather]
-latitude = 41.7151
-longitude = 44.8271
-label = "Tbilisi"
-
-[day]
-start = "09:00"
-end = "23:00"
+# helm v0.4 — one note, one path.
+#
+# Copy to ~/.config/helm/config.toml and edit the note path. HELM_NOTE wins over
+# this file, and a missing file simply means ~/helm.md.
 
 [paths]
-tasks = "tasks.md"
-progress = "PROGRESS.md"
-inbox = "inbox"
-
-[refresh]
-seconds = 300
+note = "~/helm.md"

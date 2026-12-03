@@ -1,432 +1,380 @@
-# helm — Spec (v0.3)
+# helm — Spec (v0.4)
 
-## What it is
+**Status:** shipped. This document describes v0.4 only. The v0.3 agenda, NOW
+hero, focus timer, receipt, weather and command palette are gone; anything in
+older commits that describes them is history, not behaviour.
 
-helm is the terminal tab you open before Twitter. It is an editable agenda that
-picks **one move** for right now, starts a timer for it, logs what you finish,
-and shows a seven-day receipt. One screen, no tabs, no navigation.
+helm is a terminal note that sorts itself. One plain-text file, `~/helm.md`, is
+the whole product. It opens with the cursor already in it, under today's date
+marker. Beside it (at wide sizes) or under it (at small sizes) is a **rail**: a
+read-only projection of the same lines, ordered by date and age. Nothing else.
+No timer, no dashboard, no modes, no second store.
 
-It is not a calendar app, a job tracker, a note editor, a habit tracker, or a
-metrics dashboard. It is the ten-second decision surface on top of your day.
+The design brief (`docs/DESIGN-BRIEF.md`) is authoritative where this file is
+silent.
 
-v0.3 is editor-first: the agenda is yours to type into, in plain language.
-`helm add "dentist tomorrow 14:00 #health 45m"` is the whole data entry story.
+---
+
+## The model
+
+One file. A line is one of five things, derived from what is written:
+
+| Kind | Written as | In the rail? | Completable? |
+|---|---|---|---|
+| **Task** | `- [ ] text` | yes, while open | yes, `ctrl-d` |
+| **Done task** | `- [x] text` | no | yes, `ctrl-d` reopens |
+| **Reminder** | any line with a date or time | yes, on its day | no; rescue or re-date |
+| **Prose** | everything else | no | promoted by `ctrl-d` |
+| **Day marker** | `## thu 03 dec` | no | no |
+
+A plain bullet (`- text`) is prose that looks like a task. It is not silently
+promoted: `ctrl-d` turns it into `- [ ] text` first, and a second press
+completes it. That promotion is the only path from prose to task, and it is
+undoable.
+
+### The note
+
+```text
+## thu 03 dec
+
+- [ ] apply to one job
+- [ ] dentist tomorrow 14:00 #health
+read the attention paper, take notes
+- [ ] renew passport 12 dec
+- [x] ship the parser fix
+
+## wed 02 dec
+- [ ] gym every mon,wed 18:00
+```
+
+- **Newest day at the top; newest line at the top of its day.** Append is a
+  cursor at the top, not a command. On open the cursor sits on a fresh line
+  under today's marker; the `type a line — it sorts itself` row is a ghost
+  placeholder, never file content.
+- `enter` on that fresh top line commits it and opens a new one above, so the
+  newest line is always first. `enter` anywhere else is an ordinary newline.
+  `ctrl-t` returns to today's capture line from anywhere.
+- Day markers are inserted automatically on the first write of a new day. They
+  are ordinary text: editable, deletable, greppable, and they give every line an
+  age without a timestamp on every line.
+- Done lines stay in place: `[x]`, dim, struck through. They leave the rail,
+  never the note. There is no auto-archive.
+- **Archive** is `## archive` at the bottom of the same file. `ctrl-shift-r`
+  (alias `alt-r`) moves the current line there; pressing it on an archived line
+  brings it back to today; `ctrl-z` restores either move.
+- **Recurrence** is a phrase: `every mon,wed`, `daily`, `weekly`, `monthly`.
+  Completing a repeating line keeps `[ ]` and appends `@done 2026-12-03`; the
+  next occurrence is computed from that stamp. It is the only metadata token in
+  the grammar, and it exists because a checked box that silently returns is a
+  lie. A non-repeating task simply becomes `[x]`.
+
+### The grammar
+
+```text
+line     := task | reminder | prose | day-marker | blank
+task     := "- [ ] " text | "- [x] " text
+day      := "## " weekday " " day " " month
+date     := today | tomorrow | mon..sun | 14:00 | 9am | 12 dec | 2026-12-05
+repeat   := every <day[,day]> | daily | weekly | monthly
+tag      := #word
+estimate := 45m | 1h | 1h30 | ~2h        (text only; the rail ignores it)
+done     := "@done " YYYY-MM-DD          (written by helm, not typed)
+```
+
+Whatever the parser cannot match stays in the title. No properties, no
+priorities, no nesting, no links, no query language. A bare hour is a time only
+when a date word is present, so `Lesson 3.3` never becomes 03:00.
+
+### The rail
+
+A pure function of the note and the clock, never written to. The edited line is
+re-parsed immediately; the whole rail is rebuilt on open, on save, and after the
+note has been idle for 250 ms — not on every keystroke.
+
+Order: **overdue** (oldest first) → **today** (timed before all-day) → **next**
+(dated items in the next 14 days, soonest first) → **later** → **stale**
+(undated open lines under a marker older than 7 days, oldest first).
+
+- Overdue is a muted `!` and an age, never a red badge.
+- Rows are pointers to lines, not copies. `ctrl-n` walks them and puts the cursor
+  on the line. The rail never takes focus and is never editable in place.
+- No counts, no badges, no scores, no "23 more". A section with nothing is
+  absent.
+- Checked non-repeating tasks never appear. A repeating line whose `@done` is
+  today or later appears at its next occurrence, never as done. Archive lines
+  never appear.
 
 ---
 
 ## The screen
 
-Real output of `helm --demo --preview 80x24` (each line is padded to 80 cells;
-the trailing padding is trimmed here):
+Three sizes, one frame. The note owns the width; the rail is a right margin at
+≥108 terminal columns and a two-to-three-row `NEXT` strip below that. Everything
+below is real output of `helm --demo --preview WxH` with the padding trimmed.
+
+### 60×18
 
 ```text
-  helm                                           thu 03 dec · 09:41 · 7° clear
+  helm                                  thu 03 dec · 14:11
+  ────────────────────────────────────────────────────────
+  thu 03 dec                                  ctrl-t today
+    ## thu 03 dec
+  ▌ type a line — it sorts itself
+    - [ ] apply to one job today
+    - [ ] dentist today 14:00 #health
+    read the attention paper, take notes
+    - [ ] renew passport 2026-11-30
+    - [x] ship the parser fix
+    - [ ] gym every mon,wed 18:00
+    - [ ] standup fri 10:00
+    - [ ] passport photo 2026-12-13
+
+  NEXT  ! 3d        renew passport
+        14:00       dentist
+  ctrl-d done  ctrl-f find  ctrl-r rescue
+  ctrl-n next  ctrl-/ keys  ctrl-q quit
+```
+
+The note gets 10 rows, the rail collapses to a two-row `NEXT` strip, and the
+footer wraps onto two lines. The sticky marker and `ctrl-t today` replace a
+scrolled-away section label.
+
+### 80×24
+
+```text
+  helm                                                      thu 03 dec · 14:11
   ────────────────────────────────────────────────────────────────────────────
+  thu 03 dec                                                      ctrl-t today
+    ## thu 03 dec
+  ▌ type a line — it sorts itself
+    - [ ] apply to one job today
+    - [ ] dentist today 14:00 #health
+    read the attention paper, take notes
+    - [ ] renew passport 2026-11-30
+    - [x] ship the parser fix
+    - [ ] gym every mon,wed 18:00
+    - [ ] standup fri 10:00
+    - [ ] passport photo 2026-12-13
+    - [ ] taxes 2027-01-12
 
-  ▌ NOW                                                                f focus
-  ▌ Apply to one job
-  ▌ 20 min · daily nudge · not done today · Standup at 10:00
+    ## tue 24 nov
+    - [ ] read CSAPP ch 3 · 9d
+    - [ ] clean the desk · 9d
 
-  TODAY
-  ▌○        Apply to one job                                     ↻ daily · 20m
-   ○ 10:00  Standup                                                        30m
-   ○ 11:00  Read CSAPP chapter 3                                           45m
-   ○ 14:00  Dentist  #health                                               60m
-   ○ 16:00  Ship helm v0.3                                                 90m
-
-  TOMORROW
-   ○ 10:00  Coffee with Nika                              Tomorrow 10:00 · 60m
-   ○ 15:00  Draft the README                              Tomorrow 15:00 · 45m
-
-  THIS WEEK
-   ○ 09:00  Review the parser tests                            Sun 09:00 · 30m
-
+  NEXT  ! 3d        renew passport
+        14:00       dentist
+        ·           apply to one job
   ────────────────────────────────────────────────────────────────────────────
-  last 7 days  ▆▂·▅▃█▅  19 moves · 8h55                         today 3 · 1h40
-  a add  ⏎ edit  d done  f focus  u undo  : cmd  ? help  q quit
+  ctrl-d done  ctrl-f find  ctrl-r rescue  ctrl-n next  ctrl-/ keys  ctrl-q quit
 ```
 
-### Sections
+This is the reference size: one screen, one column, the note obviously first.
+The note gets 15 lines and the strip grows to three rows.
 
-**Header.** `helm` bold left. Right: the clock in muted
-(`thu 03 dec · 09:41`, lowercase), then ` · ` and the weather — the temperature
-in accent, the condition muted. `weather —` when the cache is empty. A
-full-width faint `─` rule underneath.
-
-**NOW (the hero).** A sticky block with an accent `▌` in column one and the
-panel background. The label `NOW` in accent bold, right-aligned `f focus` (or
-`f pause` / `f resume` while a timer exists). Then the focus title, bold. Then
-one meta line: `20 min` in accent, the reason in muted, and the day context:
-`Standup at 10:00`, `Standup until 10:30`, or `no commitments left · the day is
-yours`. At 34+ rows the hero gains a blank line at the top and bottom.
-
-If nothing is queued: `Nothing queued`, then `a add something · : commands`.
-
-If a timer exists, the hero becomes `FOCUS` and shows the timer's title,
-`mm:ss` right-aligned, a `▓▓▓░░` progress bar, and `in focus` / `paused` with
-`· 25m block`. At zero it logs the block and the hero returns to `NOW`.
-
-**Agenda.** One row per item, grouped by due date and labelled in uppercase
-muted: `OVERDUE`, `TODAY`, `TOMORROW`, `THIS WEEK`, `LATER`, `SOMEDAY`.
+### 120×40
 
 ```text
-  ▌○        Apply to one job                          ↻ daily · 20m
-   ○ 14:00  Dentist  #health                                60m
+  helm                                                                                              thu 03 dec · 14:11
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  thu 03 dec                                                                                              ctrl-t today
+    ## thu 03 dec                                                                │  OVERDUE
+  ▌ type a line — it sorts itself                                                │  ! 3d        renew passport
+    - [ ] apply to one job today                                                 │
+    - [ ] dentist today 14:00 #health                                            │  TODAY
+    read the attention paper, take notes                                         │  14:00       dentist
+    - [ ] renew passport 2026-11-30                                              │  ·           apply to one job
+    - [x] ship the parser fix                                                    │
+    - [ ] gym every mon,wed 18:00                                                │  NEXT
+    - [ ] standup fri 10:00                                                      │  fri 10:00   standup
+    - [ ] passport photo 2026-12-13                                              │  mon 18:00   gym
+    - [ ] taxes 2027-01-12                                                       │  13 dec      passport photo
+                                                                                 │
+    ## tue 24 nov                                                                │  LATER
+    - [ ] read CSAPP ch 3 · 9d                                                   │  jan         taxes
+    - [ ] clean the desk · 9d                                                    │
+    - [x] reply to the recruiter                                                 │  STALE
+                                                                                 │  · 9d        read CSAPP ch 3
+    ## archive                                                                   │  · 9d        clean the desk
+    - [ ] an old thing, archived                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+                                                                                 │
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ctrl-d done  ctrl-f find  ctrl-r rescue  ctrl-t today  ctrl-n next  ctrl-z undo  ctrl-/ keys  ctrl-q quit
 ```
 
-- Column 1: `▌` accent on the selected row, a space otherwise.
-- Column 2: a state box — `○` todo, `◐` next, `◌` waiting/someday, `✓` done,
-  `!` overdue.
-- `HH:MM` accent for today, muted for other days, blanks for all-day items.
-- Title in the body colour; bold when selected; struck through when done; tags
-  appended as `#tag` in faint.
-- Right side: `↻ daily · 20m`, `Tomorrow 10:00 · 60m`, `12 Dec`, `3d over`, or
-  `someday`.
+The rail becomes a 36-column right margin with labelled sections and the note
+gets 35 lines. The divider is one faint `│`, not a border. Rows are dim
+metadata, titles are body; the accent appears only on the cursor bar and times.
 
-**Receipt line.** `last 7 days`, a seven-cell sparkline of minutes
-(`▁▂▃▄▅▆▇█`, `·` for a day with nothing), `19 moves · 8h55`, and on the right
-`today 3 · 1h40`. Empty: `last 7 days  ·  nothing logged yet — f starts a timer`.
+### Anatomy
 
-**Footer.** Keys in accent bold with muted labels:
-`a add  ⏎ edit  d done  f focus  u undo  : cmd  ? help  q quit`.
-Below 58 content columns the list shortens to
-`a add  ⏎ edit  d done  f focus  : cmd  ? help`. The right side is empty or a
-flash. At 30+ terminal rows a faint rule separates the footer from the body.
+- **Header.** `helm` bold left; `thu 03 dec · 09:41` muted right. One faint rule.
+- **Sticky marker.** The day of the section at the top of the viewport, plus
+  `ctrl-t today` on the right. It never scrolls.
+- **Note.** One column with a one-cell cursor gutter (`▌` accent on the current
+  line). Checkbox brackets are faint, titles body, dates muted, tags faint, done
+  lines struck and dim. No line numbers, no fold markers.
+- **Rail.** `OVERDUE` / `TODAY` / `NEXT` / `LATER` / `STALE` labels in uppercase
+  muted; rows are `when  title` with the time in accent. Below 108 columns it is
+  a `NEXT` strip instead of a panel.
+- **Footer.** Keys in accent bold, labels muted: six keys at 60 and 80, eight at
+  120.
 
-### Wide layout
+Every empty state is written:
 
-At content width ≥ 92 and height ≥ 30 (terminal 96+ columns, 30+ rows) the
-body splits: agenda on the left (~56%), a faint `│` divider, and a receipt
-panel on the right. The panel is, in order: `RECEIPT`, seven day rows
-(`fri  ███████···  4  1h50`), a blank, `THIS WEEK` with `19 moves · 8h55` and
-`best wed · 2h40`, a blank, a seven-column minutes chart with day labels, a
-blank, and `UP NEXT` with the next event and `10:00 · in 19m`.
-
-Below that width the same content stacks: hero, agenda, receipt line. At 34+
-rows, if there is room under the agenda, a compact `OPEN` block lists today's
-free windows (`10:30 → 14:00   3h30`).
-
-### Editing
-
-The selected row becomes an inline editor:
-
-```text
-  ▌ dentist tomorrow 14:00▏                      ⏎ save  esc cancel
-  → Tomorrow 14:00  #health  45m
-```
-
-The preview line shows exactly what the parser lifted out. With no date or tag
-it reads `→ no date or tag · save keeps what it had`.
-
-### Palette and help
-
-`:` opens a bottom band: a warm rule, `: query▏`, and up to six matching
-commands with `▸` on the selected one. No box.
-
-`?` replaces the body with keys, `TYPE LIKE YOU TALK` examples and their parse,
-and a note that every timed block lands in the receipt.
-
-### Too small
-
-Below 60×18 the layout is abandoned:
-
-```text
-  helm
-  needs 60×18 · this is 50×16
-  resize the window or press q
-```
+| State | What the screen says |
+|---|---|
+| no note yet | cursor on line 1, ghost `type a line — it sorts itself`; rail `nothing dated · the note is the list` |
+| prose only | rail `nothing dated · ctrl-d turns a line into a task` |
+| nothing left today | rail `nothing waiting · the note is the record` |
+| no search hits | `no match · esc` |
+| file unreadable | one danger line: `note unavailable · <path> · ctrl-l retry` |
+| below 60×18 | the resize notice, padded to the real size |
 
 ---
 
 ## Keys
 
-| Key | Behaviour |
+Printable keys type. Actions are `ctrl`/`alt` chords; there is no insert,
+normal, or command mode, and no `:` prompt.
+
+| Key | Action |
 |---|---|
-| `a` | New item: an empty inline editor at the top of the agenda |
-| `⏎` | Edit the selected item |
-| `d` | Finish the selected item; it logs one move at its estimate |
-| `f` | Start the focus timer; press again to pause, again to resume |
-| `space` | Pause and resume the timer |
-| `u` | Undo the last change (in this session) |
-| `↑` `↓` `j` `k` | Move the selection |
-| `g` `G` | Jump to the top / bottom |
-| `:` | Command palette |
-| `?` | Help |
-| `r` | Rebuild the view from the store |
-| `q` | Quit |
-| `esc` | Cancel the editor, the palette, or the timer |
+| printable | insert at the caret; replaces the selection |
+| `enter` | newline; on today's capture line, commit and open a fresh line above |
+| `backspace` `delete` | delete before / after the caret, or the selection |
+| `tab` | two spaces (never moves focus) |
+| `↑ ↓ ← →` / `alt-↑ ↓` | one line / six lines |
+| `pgup` `pgdn` | one viewport |
+| `home` `end` / `ctrl-home` `ctrl-end` | line / note start and end |
+| `shift-arrow` / `ctrl-a` | extend selection / select the line |
+| `ctrl-d` | complete / uncomplete; on a plain line, promote to `- [ ]` first |
+| `ctrl-r` | rescue: move a stale line to today and add `today`; re-date a future line to today |
+| `ctrl-shift-r` / `alt-r` | archive / unarchive under `## archive` |
+| `ctrl-f` | find; `enter` next, `shift-enter` previous, `esc` close and select the hit |
+| `ctrl-t` `ctrl-n` | jump to today's capture line / next rail row |
+| `ctrl-z` `ctrl-shift-z` / `alt-z` | undo / redo |
+| `ctrl-s` `ctrl-q` | save now (autosave is on) / quit |
+| `ctrl-l` | reload the file when it changed on disk and the buffer is clean |
+| `ctrl-/` / `F1` | one static keys card; any key closes it |
+| `esc` | close the transient, clear the selection |
 
-While the inline editor is open, every global key except `enter` (save), `esc`
-(cancel) and the text-editing keys is suspended. While the palette is open,
-only typing, `↑`/`↓`, `enter` and `esc` are handled.
+`ctrl-d` is the only overloaded key, and the footer calls it `done`. Shifted
+`ctrl` chords are only encoded by Kitty/Ghostty/WezTerm-class terminals;
+`alt-r`, `alt-z` and `F1` are the fallbacks. Nothing in the core loop depends on
+a shifted chord.
 
----
+### Search
 
-## Typing like you talk
+Incremental, case-insensitive, literal, in memory. Queries shorter than 3
+characters do nothing. Debounce 120 ms. No regex, no filters, no syntax. The
+band sits under the header: `find dentist█  1/1`. Non-matching lines dim in
+place; the rail narrows with the search. `esc` closes the band and lands the
+cursor on the current hit with its text selected; zero hits returns the cursor
+to where search opened.
 
-One parser turns a line into an item. Nothing is required; whatever it cannot
-find stays in the title.
-
-| You type | helm lifts out |
-|---|---|
-| `dentist tomorrow 14:00` | title `dentist`, tomorrow 14:00 |
-| `standup today 9am` | title `standup`, today 09:00 |
-| `read csapp mon` | title `read csapp`, next Monday (all day) |
-| `renew passport 12 dec` | title `renew passport`, 12 December (all day) |
-| `taxes 2027-03-01` | title `taxes`, 1 March 2027 |
-| `gym every mon,wed 18:00` | title `gym`, repeats Mon and Wed at 18:00 |
-| `water plants weekly` | title `water plants`, repeats weekly |
-| `write the spec 45m` | title `write the spec`, 45-minute estimate |
-| `deep work 1h30` | title `deep work`, 90-minute estimate |
-| `clean the desk ~2h` | title `clean the desk`, 120-minute estimate |
-| `dentist tomorrow 14:00 #health` | the same item, tagged `health` |
-
-Rules, in words:
-
-- Date words: `today`, `tomorrow`, weekday names (the next one, never today),
-  `12 dec` / `dec 12`, `YYYY-MM-DD`. No other formats.
-- Times: `14:00`, `9am`, `6pm`, or a bare hour (0–23) **only when a date word
-  is also present**, so `Lesson 3.3` never becomes 03:00.
-- Repeats: `daily`, `weekly`, `monthly`, `every mon,wed` (any weekday list).
-  A repeating item never disappears when finished; its due date advances
-  (`next_due`) and it returns to `TODO`.
-- Estimates: `45m`, `45min`, `1h`, `1h30`, optional `~` or `about`.
-- Tags: `#word` or `#with-dashes`, anywhere, de-duplicated.
-- Whatever remains, whitespace-collapsed, is the title.
-
-Editing merges instead of replacing: a title edit keeps the schedule, tags and
-estimate you did not retype.
-
----
-
-## How the focus is chosen
-
-Deterministic integer scores, computed by `editor/focus.py` from the items and
-the next unlearned lesson. No model, no randomness.
-
-| Candidate | Score | Reason |
-|---|---:|---|
-| overdue item, soonest first | **90** | `2d overdue`, `overdue · 09:00` |
-| prep for an event 0–2 days out whose title contains quiz/exam/interview/test/midterm/final | **80** | `prepare for Interview · tomorrow` |
-| daily apply nudge, due today | **60** | `daily nudge · not done today` |
-| item due today, time not past | **55** | `due 14:00` |
-| item in `NEXT` state | **50** | `next in line` |
-| next unchecked TinyGPT lesson | **40** | `next lesson` |
-| open backlog (no due date) | **30** | `open` |
-
-- A future item is not a candidate until its day arrives, unless it is marked
-  `NEXT`. That is how a finished daily nudge steps aside: its due date advances
-  to tomorrow and it leaves the focus list.
-- The list is sorted by score descending, then by key ascending
-  (`item:<id>`, `prep:<id>`, `lesson:<id>`). An overdue item always wins; the
-  lesson at 40 beats open backlog at 30 and loses to `NEXT` at 50.
-- Candidates are de-duplicated by key, so an overdue item is not listed twice.
-- `Focus.minutes` is the item's estimate, or 20 for a task, 25 for a prep or a
-  lesson. `helm focus --for N` overrides the displayed block only.
-- The focus is the first candidate. The hero never guesses: every line of the
-  meta row comes from the `Focus` object plus the next event on the agenda.
-
----
-
-## Timer
-
-`f` starts a block for the focus, `focus.minutes` long (or `--for` on the CLI,
-which does not start anything — the CLI never owns a clock).
-
-`TimerState(title, total, remaining, kind, item_id, lesson_id, running, done)`
-counts **seconds**. The label is `mm:ss`. `tick_timer` subtracts one second;
-`pause_timer` / `resume_timer` flip `running`; `space` does both.
-
-- The bar fills as the block elapses: `▓` accent for done time, `░` faint for
-  remaining.
-- When the timer reaches zero it logs the full block, clears the hero, and
-  flashes `✓ 25m logged · u undo`. The receipt moves at the same moment.
-- `d` while a timer is running finishes the block early and logs
-  `max(1, round(elapsed))` minutes — a finish is never logged as zero.
-- `esc` cancels the timer without logging.
-- Finishing the focus logs the move through `Agenda`, so the receipt and the
-  agenda agree.
-
----
-
-## Receipt
-
-The last seven days, today last. Every finished item and every timed block is
-one `move` with a title and minutes.
-
-- `build_receipt(moves, now, days=7)` returns seven `ReceiptDay`s with `label`
-  (`thu`), `iso`, `moves`, `minutes` and an `active` property, plus totals,
-  today's numbers, and the best day (None when the week is empty).
-- The screen shows a sparkline (`▌`-free, minutes scaled to `▁▂▃▄▅▆▇█`, `·` for
-  zero), the move and minute totals, `today`, `best`, and at 120×40 a
-  seven-column bar chart.
-- No streaks, no guilt, no targets. A day with nothing is a `·`, not a failure.
-
----
-
-## Data model and storage
-
-Frozen dataclasses in `editor/model.py`:
-
-```python
-Item(id, title, state, kind, due, repeat, tags, minutes, all_day,
-     created_at, done_at)
-# state: TODO | NEXT | WAIT | SOMEDAY | DONE
-# kind:  task | event | apply | lesson
-
-Row(item_id, title, state, kind, due, all_day, repeat, tags, when, meta,
-    section, overdue, minutes)
-
-Focus(key, title, reason, kind, minutes, item_id, lesson_id, source_title, score)
-
-TimerState(title, total, remaining, kind, item_id, lesson_id, running, done)
-
-View(now, focus, focus_candidates, agenda, open_rows, next_row, tracker,
-     receipt, weather, weather_detail)
-# view.rows = agenda + open_rows
-
-Receipt(days, moves, minutes, today_moves, today_minutes, best)
-ReceiptDay(label, iso, moves, minutes)
-```
-
-SQLite, one file, WAL mode, at `~/.local/share/helm/helm.db` by default:
-
-| Table | Columns | Purpose |
-|---|---|---|
-| `items` | `id, title, state, kind, due, repeat, tags, minutes, all_day, created_at, done_at` | the agenda |
-| `moves` | `id, item_id, day, kind, title, minutes, at` | the receipt |
-| `events` | legacy agenda events | imported into `items` on first seed |
-| `cache` | `key, value, updated_at` | weather, `items_seeded` |
-| `completions`, `opens` | day-keyed rows | legacy v0 data, kept readable |
-
-- `Agenda` is the only writer. Every mutation (`add`, `update`, `complete`,
-  `delete`, `log`, `set_state`, `undo`) goes through it and pushes an undo
-  record. The undo stack lives in the process; the CLI is one-shot and does not
-  persist it.
-- First run seeds `items_seeded`: unfinished `tasks.md` lines become items, and
-  one `Apply to one job` item is created (`kind=apply`, daily, 20 minutes,
-  all day) unless something titled "apply" already exists.
-- Due dates are local-time ISO strings. `repeat` is `daily`, `weekly`,
-  `monthly` or a weekday list (`mon,wed`).
-- `helm --dump-view` prints the whole `View` as JSON (`dataclasses.asdict`,
-  datetimes as ISO strings). `helm --dump-state` keeps the legacy v0 `State`
-  for older scripts.
+At 50k lines a plain Python scan is 10–11 ms p95, inside the debounce, so there
+is no index to keep in sync. SQLite FTS5 remains the escape hatch past ~100k
+lines.
 
 ---
 
 ## CLI
 
-The TUI is the product. Every command below is the same product without a
-terminal; all writes go through `Agenda`.
+The screen is the product. The CLI exists for three honest jobs and nothing
+else.
 
 | Command | Effect |
 |---|---|
-| `helm` | Open the screen. Without a TTY, print the `now` line and a hint |
-| `helm add "dentist tomorrow 14:00 #health"` | Parse and add. Prints `added <id>: <title> · <when>` |
-| `helm list [--all]` | `id  box  due  title  #tags  minutes`, today first, done only with `--all` |
-| `helm done <id\|title> [-m N]` | Finish, log the estimate or `N` minutes, print `done … · Nm logged` |
-| `helm rm <id\|title>` | Delete |
-| `helm edit <id\|title> "new text"` | Retitle/reschedule, keeping what was not retyped |
-| `helm log <minutes> <title>` | Log time without an item |
-| `helm receipt` | Seven day rows with moves and minutes, totals, best day |
-| `helm now` / `helm --brief` | One line: `NOW  title · 20m · reason · Standup at 10:00` |
-| `helm focus [--for N]` | The one move and `press f in helm`, no screen |
-| `helm doctor` | Config path, database path and item count, health of tasks/learning/inbox/git/weather |
-| `helm weather` | Fetch and cache conditions (the only network call) |
-| `helm note "text"` | Write `inbox/YYYY-MM-DD-HHMMSS.md` |
-| `helm init [--force]` | Write `~/.config/helm/config.toml` with absolute paths |
-| `helm --demo` | Sample data, in-memory store, never touches real files |
-| `helm --preview WxH` | Render `View` at a fixed size and exit |
-| `helm --no-color` | Mono palette (`NO_COLOR=1` does the same) |
-| `helm --dump-view` | The editor `View` as JSON |
-| `helm --dump-state` | The legacy `State` as JSON |
+| `helm` | Open the note. Without a TTY, print the path and a hint instead |
+| `helm add "dentist fri 14:00"` | Write the same line the TUI writes, at today's capture line |
+| `helm --demo --preview 60x18\|80x24\|120x40` | Print a real frame and exit: exactly 18/24/40 plain lines, none wider than the width |
+| `helm --dump-note` | Print the note model as JSON: `path` plus every line's raw text and parsed fields |
+| `helm --version` | `helm 0.4.0` |
 
-Matching rules for `<id|title>`: an id prefix first, then an exact
-case-insensitive title, then a unique substring. No match exits 1 with
-`no match for '…' · try: helm list`; several matches exit 1 with the candidate
-ids and titles.
-
-`helm cal add "Dentist" --at "14:00" --for 60` creates an item with
-`kind=event` due today at 14:00 for 60 minutes; `--at` also accepts
-`"YYYY-MM-DD HH:MM"`. `helm cal list`, `helm cal rm`, `helm task add` and
-`helm task list` are aliases onto the same agenda. They do not touch
-`tasks.md` any more — the database is the agenda.
-
-`helm --demo --preview 80x24` builds the sample `View` through the real
-`Agenda` against an in-memory database and renders it with `ui.render_view`.
-State flags (`--demo`, `--no-color`, `--preview`, `--dump-*`, `--brief`) are
-accepted before or after the subcommand.
+`--demo` never reads or writes the real note; it builds a sample note relative
+to the clock, so the frame is honest on any day. `--no-color` is accepted and
+ignored by the plain preview. Those flags and `--version` are the whole
+surface: any other command exits 2 with
+`unknown command '…' · helm has one: add`.
 
 ---
 
-## Layout and resize
+## Where the data lives
 
-- Outer padding: 2 columns. Content width is `width − 4`.
-- Minimum canvas: **60×18**. Below it, the notice screen is drawn.
-- **80×24** is the reference: single column, hero, agenda with groups, receipt
-  line, full footer.
-- **120×40** is the reference large size: two columns, receipt panel with the
-  week chart, framed footer.
-- Two columns at content width ≥ 92 **and** 30+ rows; stacked otherwise.
-- Roomy at 34+ rows: blank lines around the hero.
-- Tight sizes lose agenda rows and the receipt panel, never the hero or the
-  footer.
-- The agenda window keeps the selected row visible and starts at a group label
-  when it can.
-- No horizontal scrolling. Every row is truncated with an ellipsis, never
-  wrapped.
-
----
-
-## Empty and error states
-
-| Situation | What you see |
+| What | Where |
 |---|---|
-| empty agenda | `— nothing queued · a adds the first thing` |
-| no focus | hero says `Nothing queued` and `a add something · : commands` |
-| empty receipt | `last 7 days  ·  nothing logged yet — f starts a timer` |
-| no weather cached | `weather —` in the header |
-| no next event | `no commitments left · the day is yours` |
-| no `tasks.md` / `PROGRESS.md` | no imported items, no lesson; everything else renders |
-| not a git repo | `helm doctor` says `unavailable · not a git repo`; nothing else breaks |
-| weather fetch fails | the old cache stays, or `weather unavailable`; the screen renders |
-| below 60×18 | the resize notice |
+| The note | `~/helm.md` |
+| Config (optional) | `~/.config/helm/config.toml`, `[paths] note = "…"` |
+| Override | `HELM_NOTE=/path/to/note.md` |
 
-Every source failure is contained. `helm doctor` reports the truth per source,
-with real ages or the error that made it unavailable. Nothing is presented as
-fresher than it is.
+`HELM_NOTE` wins over the config file, which wins over `~/helm.md`. A missing or
+unreadable config means defaults; it is never an error. Save is whole-file,
+UTF-8, LF, tmp + `os.replace`, debounced 400 ms after an edit and flushed on quit.
+No database, no network, no telemetry, no second file.
 
 ---
 
-## Performance
+## Gates
 
-- First paint target < 150 ms. The initial `View` is built before the app
-  starts where possible; the store is local SQLite.
-- The UI thread never reads a file, git, or the network. Weather is fetched in
-  a worker (`asyncio.to_thread`) when the cache is missing or older than 30
-  minutes, then patched in and repainted.
-- Git is read with a 2-second timeout; HTTP with 5 seconds.
-- Idle ~0% CPU, < 80 MB RAM. On-demand process, not a daemon.
-- `render_view` never raises for width ≥ 60 and height ≥ 18, returns exactly
-  `height` lines, and no line exceeds `width` cells.
-- No new runtime dependencies: Python 3.12, `textual`, `httpx`.
+```bash
+PYTHONPATH=src .venv/bin/python -m pytest -q
+.venv/bin/ruff check src tests scripts
+PYTHONPATH=src .venv/bin/python -m helm --demo --preview 60x18
+PYTHONPATH=src .venv/bin/python -m helm --demo --preview 80x24
+PYTHONPATH=src .venv/bin/python -m helm --demo --preview 120x40
+PYTHONPATH=src .venv/bin/python -m helm --dump-note
+PYTHONPATH=src .venv/bin/python scripts/tty_check.py 60x18 80x24 120x40
+PYTHONPATH=src .venv/bin/python scripts/bench_note.py --lines 50000
+```
+
+Measured on the build machine at 50,000 lines:
+
+| Metric | Budget | Measured |
+|---|---|---|
+| Note open (`bench_note.py`) | < 350 ms | ~25 ms |
+| Frame compose | < 3 ms p95 | 0.65–0.68 ms p50, 0.68 ms p95 |
+| RSS after open | < 80 MB | ~40 MB |
+| Rail build, 50k lines | off the UI thread | ~0.5 s, in a worker |
+| Typing echo | < 16.7 ms | in-process, no I/O on the key path |
+
+Cold process start is ~280–290 ms wall, of which ~108 ms is Python + Textual
+import. The honest budget is < 350 ms to first frame, not 150 ms.
+
+`render_frame` never raises for width ≥ 60 and height ≥ 18, returns exactly
+`height` lines, and no line exceeds `width` cells. CJK and emoji are measured in
+terminal cells, not code points. The terminal is restored on every exit path.
 
 ---
 
 ## Scope
 
-**v0.3 (this release):** the editor-first screen, plain-language add, inline
-edit, focus + timer, receipt, undo, palette, help, agenda in SQLite, CLI for
-everything without a TUI, `--preview` / `--demo` / `--dump-view`, doctor,
-config, tests for parser, editor, focus, UI and CLI.
+**v0.4 (this release):** one note, one writer, the modeless buffer, the rail
+projection, exact frames at 60×18 / 80×24 / 120×40, search, rescue, archive,
+recurrence via `@done`, autosave, the real-TTY check, the 50k bench, and a
+three-command CLI.
 
-**Next:** evening review, 10:00 notification, ICS export, optional AI layer
-through the OpenCode CLI (IDs only, validated, deterministic fallback), optional
-phone brief.
+**Cut and never coming back by the back door:** timer, focus score, NOW hero,
+and never a receipt, a sparkline, a week chart, weather or a command palette;
+never item states, a tags UI, a seeded nudge, notes/inbox, a second capture
+surface, separate archive files, or calendar/task CLI aliases.
 
-**Never:** a job tracker or feed, note editor, planner with projects/tags/
-priorities, habit streaks, twenty-metric dashboard, accounts, sync, telemetry,
-plugins, native/web/mobile app.
+**Next, only if it serves the brief:** FTS5 behind the same in-memory search
+interface when the note passes ~100k lines.
 
-Every feature must pass: *does this help me decide what to do next, this
-morning, in under 10 seconds?*
+Every feature must pass: *does this help me write the next line and find the one
+that matters, in under 10 seconds?*

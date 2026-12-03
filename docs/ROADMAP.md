@@ -1,34 +1,57 @@
 # Roadmap
 
-Pick **one** item. One commit per behaviour. Update `docs/SPEC.md` when behaviour changes.
+One note, one writer, one projection. Pick **one** item. One commit per
+behaviour. Update `docs/SPEC.md` when behaviour changes.
 
-## v0.3 — the editor-first cockpit (shipped)
+The design brief (`docs/DESIGN-BRIEF.md`) decides what is in scope. Anything
+that needs a clock to start, a count to prove it, a second store or a second
+capture surface is out.
 
-- [x] Freeze the item/move model, store schema, and the `View` contract
-- [x] Plain-language parser: dates, times, repeats, tags, estimates
-- [x] Inline editor + one-line buffer with unicode-safe windowing
-- [x] Editable agenda: add, edit, done, delete, states, schedule, undo
-- [x] Deterministic focus score with a human reason
-- [x] Focus timer that logs elapsed minutes
-- [x] Seven-day receipt + week chart
-- [x] Command palette (`:`) and help (`?`)
-- [x] Editor-first static frame at 60×18, 80×24, 120×40
-- [x] CLI: add/list/done/rm/edit/log/receipt/focus/now + `--dump-view`
-- [x] Integration tests, parser/focus/editor/UI/perf suites
-- [x] Real-TTY check (`scripts/tty_check.py`)
+## v0.4 — the note that sorts itself (shipped)
 
-## v0.4 — after five real mornings
+- [x] Freeze the model: one `helm.md`, five line kinds, day markers, `@done`
+- [x] Note load/save: atomic tmp + rename, UTF-8, LF, missing file is a new note
+- [x] Modeless buffer: caret, selection, insert/delete, undo/redo, wrap-aware
+      movement, minimum scroll
+- [x] Rail projection: overdue → today → next → later → stale, strip and panel,
+      pure, never written to
+- [x] Exact frames at 60×18, 80×24, 120×40; resize notice below 60×18
+- [x] Textual shell: every key from the brief, autosave 400 ms, rail in a worker,
+      clock, terminal restored on every exit path
+- [x] Search in memory: 3-character floor, 120 ms debounce, dim in place,
+      `esc` selects the hit
+- [x] Rescue, archive/unarchive, recurrence via `@done`
+- [x] CLI: `helm`, `helm add "line"`, `--demo --preview WxH`, `--dump-note`
+- [x] Real-TTY check at all three sizes (`scripts/tty_check.py`)
+- [x] 50k-line bench (`scripts/bench_note.py`) and the gate in `tests/test_gate.py`
+- [x] Retire the v0.3 tree: agenda, NOW hero, timer, receipt, weather, palette,
+      SQLite store and their tests are deleted, not parked
 
-- [ ] Evening review: shipped / broke / learned
-- [ ] 10:00 `launchd` notification with the one move
-- [ ] ICS export and read-only ICS import
-- [ ] Optional AI focus opinion through the OpenCode CLI (IDs only, validated,
-      deterministic fallback)
-- [ ] Optional phone brief
+Measured at 50,000 lines: note open ~25 ms, frame compose 0.68 ms p95, RSS
+~40 MB, rail build ~0.5 s in a worker. The budgets are < 350 ms open, < 3 ms p95
+compose, < 80 MB RSS.
+
+## Next — only if it serves the brief
+
+Nothing here is promised. Each item must earn its place by making it easier to
+write the next line or find the one that matters.
+
+- [ ] FTS5 behind the same in-memory search interface, when the note passes
+      ~100k lines (50k is already inside the debounce without it)
+- [ ] An evening review, *if* it can be one line in the same note rather than a
+      new screen (a `## fri 04 dec` marker is already the review)
+- [ ] ICS export as a read-only render of the rail, no import, no second store
+
+Explicitly not next: tags UI, projects, priorities, nesting, links, counts,
+streaks, dashboards, sync, accounts, telemetry, plugins, AI, a web or mobile
+app, a second capture surface.
 
 ## Never
 
-- Note editor, job tracker or feed, habit streaks, 20-metric dashboard
-- Accounts, sync, telemetry, plugins, native/web/mobile app
+- Never a timer, a score, a hero, a receipt, a sparkline, a week chart
+- Never a forecast, a network call, a command palette, or a mode
+- A database, a cache, or any state that is not the note
+- Counts, badges, streaks, or anything that turns the note into a report card
 
-Every item must pass: *does this help me decide what to do next, this morning, in under 10 seconds?*
+Every item must pass: *does this help me write the next line and find the one
+that matters, in under 10 seconds?*

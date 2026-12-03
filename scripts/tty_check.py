@@ -1,9 +1,15 @@
-"""Drive helm in a real pty, snapshot the screen, and assert the story works.
+"""Drive the v0.4 note in a real pty and assert the story works.
 
-No third-party test dependencies: `pty`, `select`, `fcntl` and a small ANSI
-screen emulator are enough. Raw output and snapshots land in `lab/runs/tty/`.
+No third-party dependencies: ``pty``, ``select``, ``termios`` and a small ANSI
+screen emulator are enough. Raw captures land in ``lab/runs/tty/`` (gitignored).
 
-    PYTHONPATH=src .venv/bin/python scripts/tty_check.py [80x24] [120x40]
+    PYTHONPATH=src .venv/bin/python scripts/tty_check.py 60x18 80x24 120x40
+
+Per size it launches ``python -m helm`` with ``HELM_NOTE`` in a temp directory,
+waits for the first frame, then types two real lines, completes one, undoes it,
+searches, returns to today and quits. After exit it reads the note the app wrote
+and checks the raw stream restored the terminal: alt-screen off, cursor shown,
+no traceback. It exits 0 only when every size passes.
 """
 
 from __future__ import annotations
@@ -15,6 +21,7 @@ import pty
 import select
 import struct
 import sys
+import tempfile
 import termios
 import time
 import unicodedata
@@ -23,8 +30,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "lab" / "runs" / "tty"
 
+#: The cut v0.3 surfaces: none of these words may appear in a v0.4 frame.
+CUT_WORDS = ("receipt", "weather", "palette")
+
+#: Terminal sequences a clean exit must emit.
+ALT_SCREEN_OFF = "\x1b[?1049l"
+CURSOR_SHOW = "\x1b[?25h"
+
+FIRST_LINE = "dentist tomorrow 14:00 #health"
+SECOND_LINE = "- [ ] ship the note"
+
 
 class Screen:
+    """A minimal VT screen: enough for Textual's cursor moves and erases."""
+
     def __init__(self, width: int, height: int) -> None:
         self.width = width
         self.height = height
@@ -117,8 +136,8 @@ class Screen:
         return end + 1
 
     def _csi(self, body: str, final: str) -> None:
-        body = body.lstrip("?=>")
         private = body.startswith("?")
+        body = body.lstrip("?=>")
         parts = [part for part in body.split(";") if part != ""]
         try:
             params = [int(part.split(":")[0]) for part in parts]
@@ -200,134 +219,217 @@ class Screen:
             for _ in range(param(0)):
                 self.grid.pop(self.row)
                 self.grid.append([" "] * self.width)
-        elif private:
-            if final == "h" and 1049 in params:
-                self.clear()
-            return
+        elif private and final == "h" and 1049 in params:
+            self.clear()
 
     def text(self) -> str:
         return "\n".join("".join(row).rstrip() for row in self.grid)
 
 
-def wait_quiet(fd: int, screen: Screen, idle: float = 0.5, limit: float = 8.0) -> None:
-    deadline = time.time() + limit
-    last = time.time()
-    started = False
-    while time.time() < deadline:
-        ready, _, _ = select.select([fd], [], [], 0.02)
-        if ready:
-            try:
-                data = os.read(fd, 65536)
-            except OSError:
-                return
-            if not data:
-                return
-            screen.feed(screen.decoder.decode(data))
-            started = True
-            last = time.time()
-        elif started and time.time() - last > idle:
-            return
-
-
-def send(fd: int, text: str, delay: float = 0.03) -> None:
+def send(fd: int, text: str, delay: float = 0.03, *, chunk: bool = False) -> None:
+    """Type ``text`` into the pty. ``chunk`` writes an escape sequence at once."""
+    if chunk:
+        os.write(fd, text.encode("utf-8"))
+        time.sleep(delay)
+        return
     for char in text:
         os.write(fd, char.encode("utf-8"))
         time.sleep(delay)
 
 
-def run(width: int, height: int) -> int:
+def run(width: int, height: int) -> list[str]:
+    """One size, the whole story. Returns the failures (empty means PASS)."""
     OUT.mkdir(parents=True, exist_ok=True)
-    home = Path(os.environ.get("TMPDIR", "/tmp")) / f"helm-tty-{width}x{height}"
-    home.mkdir(parents=True, exist_ok=True)
+    workdir = Path(tempfile.mkdtemp(prefix=f"helm-tty-{width}x{height}-"))
+    note = workdir / "helm.md"
     env = {
         **os.environ,
-        "HOME": str(home),
+        "HOME": str(workdir),
+        "HELM_NOTE": str(note),
         "PYTHONPATH": str(ROOT / "src"),
         "TERM": "xterm-256color",
         "COLUMNS": str(width),
         "LINES": str(height),
     }
+    for name in ("HELM_CONFIG", "XDG_CONFIG_HOME"):
+        env.pop(name, None)
+
     pid, fd = pty.fork()
-    if pid == 0:
+    if pid == 0:  # pragma: no cover - the child is a separate process
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
         os.chdir(ROOT)
         os.execvpe(sys.executable, [sys.executable, "-m", "helm"], env)
 
     screen = Screen(width, height)
+    raw: list[bytes] = []
     captures: dict[str, str] = {}
 
-    def snap(name: str) -> None:
-        wait_quiet(fd, screen)
-        captures[name] = screen.text()
-        (OUT / f"{name}-{width}x{height}.txt").write_text(captures[name] + "\n", encoding="utf-8")
+    def drain(idle: float = 0.6, limit: float = 10.0) -> None:
+        """Feed the screen and keep the raw bytes for the restore check."""
+        deadline = time.time() + limit
+        last = time.time()
+        started = False
+        while time.time() < deadline:
+            ready, _, _ = select.select([fd], [], [], 0.02)
+            if ready:
+                try:
+                    data = os.read(fd, 65536)
+                except OSError:
+                    return
+                if not data:
+                    return
+                raw.append(data)
+                screen.feed(screen.decoder.decode(data))
+                started = True
+                last = time.time()
+            elif started and time.time() - last > idle:
+                return
 
-    snap("start")
-    send(fd, "?")
-    snap("help")
-    send(fd, "x")
-    send(fd, ":")
-    snap("palette")
-    send(fd, "\x1b")
-    time.sleep(0.35)
-    send(fd, "a")
-    send(fd, "Dentist tomorrow 14:00 #health")
-    snap("edit")
-    send(fd, "\r")
-    snap("added")
-    send(fd, "j")
-    send(fd, "f")
-    snap("focus")
-    time.sleep(1.1)
-    send(fd, "d")
-    snap("done")
-    send(fd, "u")
-    snap("undo")
-    send(fd, "q")
-    deadline = time.time() + 3.0
-    status = None
-    while time.time() < deadline:
-        done, status = os.waitpid(pid, os.WNOHANG)
-        if done:
-            break
-        time.sleep(0.05)
-    else:
+    def snap(name: str, idle: float = 0.6) -> None:
+        drain(idle=idle)
+        captures[name] = screen.text()
+        (OUT / f"{name}-{width}x{height}.txt").write_text(
+            captures[name] + "\n", encoding="utf-8"
+        )
+
+    try:
+        # 1. the first frame: the note, the ghost line, nothing cut.
+        snap("start", idle=1.0)
+
+        # 2. two real lines, committed with enter at the top.
+        send(fd, FIRST_LINE)
+        send(fd, "\r")
+        send(fd, SECOND_LINE)
+        send(fd, "\r")
+        snap("committed")
+
+        # 3. down onto a content line, complete it with ctrl-d.
+        send(fd, "\x1b[B", chunk=True)
+        send(fd, "\x04")
+        snap("done")
+
+        # 4. ctrl-z puts the box back.
+        send(fd, "\x1a")
+        snap("undone")
+
+        # 5. find: the band opens, the query shows, esc lands on the hit.
+        send(fd, "\x06")
+        send(fd, "dentist")
+        snap("find")
+        send(fd, "\x1b", delay=0.4, chunk=True)
+        snap("search-closed")
+
+        # 6. back to today's capture line, then quit.
+        send(fd, "\x14")
+        snap("today")
+        send(fd, "\x11")
+        drain(idle=0.4, limit=5.0)
+
+        status: int | None = None
+        deadline = time.time() + 5.0
+        while time.time() < deadline:
+            done, code = os.waitpid(pid, os.WNOHANG)
+            if done:
+                status = code
+                break
+            time.sleep(0.05)
+        if status is None:
+            try:
+                os.kill(pid, 15)
+            except ProcessLookupError:
+                pass
+            _, status = os.waitpid(pid, 0)
+        drain(idle=0.2, limit=1.0)
+    finally:
         try:
-            os.kill(pid, 15)
-        except ProcessLookupError:
+            os.close(fd)
+        except OSError:
             pass
-        _, status = os.waitpid(pid, 0)
-    raw = "\n\n".join(f"===== {name} =====\n{text}" for name, text in captures.items())
-    (OUT / f"all-{width}x{height}.txt").write_text(raw + "\n", encoding="utf-8")
-    print(raw)
+
+    raw_text = b"".join(raw).decode("utf-8", "replace")
+    captures["raw"] = raw_text
+    (OUT / f"all-{width}x{height}.txt").write_text(
+        "\n\n".join(f"===== {name} =====\n{text}" for name, text in captures.items()) + "\n",
+        encoding="utf-8",
+    )
 
     failures: list[str] = []
-    if "helm" not in captures["start"] or "NOW" not in captures["start"]:
-        failures.append("start frame is missing helm/NOW")
-    if "esc cancel" not in captures["edit"]:
-        failures.append("edit frame is missing esc cancel")
-    if "Dentist" not in captures["added"]:
-        failures.append("added item is not on the agenda")
-    if "in focus" not in captures["focus"] and "remaining" not in captures["focus"]:
-        failures.append("timer is not visible")
-    if "logged" not in captures["done"]:
-        failures.append("done did not log a move")
+    start = captures.get("start", "")
+    if "helm" not in start:
+        failures.append("first frame has no `helm` header")
+    if "type a line" not in start:
+        failures.append("first frame has no capture ghost line")
+    if "NOW" in start:
+        failures.append("first frame still shows the v0.3 NOW hero")
+    lowered = start.lower()
+    for word in CUT_WORDS:
+        if word in lowered:
+            failures.append(f"first frame still shows the cut v0.3 word {word!r}")
+
+    committed = captures.get("committed", "")
+    if FIRST_LINE not in committed:
+        failures.append("the typed reminder is not in the note")
+    if SECOND_LINE not in committed:
+        failures.append("the typed task is not in the note")
+
+    if "[x] ship the note" not in captures.get("done", ""):
+        failures.append("ctrl-d did not complete the task")
+    if "[ ] ship the note" not in captures.get("undone", ""):
+        failures.append("ctrl-z did not restore the task")
+
+    find = captures.get("find", "")
+    if "find dentist" not in find:
+        failures.append("ctrl-f did not open the search band with the query")
+
+    today = captures.get("today", "")
+    if "## " not in today:
+        failures.append("ctrl-t did not return to a day marker")
+    if "type a line" not in today:
+        failures.append("ctrl-t did not land on today's capture line")
+
     if status != 0:
         failures.append(f"helm exited with status {status}")
+
+    saved = note.read_text(encoding="utf-8") if note.exists() else ""
+    if FIRST_LINE not in saved:
+        failures.append(f"the note at {note} does not contain the typed reminder")
+    if "## " not in saved:
+        failures.append(f"the note at {note} has no day marker")
+
+    if ALT_SCREEN_OFF not in raw_text:
+        failures.append("the terminal was not restored (no alt-screen off)")
+    if CURSOR_SHOW not in raw_text:
+        failures.append("the cursor was not shown again on exit")
+    for noise in ("Traceback (most recent call last)", "ModuleNotFoundError"):
+        if noise in raw_text:
+            failures.append(f"the raw output contains {noise!r}")
+
     if failures:
-        print("\n".join(f"FAIL: {item}" for item in failures), file=sys.stderr)
+        print(f"\nFAIL {width}x{height}", file=sys.stderr)
+        for item in failures:
+            print(f"  - {item}", file=sys.stderr)
+    else:
+        print(f"PASS {width}x{height}: typed, done, undo, find, today, clean exit")
+    return failures
+
+
+def main(argv: list[str] | None = None) -> int:
+    sizes = list(sys.argv[1:] if argv is None else argv) or ["60x18", "80x24", "120x40"]
+    failed: list[str] = []
+    for size in sizes:
+        try:
+            width, height = (int(part) for part in size.lower().split("x", 1))
+        except ValueError:
+            print(f"bad size {size!r} · use WxH, e.g. 80x24", file=sys.stderr)
+            return 2
+        if run(width, height):
+            failed.append(size)
+    if failed:
+        print(f"\nFAILED: {', '.join(failed)}", file=sys.stderr)
         return 1
-    print(f"\nPASS {width}x{height}: {len(captures)} frames, clean exit")
+    print(f"\nPASS {len(sizes)} size(s): {', '.join(sizes)}")
     return 0
 
 
-def main() -> None:
-    sizes = sys.argv[1:] or ["80x24", "120x40"]
-    status = 0
-    for size in sizes:
-        width, height = (int(part) for part in size.lower().split("x", 1))
-        status |= run(width, height)
-    raise SystemExit(status)
-
-
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
