@@ -47,7 +47,7 @@ from rich.cells import cell_len
 from rich.text import Text
 
 from .note import ARCHIVE_MARKER, parse_marker
-from .notebuf import Pos, scroll_for, wrap_line
+from .notebuf import Pos, row_count, scroll_for, wrap_line
 from .noterail import Rail, RailRow
 from .textutil import fit, truncate
 from .theme import DARK, Palette
@@ -111,19 +111,41 @@ NO_WRAP = 0
 _STRIKE = " strike"
 
 
+@dataclass(frozen=True)
+class FrameRow:
+    """One visible note row, and where it sits in the note and on the screen.
+
+    ``start``/``end`` are code points in ``lines[line]``; ``x`` is the screen
+    cell the code point at ``start`` is painted in. A click at ``(screen_row,
+    x)`` is therefore ``(line, start)`` with no second wrap: the shell walks
+    the span's cells from ``x`` to find the column. ``indent`` is the
+    hanging-indent padding folded into ``x`` (zero when the row starts flush).
+    """
+
+    screen_row: int
+    line: int
+    start: int
+    end: int
+    x: int
+    indent: int
+
+
 @dataclass
 class Frame:
     """One composed screen: exact rows, the adjusted scroll, the caret cell.
 
-    ``selection`` is the buffer's selection as ``(start, end)``, normalised and
-    clamped into the note, or ``None``. It is reported even while a transient
-    owns the keyboard and the slab is not painted, so the shell always knows
-    what a copy would take.
+    ``rows`` covers the note's body rows only, top to bottom, one entry per
+    visible visual row -- never a header, a rail or a footer row. ``selection``
+    is the buffer's selection as ``(start, end)``, normalised and clamped into
+    the note, or ``None``. It is reported even while a transient owns the
+    keyboard and the slab is not painted, so the shell always knows what a copy
+    would take.
     """
 
     lines: list[Text]
     scroll: int
     caret: tuple[int, int] | None
+    rows: tuple[FrameRow, ...] = ()
     selection: tuple[Pos, Pos] | None = None
 
 
@@ -213,7 +235,7 @@ class RenderCache:
                 count = 1
                 longest = max(longest, cell_len(text))
             else:
-                count = _wrap_count(text, measured)
+                count = row_count(text, measured)
             rows += count
             rows_before.append(rows)
 
@@ -535,27 +557,12 @@ def _wrap_rows(text: str, width: int) -> list[tuple[int, int]]:
     """Span list for one line; a line that fits never pays for a wrap scan.
 
     The guard is in cells, not code points: a 40-character CJK line is 80
-    cells, and at a 54-cell column it must wrap instead of being cut.
+    cells, and at a 54-cell column it must wrap instead of being cut. The spans
+    themselves are ``notebuf.wrap_line``'s — the one wrap rule.
     """
     if cell_len(text) <= width:
         return [(0, len(text))]
     return wrap_line(text, width)
-
-
-def _wrap_count(text: str, width: int) -> int:
-    """Rows a line occupies at ``width`` cells.
-
-    ASCII is the 50k-line common case and every character is one cell, so the
-    count is arithmetic; ``wrap_line`` only runs for text where a cluster can
-    be wider than one cell. The result is identical either way.
-    """
-    if width <= 0:
-        return 1
-    if text.isascii():
-        return max(1, (len(text) + width - 1) // width)
-    if cell_len(text) <= width:
-        return 1
-    return len(wrap_line(text, width))
 
 
 def _row_in_line(text: str, width: int, col: int) -> tuple[int, int]:
@@ -576,7 +583,7 @@ def _cursor_visual(lines: Sequence[str], width: int, cursor: Pos) -> tuple[int, 
     """Absolute visual row of the caret and its display column (lazy scan)."""
     row = 0
     for index in range(min(cursor.line, len(lines))):
-        row += _wrap_count(lines[index], width)
+        row += row_count(lines[index], width)
     in_line, column = _row_in_line(lines[cursor.line], width, cursor.col)
     return row + in_line, column
 
@@ -587,7 +594,7 @@ def _anchor(lines: Sequence[str], width: int, scroll: int) -> tuple[int, int]:
         return 0, 0
     seen = 0
     for index, text in enumerate(lines):
-        count = _wrap_count(text, width)
+        count = row_count(text, width)
         if seen + count > scroll:
             return index, scroll - seen
         seen += count
@@ -1335,6 +1342,7 @@ def render_frame(
 
     # -- body ----------------------------------------------------------------
     body: list[Text] = []
+    body_spans: list[tuple[int, int, int]] = []
     caret_col: int | None = None
     caret_row_in_body: int | None = None
     marker_day: date | None = None
@@ -1456,6 +1464,7 @@ def render_frame(
 
             marked = line_index == caret_pos.line and on_caret_row
             body.append(_note_cell(marked, piece, note_width, palette))
+            body_spans.append((line_index, start, end))
 
     # -- rail / strip ---------------------------------------------------------
     # Nothing has been searched under three characters, so nothing narrows.
@@ -1506,6 +1515,22 @@ def render_frame(
             row.append_text(piece)
         rows.append(row)
 
+    # The mouse map: one entry per visible note row, in screen order. ``x`` is
+    # exactly the cell its first code point is painted in, so a click needs no
+    # second wrap -- it walks the span's cells from there.
+    frame_rows = tuple(
+        FrameRow(
+            screen_row=body_start + index,
+            line=line_index,
+            start=start,
+            end=end,
+            x=PAD + GUTTER,
+            indent=0,
+        )
+        for index, (line_index, start, end) in enumerate(body_spans)
+        if index < body_height
+    )
+
     if strip_rows:
         strip = (
             _strip_rows(rail, width, strip_rows, palette, hits_filter, cursor_line=caret_pos.line)
@@ -1534,4 +1559,10 @@ def render_frame(
     ):
         caret = (body_start + caret_row_in_body, caret_col)
 
-    return Frame(lines=rows, scroll=new_scroll, caret=caret, selection=selection)
+    return Frame(
+        lines=rows,
+        scroll=new_scroll,
+        caret=caret,
+        rows=frame_rows,
+        selection=selection,
+    )
