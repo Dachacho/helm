@@ -21,6 +21,11 @@ surface.
    cold pass.
 5. **Line operations are cut.** No duplicate/move/delete-line feature set; that
    is a different product.
+6. **The model pivots to C: a chronological note.** Oldest day first, newest at
+   the bottom; today is the last block; the capture line is the end of the note
+   (just above `## archive`). Enter is a newline below the caret everywhere.
+   This supersedes the 0.4.2 "newest-first / do not reverse" refusal and the
+   design brief's model section. Details in §2a.
 
 ---
 
@@ -42,11 +47,11 @@ in the current tree.
 | 9 | `enter` on an indented line starts at column 0 | no auto-indent | `notebuf.py:newline` |
 | 10 | The caret is the terminal's default block, not an editor bar | no cursor-shape sequence is written | `noteapp.py` |
 
-Two things are **not** in this list because they are the product, not the
-editor: newest-first capture (P3 in the 0.4.2 plan: do not reverse it) and the
-absence of line numbers, modes and a second surface. Editing anywhere except
-the capture line should feel like a normal buffer; the capture line keeps its
-"commit and open above" rule and says so with the ghost.
+Two things are **not** in this list: line numbers and a second surface (the
+product refuses them), and the capture line — which stopped being a special
+case when the model pivoted to C (§2a). With chronological order and capture at
+the end, every line, including the one you are typing, behaves like a normal
+buffer.
 
 ---
 
@@ -72,6 +77,48 @@ the capture line should feel like a normal buffer; the capture line keeps its
 7. **Undo is one action per action.** A typed word is one undo step; a
    structural move is one step; a paste is one step. No test is weakened to
    make this true; the undo contract changes and its tests change with it.
+
+---
+
+## 2a. The model pivot (C) — one commit before P0
+
+The note becomes a log you write at the end of.
+
+- **Order:** day markers oldest → newest, top to bottom. Today's block is last;
+  inside a day, lines run in the order they were written. Newest day at the
+  bottom is the one being written, so opening the note opens at the end.
+- **Capture:** `ensure_capture` finds or appends today's marker at the end of
+  the days (before `## archive`) and keeps one blank line under it. That blank
+  line is the capture line; it is an ordinary last line, not a special case.
+- **Enter:** a newline below the caret everywhere. No "commit and open above";
+  the line you wrote stays above the caret. `ctrl-t` jumps to the capture line
+  at the end.
+- **Paste:** a multi-line paste inserts where the caret is; the caret ends at
+  the end of the block and Enter adds a line below. The 0.4.2 paste-commit rule
+  is removed.
+- **Archive:** stays at the very bottom of the file, under the newest day.
+  Capture sits just above `## archive`; archive/unarchive and their messages
+  are unchanged; new lines always insert before the archive marker, and an
+  empty archive disappears.
+- **Rail:** untouched. It sorts by date and age; stale ages still come from the
+  nearest day marker above a line; rows still point at lines.
+- **Migration:** the first v0.5 open of an existing newest-first note rewrites
+  it once, atomically: reverse the day blocks, reverse each day's lines, keep
+  `## archive` at the bottom, change no text. It is announced in the footer
+  (`note reordered to read top-down`); the rail and ages are unchanged. There
+  is no backup file and no second store. A round-trip test proves the content
+  set is identical before and after.
+- **Files:** `note.py` (`ensure_capture`, `today_marker` placement,
+  `archive_lines`, `unarchive_lines`, marker resolution), `noteapp.py`
+  (`_capture_row`, `_enter`, paste, `_goto_today`, migration on open),
+  `__main__.py` (`demo_note`, `add_line` writes at the end), the frames' demo
+  content, `tests` for order/capture/archive/paste/burst, and
+  `SPEC`/`DESIGN-BRIEF`/`ROADMAP`/`AGENTS.md` (the P3 refusal is reversed by the
+  owner's decision).
+
+The editor P0 then lands on a buffer with no capture exception, which is the
+point: selection, word wrap, word motion, undo runs and the scroll margin do not
+need a special case for the first line.
 
 ---
 
@@ -267,7 +314,8 @@ mouse action is the only way to do anything.
 
 ## 7. Execution order and gates
 
-One commit per item, P0 before P1 before P2, each commit green on:
+One commit per item: the model pivot (§2a) first, then P0, P1, P2. Each commit
+green on:
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m pytest -q
@@ -279,16 +327,19 @@ PYTHONPATH=src .venv/bin/python scripts/tty_check.py 60x18 80x24 120x40
 PYTHONPATH=src .venv/bin/python scripts/bench_note.py --lines 50000
 ```
 
-Plus, as real tests: selection across wrapped rows and CJK, a raw-SGR contrast
-for the selection, the word-wrap boundary table, an undo-run matrix, a
-50k typing test with selection active, a clipboard test that never blocks, and
-a mouse map test at 60/80/120.
+Plus, as real tests: a migration round-trip that keeps every line (and the
+archive), selection across wrapped rows and CJK, a raw-SGR contrast for the
+selection, the word-wrap boundary table, an undo-run matrix, a 50k typing test
+with selection active, a clipboard test that never blocks, and a mouse map test
+at 60/80/120.
 
-Estimated shape: P0 is the release (five items); P1.1–P1.6 make it a text
-editor; P2 is mouse and polish, and none of it is required to use the app. The
-finish is a cold pass again: type a paragraph, select two words, cut, paste,
-undo three times, move by word and by paragraph, quit, reopen, and never see an
-invisible selection or a word split in half — with the mouse never touched.
+Estimated shape: the model pivot is one commit; P0 is the release (five
+items); P1.1–P1.6 make it a text editor; P2 is mouse and polish, and none of it
+is required to use the app. The finish is a cold pass again: open a note, type
+a paragraph downward, select two words, cut, paste, undo three times, move by
+word and by paragraph, quit, reopen, and never see an invisible selection, a
+line jump away from the caret, or a word split in half — with the mouse never
+touched.
 
 ---
 
