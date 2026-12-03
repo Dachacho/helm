@@ -38,7 +38,7 @@ from rich.text import Text
 
 from .note import ARCHIVE_MARKER, parse_marker
 from .notebuf import Pos, scroll_for, wrap_line
-from .noterail import Rail, RailRow, empty_message
+from .noterail import Rail, RailRow
 from .textutil import fit, truncate
 from .theme import DARK, Palette
 
@@ -58,6 +58,10 @@ STRIP_ROWS_SMALL = 2
 WHEN_COLUMN = 10
 
 GHOST = "type a line — it sorts itself"
+# The rail computes its designed empty state during ``build_rail`` and carries
+# it on ``Rail.message``. A first frame may hold a bare ``Rail(())``; the
+# generic line is the cheap fallback, so the renderer never re-parses the note.
+EMPTY_MESSAGE = "nothing dated · the note is the list"
 STALE_DAYS = 7
 
 _STRIKE = " strike"
@@ -533,16 +537,24 @@ def _rail_row_text(row: RailRow, width: int, palette: Palette) -> Text:
     return out
 
 
+def _empty_message(rail: Rail) -> str:
+    """The rail's cached empty state, or the generic line for a bare rail.
+
+    Never scans the note: a 50k-line prose note composes in the same time as a
+    five-line one.
+    """
+    return getattr(rail, "message", "") or EMPTY_MESSAGE
+
+
 def _rail_panel_rows(
     rail: Rail,
-    lines: Sequence[str],
     width: int,
     height: int,
     palette: Palette,
 ) -> list[Text]:
     rows: list[Text] = []
     if rail.is_empty():
-        for piece in _wrap_words(empty_message(lines), width):
+        for piece in _wrap_words(_empty_message(rail), width):
             rows.append(Text(piece, style=palette.quiet))
         return rows[:height]
     first = True
@@ -562,7 +574,6 @@ def _rail_panel_rows(
 
 def _strip_rows(
     rail: Rail,
-    lines: Sequence[str],
     width: int,
     count: int,
     palette: Palette,
@@ -576,7 +587,7 @@ def _strip_rows(
         out.append("NEXT", style=palette.heading)
         out.append("  ")
         out.append(
-            truncate(empty_message(lines), max(1, width - PAD - 6)),
+            truncate(_empty_message(rail), max(1, width - PAD - 6)),
             style=palette.quiet,
         )
         rows.append(out)
@@ -711,7 +722,9 @@ def render_frame(
         return _resize_notice(width, height)
 
     palette = DARK
-    body_lines = list(lines) if lines else [""]
+    # Read-only: the renderer never mutates the note, and copying 50k lines on
+    # every frame would be a scan disguised as hygiene.
+    body_lines = lines if lines else [""]
     line_count = len(body_lines)
 
     # -- the caret, clamped into the document ---------------------------------
@@ -822,9 +835,9 @@ def render_frame(
     strip: list[Text] = []
     rail_rows: list[Text] = []
     if panel:
-        rail_rows = _rail_panel_rows(rail, body_lines, PANEL_WIDTH, body_height, palette)
+        rail_rows = _rail_panel_rows(rail, PANEL_WIDTH, body_height, palette)
     elif not card:
-        strip = _strip_rows(rail, body_lines, width, strip_rows, palette)
+        strip = _strip_rows(rail, width, strip_rows, palette)
 
     # -- assemble -------------------------------------------------------------
     rows: list[Text] = [

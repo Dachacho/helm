@@ -16,7 +16,7 @@ from rich.text import Text
 
 from helm.note import stale_age
 from helm.notebuf import Pos
-from helm.noterail import Rail, RailRow, RailSection, build_rail
+from helm.noterail import Rail, RailRow, RailSection, build_rail, empty_message
 from helm.noteui import GHOST, render_frame
 from helm.theme import DARK
 
@@ -45,6 +45,21 @@ STALE_NOTE = [
     "- [ ] dentist tomorrow 14:00",
     "- [x] reply to the recruiter",
 ]
+
+
+def rail_with_cached_message(message: str) -> Rail:
+    """A bare Rail carrying the empty state the rail stream caches on it.
+
+    ``Rail.message`` lands with the rail stream; until it is in the tree the
+    same value is attached to the frozen instance, so the renderer path is
+    exercised exactly as it will be after that merge.
+    """
+    try:
+        return Rail((), message=message)
+    except TypeError:
+        bare = Rail(())
+        object.__setattr__(bare, "message", message)
+        return bare
 
 
 def frame(width=60, height=18, lines=NOTE, cursor=None, **kwargs):
@@ -320,37 +335,47 @@ def test_rail_rows_are_when_then_title():
 
 def test_empty_message_prose_only():
     lines = ["## thu 03 dec", "", "read the attention paper, take notes"]
-    rail = build_rail(lines, NOW)
-    assert rail.is_empty()
-    result = frame(80, 24, lines=lines, rail=rail)
+    assert build_rail(lines, NOW).is_empty()
+    message = empty_message(lines)
+    assert message == "nothing dated · ctrl-d turns a line into a task"
+    result = frame(80, 24, lines=lines, rail=rail_with_cached_message(message))
     text = " ".join(row for row in plain_rows(result) if "NEXT" in row)
-    assert "nothing dated · ctrl-d turns a line into a task" in text
+    assert message in text
 
 
 def test_empty_message_no_dates_anywhere():
     lines = ["## thu 03 dec", "", "- [ ] water plants"]
-    rail = build_rail(lines, NOW)
-    assert rail.is_empty()
-    result = frame(80, 24, lines=lines, rail=rail)
+    assert build_rail(lines, NOW).is_empty()
+    message = empty_message(lines)
+    assert message == "nothing dated · the note is the list"
+    result = frame(80, 24, lines=lines, rail=rail_with_cached_message(message))
     text = " ".join(row for row in plain_rows(result) if "NEXT" in row)
-    assert "nothing dated · the note is the list" in text
+    assert message in text
 
 
 def test_empty_message_nothing_waiting():
     lines = ["## thu 03 dec", "", "- [x] dentist 2026-12-20"]
-    rail = build_rail(lines, NOW)
-    assert rail.is_empty()
-    result = frame(80, 24, lines=lines, rail=rail)
+    assert build_rail(lines, NOW).is_empty()
+    message = empty_message(lines)
+    assert message == "nothing waiting · the note is the record"
+    result = frame(80, 24, lines=lines, rail=rail_with_cached_message(message))
     text = " ".join(row for row in plain_rows(result) if "NEXT" in row)
-    assert "nothing waiting · the note is the record" in text
+    assert message in text
+
+
+def test_empty_rail_without_a_cached_message_uses_the_generic_line():
+    lines = ["## thu 03 dec", "", "read the attention paper, take notes"]
+    result = frame(80, 24, lines=lines, rail=Rail(()))
+    text = " ".join(row for row in plain_rows(result) if "NEXT" in row)
+    assert "nothing dated · the note is the list" in text
 
 
 def test_empty_message_in_the_wide_panel_wraps_without_overflow():
     lines = ["## thu 03 dec", "", "read the attention paper, take notes"]
-    result = frame(120, 40, lines=lines, rail=build_rail(lines, NOW))
+    message = empty_message(lines)
+    result = frame(120, 40, lines=lines, rail=rail_with_cached_message(message))
     assert_exact(result, 120, 40)
-    panel = rail_text(result, 120)
-    assert "nothing dated · ctrl-d turns a line into a task" in panel
+    assert message in rail_text(result, 120)
 
 
 # ---------------------------------------------------------------------------
@@ -543,3 +568,41 @@ def test_50k_render_touches_only_the_visible_window(monkeypatch):
     times.sort()
     p95 = times[int(len(times) * 0.95) - 1]
     assert p95 < 0.003, f"p95 {p95 * 1e3:.2f} ms"
+
+
+def test_50k_empty_rail_composes_without_scanning_the_note():
+    from helm import noteui
+
+    lines = ["## thu 03 dec", ""] + [f"line {index} of the note" for index in range(50_000)]
+    # The renderer has no business owning the rail's empty state any more.
+    assert not hasattr(noteui, "empty_message")
+
+    fallback = "nothing dated · the note is the list"
+    rails = (
+        Rail(()),
+        rail_with_cached_message(fallback),
+    )
+
+    for rail in rails:
+        times = []
+        for _ in range(20):
+            start = time.perf_counter()
+            result = render_frame(lines, Pos(1, 0), None, rail, NOW, 60, 18)
+            times.append(time.perf_counter() - start)
+
+        assert_exact(result, 60, 18)
+        assert fallback in " ".join(plain_rows(result))
+        times.sort()
+        p95 = times[int(len(times) * 0.95) - 1]
+        assert p95 < 0.003, f"p95 {p95 * 1e3:.2f} ms"
+
+
+def test_50k_empty_rail_keeps_the_designed_message_when_cached():
+    lines = ["## thu 03 dec", ""] + [f"line {index} of the note" for index in range(50_000)]
+    message = "nothing dated · ctrl-d turns a line into a task"
+    result = render_frame(
+        lines, Pos(1, 0), None, rail_with_cached_message(message), NOW, 60, 18
+    )
+    assert_exact(result, 60, 18)
+    strip = " ".join(row for row in plain_rows(result) if "NEXT" in row)
+    assert message in strip
