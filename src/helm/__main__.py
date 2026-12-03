@@ -1,202 +1,248 @@
-"""helm from the shell: add, list, finish, log, receipt, one line, preview.
+"""helm from the shell: open the note, print a frame, append one line.
 
-The TUI is the product; this module is the same product without a terminal.
-Every write goes through `editor.service.Agenda`, so the CLI and the app can
-never disagree about what is queued.
+The screen is the product. The CLI exists for three honest jobs:
+
+* ``helm`` opens the app on ``~/helm.md``;
+* ``helm --demo --preview 80x24`` prints a real frame without a TTY (tests,
+  screenshots, the tty harness);
+* ``helm add "dentist fri 14:00"`` appends the same line the app would write,
+  at today's capture line, so the shell and the note can never disagree.
+
+There is no second store and no v0.3 command. ``--dump-note`` prints the note
+model as JSON for tests. Nothing here reads the network, and the Textual app is
+imported only on the path that actually runs it: a preview or a dump needs
+``rich`` and the note modules, not the terminal framework.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import time
-from collections.abc import Callable
+import sys
 from dataclasses import asdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import NoReturn
 
-from rich.console import Console
+from .config import note_path
+from .editor.parse import WEEKDAYS
+from .note import ARCHIVE_MARKER, LineInfo, Note, ensure_capture, parse_line, today_marker
 
-from .config import Config, load_config
-from .editor.model import Item, View
-from .editor.parse import format_when
-from .editor.service import Agenda
-from .flow import (
-    build_state,
-    fetch_weather,
-    git_commits,
-    inbox_stats,
-    parse_progress,
-    parse_tasks,
-)
-from .state import State, fake_state
-from .store import Store
-from .term import color_mode, is_tty
-from .textutil import humanize_age
+VERSION = "0.4.0"
 
-VERSION = "0.3.0"
-
-#: One glyph per state, so a plain `helm list` reads like the screen.
-STATE_BOX = {"TODO": "○", "NEXT": "◐", "WAIT": "◌", "SOMEDAY": "◌", "DONE": "✓"}
-
-#: Demo commands must not read the real `tasks.md` even when seeding, so they get
-#: config paths that cannot exist.
-DEMO_CONFIG = Config(
-    tasks_path=Path("/nonexistent/tasks.md"),
-    progress_path=Path("/nonexistent/PROGRESS.md"),
-    inbox_path=Path("/nonexistent/inbox"),
-    db_path=Path(":memory:"),
-)
+#: The demo note is built relative to the clock, so it is honest on any day.
+DEMO_STALE_DAYS = 9
+DEMO_NEXT_DAYS = 10
+DEMO_LATER_DAYS = 40
 
 
 # ---------------------------------------------------------------------------
-# small parsers
+# small parsers and errors
 # ---------------------------------------------------------------------------
-
-
-def parse_when(value: str) -> datetime:
-    now = datetime.now()
-    for fmt in ("%Y-%m-%d %H:%M", "%H:%M"):
-        try:
-            parsed = datetime.strptime(value, fmt)
-            if fmt == "%H:%M":
-                parsed = now.replace(
-                    hour=parsed.hour, minute=parsed.minute, second=0, microsecond=0
-                )
-            return parsed.replace(microsecond=0)
-        except ValueError:
-            continue
-    raise SystemExit(f"bad time: {value!r} (use 'HH:MM' or 'YYYY-MM-DD HH:MM')")
 
 
 def parse_size(value: str) -> tuple[int, int]:
+    """``80x24`` -> ``(80, 24)``. A real frame or an error, never a guess."""
     try:
-        width, height = (int(part) for part in value.lower().split("x", 1))
-        if width < 20 or height < 10:
-            raise ValueError
-        return width, height
+        width_text, height_text = value.lower().split("x", 1)
+        width, height = int(width_text), int(height_text)
     except ValueError:
-        raise SystemExit(f"bad size: {value!r} (use WxH, e.g. 80x24)")
+        _fail(f"bad size {value!r} · use WxH, e.g. 80x24")
+    if width < 1 or height < 1:
+        _fail(f"bad size {value!r} · width and height must be positive")
+    return width, height
 
 
-def span(minutes: int) -> str:
-    hours, mins = divmod(max(0, minutes), 60)
-    if hours and mins:
-        return f"{hours}h{mins:02d}"
-    if hours:
-        return f"{hours}h"
-    return f"{mins}m"
+def _fail(message: str, code: int = 2) -> NoReturn:
+    print(f"helm: {message}", file=sys.stderr)
+    raise SystemExit(code)
 
 
 # ---------------------------------------------------------------------------
-# parser
+# argparse: one parser, so a flag works before or after the command
 # ---------------------------------------------------------------------------
-
-#: Flags that describe the run, not the command. Accepted before or after a subcommand,
-#: so `helm now --demo` and `helm --demo now` mean the same thing.
-GLOBAL_FLAGS: tuple[tuple[str, dict[str, object]], ...] = (
-    (
-        "--dump-state",
-        {"action": "store_true", "dest": "dump_state", "help": "print the legacy State as JSON"},
-    ),
-    (
-        "--dump-view",
-        {"action": "store_true", "dest": "dump_view", "help": "print the editor View as JSON"},
-    ),
-    ("--demo", {"action": "store_true", "dest": "demo", "help": "run with sample data"}),
-    (
-        "--preview",
-        {"metavar": "WxH", "dest": "preview", "help": "print the screen at a fixed size"},
-    ),
-    (
-        "--no-color",
-        {"action": "store_true", "dest": "no_color", "help": "plain text, no accent colour"},
-    ),
-    ("--brief", {"action": "store_true", "dest": "brief", "help": "one line for the shell prompt"}),
-)
-
-
-def _add_global_flags(parser: argparse.ArgumentParser, *, inherit: bool = False) -> None:
-    """Add the run flags. Subparsers use SUPPRESS so they never clobber the outer value."""
-    for flags, kwargs in GLOBAL_FLAGS:
-        extra = {"default": argparse.SUPPRESS} if inherit else {}
-        parser.add_argument(flags, **{**kwargs, **extra})
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="helm",
-        description="The terminal tab you open before Twitter.",
+        description="A terminal note that sorts itself.",
+        usage='helm [flags] [add "line"]',
     )
+    parser.add_argument("command", nargs="?", help='the one command: add "line"')
+    parser.add_argument("text", nargs="*", help="the line to add")
     parser.add_argument("--version", action="version", version=f"helm {VERSION}")
-    _add_global_flags(parser)
-    sub = parser.add_subparsers(dest="cmd")
-
-    trailing = argparse.ArgumentParser(add_help=False)
-    _add_global_flags(trailing, inherit=True)
-
-    def command(
-        container: argparse._SubParsersAction, name: str, **kwargs: object
-    ) -> argparse.ArgumentParser:
-        return container.add_parser(name, parents=[trailing], **kwargs)
-
-    command(sub, "now", help="one line: the move, minutes, reason, next event")
-
-    add = command(sub, "add", help="add from plain language")
-    add.add_argument("text", nargs="+", metavar="text")
-
-    listing = command(sub, "list", help="the agenda: id, state, due, title, minutes")
-    listing.add_argument("--all", action="store_true", help="include finished items")
-
-    done = command(sub, "done", help="finish an item and log its minutes")
-    done.add_argument("query", help="id prefix, exact title, or part of a title")
-    done.add_argument(
-        "-m", "--minutes", type=int, default=None, help="minutes spent (default: the estimate)"
+    parser.add_argument(
+        "--demo",
+        action="store_true",
+        help="a sample note; never reads or writes the real one",
     )
-
-    rm = command(sub, "rm", help="delete an item")
-    rm.add_argument("query")
-
-    edit = command(sub, "edit", help="retitle or reschedule an item")
-    edit.add_argument("query")
-    edit.add_argument("text", nargs="+", metavar="text")
-
-    log = command(sub, "log", help="log minutes without an item")
-    log.add_argument("minutes", type=int)
-    log.add_argument("title", nargs="+")
-
-    command(sub, "receipt", help="the last seven days: moves and minutes")
-
-    focus = command(sub, "focus", help="the one move, without the screen")
-    focus.add_argument("--for", dest="minutes", type=int, default=None, help="minutes to show")
-
-    cal = command(sub, "cal", help="agenda alias: add/list/rm")
-    cal_sub = cal.add_subparsers(dest="cal_cmd")
-    cal_add = command(cal_sub, "add")
-    cal_add.add_argument("title")
-    cal_add.add_argument("--at", required=True)
-    cal_add.add_argument("--for", dest="duration", type=int, default=30)
-    cal_list = command(cal_sub, "list")
-    cal_list.add_argument("--today", action="store_true", help="today only (the default)")
-    cal_rm = command(cal_sub, "rm")
-    cal_rm.add_argument("query")
-
-    task = command(sub, "task", help="agenda alias: add/list")
-    task_sub = task.add_subparsers(dest="task_cmd")
-    task_add = command(task_sub, "add")
-    task_add.add_argument("title", nargs="+", metavar="text")
-    command(task_sub, "list")
-
-    note = command(sub, "note", help="write to the inbox")
-    note.add_argument("note", metavar="text", help="the note to write")
-
-    init = command(sub, "init", help="write a config with absolute paths")
-    init.add_argument("--force", action="store_true", help="overwrite an existing config")
-
-    command(sub, "doctor", help="show config paths, the database and source health")
-    command(sub, "weather", help="fetch and cache the weather")
-
+    parser.add_argument(
+        "--preview",
+        metavar="WxH",
+        help="print the frame at a fixed size and exit",
+    )
+    parser.add_argument(
+        "--dump-note",
+        action="store_true",
+        dest="dump_note",
+        help="print the note model as JSON and exit",
+    )
+    parser.add_argument(
+        "--no-color",
+        action="store_true",
+        dest="no_color",
+        help="plain text (the plain preview is always plain)",
+    )
     return parser
+
+
+# ---------------------------------------------------------------------------
+# the demo note
+# ---------------------------------------------------------------------------
+
+
+def demo_note(now: datetime) -> tuple[list[str], int]:
+    """A note with every rail section, built from ``now`` rather than a date.
+
+    The shape follows the brief's 120x40 frame: an overdue stamp, a timed and an
+    all-day row today, the next ten days, something later, a stale block under a
+    marker nine days old, and an archive line that the rail must skip.
+    """
+    today = today_marker(now)
+    stale_marker = today_marker(now - timedelta(days=DEMO_STALE_DAYS))
+    tomorrow_word = WEEKDAYS[(now + timedelta(days=1)).weekday()]
+    overdue_day = (now - timedelta(days=3)).date().isoformat()
+    next_day = (now.date() + timedelta(days=DEMO_NEXT_DAYS)).isoformat()
+    later_day = (now.date() + timedelta(days=DEMO_LATER_DAYS)).isoformat()
+
+    lines = [
+        today,
+        "- [ ] apply to one job today",
+        "- [ ] dentist today 14:00 #health",
+        "read the attention paper, take notes",
+        f"- [ ] renew passport {overdue_day}",
+        "- [x] ship the parser fix",
+        "- [ ] gym every mon,wed 18:00",
+        f"- [ ] standup {tomorrow_word} 10:00",
+        f"- [ ] passport photo {next_day}",
+        f"- [ ] taxes {later_day}",
+        "",
+        stale_marker,
+        "- [ ] read CSAPP ch 3",
+        "- [ ] clean the desk",
+        "- [x] reply to the recruiter",
+        "",
+        ARCHIVE_MARKER,
+        "- [ ] an old thing, archived",
+    ]
+    return ensure_capture(lines, now)
+
+
+# ---------------------------------------------------------------------------
+# rendering
+# ---------------------------------------------------------------------------
+
+
+def render_text(
+    lines: list[str],
+    capture: int,
+    now: datetime,
+    width: int,
+    height: int,
+    *,
+    demo: bool = False,
+) -> str:
+    """One real frame, plain text: exactly ``height`` lines, no wider than ``width``."""
+    from .notebuf import Buffer, Pos
+    from .noterail import build_rail
+    from .noteui import render_frame
+
+    buffer = Buffer.from_lines(lines, Pos(capture, 0))
+    rail = build_rail(buffer.lines, now)
+    frame = render_frame(
+        buffer.lines,
+        buffer.cursor,
+        buffer.anchor,
+        rail,
+        now,
+        width,
+        height,
+        show_caret=False,
+        demo=demo,
+    )
+    return "\n".join(line.plain for line in frame.lines)
+
+
+def preview(path: Path, args: argparse.Namespace) -> None:
+    width, height = parse_size(args.preview)
+    now = datetime.now()
+    if args.demo:
+        lines, capture = demo_note(now)
+    else:
+        lines, capture = ensure_capture(Note.load(path).lines(), now)
+    sys.stdout.write(render_text(lines, capture, now, width, height, demo=args.demo) + "\n")
+
+
+# ---------------------------------------------------------------------------
+# dump
+# ---------------------------------------------------------------------------
+
+
+def _json_value(value: object) -> str:
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    return str(value)
+
+
+def dump_note(path: Path, now: datetime, *, demo: bool = False) -> None:
+    """The note as JSON: the raw line plus every field the parser lifted out."""
+    lines = demo_note(now)[0] if demo else Note.load(path).lines()
+    marker: date | None = None
+    parsed: list[dict[str, object]] = []
+    for text in lines:
+        info: LineInfo = parse_line(text, now, marker=marker)
+        if info.kind == "marker":
+            marker = info.marker
+        parsed.append(asdict(info))
+    payload = {"path": str(path), "lines": parsed}
+    print(json.dumps(payload, indent=2, default=_json_value))
+
+
+# ---------------------------------------------------------------------------
+# add: the one write
+# ---------------------------------------------------------------------------
+
+
+def add_line(path: Path, text: str, now: datetime) -> None:
+    """Put ``text`` on today's capture line, then save atomically.
+
+    ``ensure_capture`` puts today's marker at the top when it is missing and
+    returns the blank line under it (reusing one that is already there). The
+    text replaces that blank slot, so the newest line is always directly under
+    the marker and the file never grows a blank line per write.
+    """
+    note = Note.load(path)
+    lines, capture = ensure_capture(note.lines(), now)
+    lines[capture] = text
+    note.save(lines)
+    print(f"added · {path}")
+
+
+# ---------------------------------------------------------------------------
+# the app
+# ---------------------------------------------------------------------------
+
+
+def open_app(path: Path, *, demo: bool) -> None:
+    """Run the Textual app. Imported here so preview and dump stay Textual-free."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print(f"helm · {path}")
+        print("helm needs a terminal · try: helm --demo --preview 80x24")
+        return
+    from .noteapp import NoteApp
+
+    NoteApp(path, demo=demo).run()
 
 
 # ---------------------------------------------------------------------------
@@ -204,440 +250,30 @@ def build_parser() -> argparse.ArgumentParser:
 # ---------------------------------------------------------------------------
 
 
-def _open(argv: list[str] | None) -> tuple[argparse.Namespace, Config, Store]:
-    args = build_parser().parse_args(argv)
-    cfg = load_config()
-    # Demo mode must never touch the real database or source files.
-    store = Store(Path(":memory:")) if args.demo else Store(cfg.db_path)
-    return args, cfg, store
-
-
 def main(argv: list[str] | None = None) -> None:
-    args, cfg, store = _open(argv)
-    try:
-        _run(args, cfg, store)
-    finally:
-        store.close()
+    args = build_parser().parse_args(argv)
+    now = datetime.now()
+    path = note_path()
 
-
-def _run(args: argparse.Namespace, cfg: Config, store: Store) -> None:
-    if args.dump_state:
-        print(json.dumps(asdict(_legacy_state(args, cfg, store)), indent=2, default=str))
+    if args.dump_note:
+        dump_note(path, now, demo=args.demo)
         return
 
-    if args.dump_view:
-        print(json.dumps(asdict(_view(args, cfg, store)), indent=2, default=str))
-        return
+    if args.command is not None and args.command != "add":
+        _fail(f"unknown command {args.command!r} · helm has one: add")
 
-    # Commands that do not touch the agenda must not seed or read it.
-    if args.cmd == "weather":
-        current, detail = fetch_weather(cfg)
-        if current != "—":
-            store.cache_set("weather.current", current)
-            store.cache_set("weather.detail", detail)
-        print(f"{current} · {detail}")
-        return
-    if args.cmd == "note":
-        from .flow import add_note
-
-        print(f"noted {add_note(cfg.inbox_path, args.note)}")
-        return
-    if args.cmd == "init":
-        _init(args, cfg)
-        return
-    if args.cmd == "doctor":
-        _doctor(DEMO_CONFIG if args.demo else cfg, store, demo=args.demo)
-        return
-
-    agenda = _agenda(args, cfg, store)
-
-    if args.cmd == "add":
-        _add(agenda, " ".join(args.text))
-        return
-    if args.cmd == "list":
-        _list(agenda, now=datetime.now(), include_done=args.all)
-        return
-    if args.cmd == "done":
-        _done(agenda, args.query, args.minutes)
-        return
-    if args.cmd == "rm":
-        _rm(agenda, args.query)
-        return
-    if args.cmd == "edit":
-        _edit(agenda, args.query, " ".join(args.text))
-        return
-    if args.cmd == "log":
-        _log(agenda, args.minutes, " ".join(args.title))
-        return
-    if args.cmd == "receipt":
-        _receipt(agenda)
-        return
-    if args.cmd == "focus":
-        _focus(agenda, args.minutes)
-        return
-    if args.cmd == "cal":
-        _cal(args, agenda)
-        return
-    if args.cmd == "task":
-        _task(args, agenda)
-        return
-
-    if args.cmd == "now" or args.brief:
-        print(_now_line(agenda))
+    if args.command == "add":
+        text = " ".join(args.text).strip()
+        if not text:
+            _fail('nothing to add · try: helm add "dentist fri 14:00"')
+        add_line(path, text, now)
         return
 
     if args.preview:
-        _preview(args, agenda)
+        preview(path, args)
         return
 
-    if not is_tty() and not args.demo:
-        print(_now_line(agenda))
-        print("(helm needs a terminal for the full screen)")
-        return
-
-    from .app import HelmApp
-    from .theme import MONO
-
-    if args.demo:
-        tui = HelmApp(view=_view(args, cfg, store))
-    else:
-        tui = HelmApp(agenda=agenda, cfg=cfg, store=store)
-    if args.no_color:
-        tui.palette = MONO
-    tui.run()
-
-
-# ---------------------------------------------------------------------------
-# views
-# ---------------------------------------------------------------------------
-
-
-def _agenda(args: argparse.Namespace, cfg: Config, store: Store) -> Agenda:
-    return Agenda(store, DEMO_CONFIG if args.demo else cfg)
-
-
-def _legacy_state(args: argparse.Namespace, cfg: Config, store: Store) -> State:
-    return fake_state() if args.demo else build_state(cfg, store)
-
-
-def _view(args: argparse.Namespace, cfg: Config, store: Store) -> View:
-    if args.demo:
-        from .editor.demo import demo_view
-
-        return demo_view()
-    return Agenda(store, cfg).view()
-
-
-def _next_event(view: View) -> str | None:
-    for row in view.agenda:
-        if row.kind != "event" or row.due is None:
-            continue
-        end = row.due + timedelta(minutes=row.minutes or 30)
-        if end <= view.now:
-            continue
-        if row.due <= view.now:
-            return f"{row.title} until {end:%H:%M}"
-        return f"{row.title} at {row.due:%H:%M}"
-    return None
-
-
-def _now_line(agenda: Agenda) -> str:
-    view = agenda.view()
-    focus = view.focus
-    if focus is None:
-        return 'NOW  — nothing queued · add one: helm add "…"'
-    parts = [f"NOW  {focus.title}", f"{focus.minutes}m", focus.reason]
-    nxt = _next_event(view)
-    if nxt:
-        parts.append(nxt)
-    return " · ".join(parts)
-
-
-# ---------------------------------------------------------------------------
-# lookup
-# ---------------------------------------------------------------------------
-
-
-def _resolve(agenda: Agenda, query: str) -> Item:
-    """id prefix first, then exact title, then a unique substring."""
-    items = agenda.items()
-    needle = query.strip().lower()
-    attempts = (
-        [item for item in items if item.id.lower().startswith(needle)],
-        [item for item in items if item.title.lower() == needle],
-        [item for item in items if needle and needle in item.title.lower()],
-    )
-    for matches in attempts:
-        if len(matches) == 1:
-            return matches[0]
-        if len(matches) > 1:
-            listing = "\n  ".join(f"{item.id}  {item.title}" for item in matches[:8])
-            raise SystemExit(f"ambiguous {query!r} · {len(matches)} match:\n  {listing}")
-    raise SystemExit(f"no match for {query!r} · try: helm list")
-
-
-# ---------------------------------------------------------------------------
-# commands
-# ---------------------------------------------------------------------------
-
-
-def _add(agenda: Agenda, text: str) -> None:
-    item = agenda.add(text)
-    if item is None:
-        raise SystemExit("nothing to add")
-    when = format_when(item.due, item.all_day, datetime.now())
-    extra = f" · {item.minutes}m" if item.minutes else ""
-    print(f"added {item.id}: {item.title} · {when}{extra}")
-
-
-def _list(agenda: Agenda, *, now: datetime, include_done: bool = False) -> None:
-    items = agenda.store.list_items(include_done=include_done)
-    if not items:
-        print('— nothing queued · add one: helm add "…"')
-        return
-    for item in sorted(items, key=lambda item: _list_key(item, now)):
-        box = STATE_BOX.get(item.state, "○")
-        if item.due is not None and item.due < now and item.state != "DONE" and not item.all_day:
-            box = "!"
-        when = format_when(item.due, item.all_day, now)
-        line = f"{item.id}  {box}  {when:<16}  {item.title}"
-        for tag in item.tags:
-            line += f"  #{tag}"
-        if item.minutes:
-            line += f"  {item.minutes}m"
-        print(line)
-
-
-def _list_key(item: Item, now: datetime) -> tuple[int, datetime, str]:
-    """Today first, then overdue, then ahead, then someday; finished last."""
-    if item.state == "DONE":
-        return (4, item.due or datetime.max, item.title.lower())
-    if item.due is None:
-        return (3, datetime.max, item.title.lower())
-    day = item.due.date()
-    if day == now.date():
-        return (0, item.due, item.title.lower())
-    if day < now.date():
-        return (1, item.due, item.title.lower())
-    return (2, item.due, item.title.lower())
-
-
-def _done(agenda: Agenda, query: str, minutes: int | None) -> None:
-    item = _resolve(agenda, query)
-    logged = item.minutes if minutes is None else minutes
-    agenda.complete(item.id, minutes)
-    print(f"done {item.title} · {max(0, logged or 0)}m logged")
-    after = agenda.get(item.id)
-    if after is not None and after.state != "DONE":
-        print(f"↻ next {format_when(after.due, after.all_day, datetime.now()).lower()}")
-
-
-def _rm(agenda: Agenda, query: str) -> None:
-    item = _resolve(agenda, query)
-    if agenda.delete(item.id):
-        print(f"removed {item.title}")
-    else:
-        raise SystemExit(f"not found: {query!r}")
-
-
-def _edit(agenda: Agenda, query: str, text: str) -> None:
-    item = _resolve(agenda, query)
-    updated = agenda.update(item.id, text)
-    if updated is None:
-        raise SystemExit(f"not found: {query!r}")
-    when = format_when(updated.due, updated.all_day, datetime.now())
-    print(f"updated {updated.id}: {updated.title} · {when}")
-
-
-def _log(agenda: Agenda, minutes: int, title: str) -> None:
-    if minutes < 0:
-        raise SystemExit("minutes cannot be negative")
-    agenda.log(title, minutes)
-    print(f"logged {minutes}m · {title}")
-
-
-def _receipt(agenda: Agenda) -> None:
-    receipt = agenda.receipt()
-    if receipt.moves == 0:
-        print("last 7 days  ·  nothing logged yet — f starts a timer")
-        return
-    print("last 7 days")
-    today = datetime.now().date().isoformat()
-    for cell in receipt.days:
-        day = datetime.fromisoformat(cell.iso)
-        mark = "today" if cell.iso == today else ""
-        if cell.moves:
-            moves = f"{cell.moves} move" if cell.moves == 1 else f"{cell.moves} moves"
-            body = f"{moves:<9} {span(cell.minutes):>6}"
-        else:
-            body = "—"
-        print(f"  {day:%a %d %b}   {body}   {mark}".rstrip())
-    total = f"{receipt.moves} move" if receipt.moves == 1 else f"{receipt.moves} moves"
-    print(f"total          {total} · {span(receipt.minutes)}")
-    if receipt.best is not None:
-        best = datetime.fromisoformat(receipt.best.iso)
-        print(f"best           {best:%a %d %b} · {span(receipt.best.minutes)}")
-
-
-def _focus(agenda: Agenda, minutes: int | None) -> None:
-    view = agenda.view()
-    focus = view.focus
-    if focus is None:
-        print('FOCUS  — nothing queued · add one: helm add "…"')
-    else:
-        block = minutes or focus.minutes
-        print(f"FOCUS  {focus.title} · {block} min · {focus.reason}")
-    print("       press f in helm to start the timer")
-
-
-def _cal(args: argparse.Namespace, agenda: Agenda) -> None:
-    if args.cal_cmd == "add":
-        start = parse_when(args.at)
-        item = _add_event(agenda, args.title, start, args.duration)
-        print(
-            f"added {item.id}: {start:%Y-%m-%d %H:%M} {item.title} ({args.duration}m)"
-        )
-        return
-    if args.cal_cmd == "rm":
-        _rm(agenda, args.query)
-        return
-    _list(agenda, now=datetime.now())
-
-
-def _add_event(agenda: Agenda, title: str, start: datetime, minutes: int) -> Item:
-    """An event has an exact start, so it is added by clock, not by prose."""
-    item = agenda.add_event(title, start, minutes)
-    if item is None:
-        raise SystemExit("nothing to add")
-    return item
-
-
-def _task(args: argparse.Namespace, agenda: Agenda) -> None:
-    if args.task_cmd == "add":
-        _add(agenda, " ".join(args.title))
-        return
-    _list(agenda, now=datetime.now())
-
-
-# ---------------------------------------------------------------------------
-# preview
-# ---------------------------------------------------------------------------
-
-
-def _preview(args: argparse.Namespace, agenda: Agenda) -> None:
-    from .theme import DARK, MONO
-    from .ui import render_view
-
-    width, height = parse_size(args.preview)
-    view = _view(args, agenda.cfg, agenda.store)
-    palette = MONO if args.no_color or color_mode().value == "none" else DARK
-    console = Console(
-        width=width, height=height, color_system=None if palette is MONO else "auto"
-    )
-    console.print(render_view(view, width, height, palette=palette))
-
-
-# ---------------------------------------------------------------------------
-# config, doctor
-# ---------------------------------------------------------------------------
-
-
-def _init(args: argparse.Namespace, cfg: Config) -> None:
-    path = Path.home() / ".config" / "helm" / "config.toml"
-    if path.exists() and not args.force:
-        raise SystemExit(f"config already exists: {path} (use --force to overwrite)")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    base = Path.cwd()
-    body = f"""[weather]
-latitude = {cfg.latitude}
-longitude = {cfg.longitude}
-label = "{cfg.weather_label}"
-
-[day]
-start = "{cfg.day_start}"
-end = "{cfg.day_end}"
-
-[paths]
-tasks = "{(base / "tasks.md").resolve()}"
-progress = "{(base / "PROGRESS.md").resolve()}"
-inbox = "{(base / "inbox").resolve()}"
-db = "{cfg.db_path.expanduser().resolve()}"
-
-[refresh]
-seconds = {cfg.refresh_seconds}
-"""
-    path.write_text(body, encoding="utf-8")
-    print(f"wrote {path}")
-
-
-def _age(path: Path) -> str:
-    if not path.exists():
-        return "missing"
-    return f"{humanize_age(time.time() - path.stat().st_mtime)} old"
-
-
-def _health(name: str, where: str, describe: Callable[[], str]) -> None:
-    try:
-        detail = describe()
-    except Exception as exc:  # noqa: BLE001 - one bad source must not hide the rest
-        detail = f"unavailable · {exc}"
-    print(f"{name:<10} {where}  · {detail}")
-
-
-def _doctor(cfg: Config, store: Store, *, demo: bool) -> None:
-    config_path = Path.home() / ".config" / "helm" / "config.toml"
-    tail = "" if config_path.exists() else "  (missing · defaults)"
-    database = "(in memory · demo)" if demo else str(cfg.db_path)
-    count = store.item_count()
-    print(f"config     {config_path}{tail}")
-    print(f"database   {database}  · {count} {'item' if count == 1 else 'items'}")
-    print()
-
-    def tasks() -> str:
-        rows = parse_tasks(cfg.tasks_path)
-        if not cfg.tasks_path.exists():
-            return "missing · empty queue"
-        open_count = sum(1 for task in rows if not task.done)
-        if not rows:
-            return f"ok · no tasks · {_age(cfg.tasks_path)}"
-        return f"ok · {open_count} open · {len(rows) - open_count} done · {_age(cfg.tasks_path)}"
-
-    def learning() -> str:
-        progress = parse_progress(cfg.progress_path)
-        if not cfg.progress_path.exists():
-            return "missing · no lessons"
-        if not progress.total:
-            return f"ok · no rows · {_age(cfg.progress_path)}"
-        nxt = f" · next {progress.next_id}" if progress.next_id else ""
-        return f"ok · {progress.done}/{progress.total} lessons{nxt} · {_age(cfg.progress_path)}"
-
-    def inbox() -> str:
-        if not cfg.inbox_path.exists():
-            return "missing · empty"
-        stats = inbox_stats(cfg.inbox_path)
-        if not stats.count:
-            return f"ok · empty · {_age(cfg.inbox_path)}"
-        return f"ok · {stats.count} items · oldest {stats.oldest_days}d · {_age(cfg.inbox_path)}"
-
-    def commits() -> str:
-        repo = cfg.tasks_path.parent
-        count = git_commits(repo)
-        if count is None:
-            return "unavailable · not a git repo"
-        return f"ok · {count} commits this week · {repo}"
-
-    def weather() -> str:
-        current = store.cache_get("weather.current")
-        if not current:
-            return "unavailable · run helm weather"
-        age = store.cache_age_seconds("weather.current")
-        return f"ok · {current} · {humanize_age(age or 0)} old"
-
-    _health("tasks", str(cfg.tasks_path), tasks)
-    _health("learning", str(cfg.progress_path), learning)
-    _health("inbox", str(cfg.inbox_path), inbox)
-    _health("git", str(cfg.tasks_path.parent), commits)
-    _health("weather", "cache", weather)
+    open_app(path, demo=args.demo)
 
 
 if __name__ == "__main__":

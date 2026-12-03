@@ -1,4 +1,11 @@
-"""The whole visual system: one warm accent, five grays, no boxes."""
+"""The whole visual system: one warm accent, five grays, no boxes.
+
+The values are the v0.4 design brief's table, unchanged: the paper is
+``#0B0C0E``, the rail band ``#16181D``, and ``#E5B567`` is the only warm thing
+on screen. ``danger`` is for the one error line; ``success`` is kept only
+because v0.3 modules still import the palette, and v0.4 never uses it —
+finishing a line is a strike and a dim, not a reward.
+"""
 
 from __future__ import annotations
 
@@ -14,7 +21,7 @@ class Palette:
     faint: str = "#555B66"
     accent: str = "#E5B567"
     danger: str = "#E06C75"
-    success: str = "#8FBF7F"
+    success: str = "#8FBF7F"  # legacy only; v0.4 never calls `good`
     mono: bool = False
 
     def style(

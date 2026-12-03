@@ -1,0 +1,273 @@
+"""The v0.4 command surface, tested the way a shell uses it: subprocesses.
+
+Nothing here imports the renderer directly. Each test runs ``python -m helm``
+with ``PYTHONPATH=src`` and ``HELM_NOTE`` pointing into a temp directory, then
+asserts on the bytes the process wrote. That is the contract the rest of the
+build (the TTY check, the bench, a human) relies on.
+
+The preview tests are the only ones that need ``helm.noteui``; the render stream
+lands in parallel. Until it does they are reported as skipped, never faked.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from helm.note import parse_marker, today_marker
+from helm.textutil import cell_width
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+BENCH = ROOT / "scripts" / "bench_note.py"
+
+SIZES = {
+    "60x18": (60, 18),
+    "80x24": (80, 24),
+    "120x40": (120, 40),
+}
+
+HAS_RENDER = importlib.util.find_spec("helm.noteui") is not None
+
+needs_render = pytest.mark.skipif(
+    not HAS_RENDER,
+    reason="helm.noteui has not landed in this worktree yet",
+)
+
+
+def cli_env(note: Path) -> dict[str, str]:
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(SRC)
+    env["HELM_NOTE"] = str(note)
+    return env
+
+
+def run_cli(*args: str, note: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "helm", *args],
+        cwd=str(ROOT),
+        env=cli_env(note),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+
+# ---------------------------------------------------------------------------
+# preview: a real frame, exact at all three sizes
+# ---------------------------------------------------------------------------
+
+
+@needs_render
+@pytest.mark.parametrize("size", sorted(SIZES))
+def test_demo_preview_is_an_exact_frame(tmp_path: Path, size: str) -> None:
+    note = tmp_path / "helm.md"
+    result = run_cli("--demo", "--preview", size, note=note)
+    assert result.returncode == 0, result.stderr
+    assert "\x1b" not in result.stdout
+
+    width, height = SIZES[size]
+    lines = result.stdout.splitlines()
+    assert len(lines) == height
+    assert all(cell_width(line) <= width for line in lines)
+    # a demo must never create, read or write the real note
+    assert not note.exists()
+
+
+@needs_render
+def test_flags_are_accepted_after_the_command(tmp_path: Path) -> None:
+    note = tmp_path / "helm.md"
+    before = run_cli("--demo", "--preview", "80x24", note=note)
+    after = run_cli("--preview", "80x24", "--demo", note=note)
+    assert before.returncode == after.returncode == 0
+    assert before.stdout == after.stdout
+
+
+@needs_render
+def test_no_color_is_accepted_and_stays_plain(tmp_path: Path) -> None:
+    note = tmp_path / "helm.md"
+    result = run_cli("--demo", "--no-color", "--preview", "60x18", note=note)
+    assert result.returncode == 0, result.stderr
+    assert "\x1b" not in result.stdout
+    assert len(result.stdout.splitlines()) == 18
+
+
+# ---------------------------------------------------------------------------
+# dump: the note model as JSON
+# ---------------------------------------------------------------------------
+
+
+def test_dump_note_is_valid_json_with_parsed_fields(tmp_path: Path) -> None:
+    note = tmp_path / "helm.md"
+    marker = today_marker(datetime.now())
+    raw = [
+        marker,
+        "- [ ] dentist tomorrow 14:00 #health",
+        "read the attention paper, take notes",
+        "",
+    ]
+    # Note.save writes one final newline after the last line, so a trailing
+    # blank capture line is two newlines on disk. Match that shape exactly.
+    note.write_text("\n".join(raw) + "\n", encoding="utf-8")
+
+    result = run_cli("--dump-note", note=note)
+    assert result.returncode == 0, result.stderr
+
+    payload = json.loads(result.stdout)
+    assert payload["path"] == str(note)
+    lines = payload["lines"]
+    assert [line["text"] for line in lines] == raw
+
+    task = lines[1]
+    assert task["kind"] == "task"
+    assert task["title"] == "dentist"
+    assert task["all_day"] is False
+    assert task["repeat"] is None
+    assert task["tags"] == ["health"]
+    assert task["minutes"] is None
+    assert task["done"] is None
+    assert task["checked"] is False
+    assert task["due"] is not None  # ISO string, decoded by json only as text
+
+    assert lines[2]["kind"] == "prose"
+    assert lines[0]["kind"] == "marker"
+    assert lines[3]["kind"] == "blank"
+
+
+def test_dump_note_of_a_missing_file_is_empty_json(tmp_path: Path) -> None:
+    note = tmp_path / "nested" / "helm.md"
+    result = run_cli("--dump-note", note=note)
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload == {"path": str(note), "lines": []}
+    assert not note.exists()
+
+
+def test_demo_dump_reads_the_demo_and_never_the_note(tmp_path: Path) -> None:
+    note = tmp_path / "helm.md"
+    result = run_cli("--demo", "--dump-note", note=note)
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["path"] == str(note)
+    texts = [line["text"] for line in payload["lines"]]
+    assert any(text == "## archive" for text in texts)
+    assert not note.exists()
+
+
+# ---------------------------------------------------------------------------
+# add: one line, under today's marker, atomically
+# ---------------------------------------------------------------------------
+
+
+def test_add_writes_the_line_under_todays_marker(tmp_path: Path) -> None:
+    note = tmp_path / "nested" / "helm.md"
+    first = run_cli("add", "dentist fri 14:00 #health", note=note)
+    assert first.returncode == 0, first.stderr
+    assert f"added · {note}" in first.stdout
+
+    second = run_cli("add", "call nika about the referral", note=note)
+    assert second.returncode == 0, second.stderr
+
+    lines = note.read_text(encoding="utf-8").splitlines()
+    marker = lines[0]
+    assert marker.startswith("## ")
+    today = date.today()
+    assert parse_marker(marker, today) in {today, today - timedelta(days=1)}
+    assert lines.count(marker) == 1
+
+    # newest line first, directly under the marker
+    assert lines[1] == "call nika about the referral"
+    assert lines[2] == "dentist fri 14:00 #health"
+
+
+def test_add_is_idempotent_about_the_capture_scaffolding(tmp_path: Path) -> None:
+    note = tmp_path / "helm.md"
+    for _ in range(3):
+        result = run_cli("add", "same line, typed three times", note=note)
+        assert result.returncode == 0, result.stderr
+
+    lines = note.read_text(encoding="utf-8").splitlines()
+    today = date.today()
+    markers = [line for line in lines if parse_marker(line, today) == today]
+    assert len(markers) == 1
+    assert lines == [markers[0]] + ["same line, typed three times"] * 3
+
+
+def test_add_rejects_an_empty_line(tmp_path: Path) -> None:
+    note = tmp_path / "helm.md"
+    result = run_cli("add", note=note)
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "nothing to add" in result.stderr
+    assert not note.exists()
+
+
+# ---------------------------------------------------------------------------
+# the old surface is gone
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["list", "done", "rm", "edit", "log", "receipt", "focus", "now", "cal", "task", "weather"],
+)
+def test_old_commands_are_rejected(tmp_path: Path, command: str) -> None:
+    note = tmp_path / "helm.md"
+    result = run_cli(command, note=note)
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "unknown command" in result.stderr
+    assert len(result.stderr.strip().splitlines()) == 1
+    assert not note.exists()
+
+
+def test_help_lists_only_the_note_surface(tmp_path: Path) -> None:
+    result = run_cli("--help", note=tmp_path / "helm.md")
+    assert result.returncode == 0
+    assert "add" in result.stdout
+    assert "--preview" in result.stdout
+    assert "--dump-note" in result.stdout
+    assert "receipt" not in result.stdout
+    assert "focus" not in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# bench
+# ---------------------------------------------------------------------------
+
+
+@needs_render
+def test_bench_measures_a_small_note(tmp_path: Path) -> None:
+    env = cli_env(tmp_path / "helm.md")
+    result = subprocess.run(
+        [sys.executable, str(BENCH), "--lines", "200"],
+        cwd=str(ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+    payload = json.loads(result.stdout)
+    assert set(payload) == {
+        "lines",
+        "open_ms",
+        "compose_p50_ms",
+        "compose_p95_ms",
+        "rss_mb",
+    }
+    assert payload["lines"] == 200
+    assert payload["compose_p95_ms"] < 3.0
+    assert payload["rss_mb"] > 0
+    # the bench is a fixture, not a second note
+    assert not (tmp_path / "helm.md").exists()
