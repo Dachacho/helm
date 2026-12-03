@@ -808,7 +808,8 @@ def test_search_dims_non_matches_and_marks_the_hit():
         if DARK.accent in str(span.style) and span.start < divider
     )
     assert accent_cells == 1, f"{accent_cells} accent cells before the divider"
-    assert has_token(other, "pay rent", DARK.faint)
+    assert has_token(other, "pay rent", DARK.muted)
+    assert not has_token(other, "pay rent", DARK.faint)
 
     # The rail is the only thing that narrows.
     panel = rail_text(result, 120)
@@ -837,6 +838,11 @@ def test_strip_follows_the_caret_to_a_stale_row():
 
     stale = frame(80, 24, lines=lines, cursor=Pos(8, 0), rail=rail)
     assert "read CSAPP" in strip_text(stale, 80)
+    # The window clamps at the ends and fills: standing on the first rail row
+    # shows three rows, not one row and two blanks.
+    stood = frame(80, 24, lines=lines, cursor=Pos(2, 0), rail=rail)
+    filled = [row for row in strip_rows(stood, 80) if row.strip()]
+    assert len(filled) == 3, filled
     # The window ends on the caret's row; the rows above it come along.
     assert "clean the desk" in strip_text(frame(80, 24, lines=lines, cursor=Pos(9, 0), rail=rail), 80)
 
@@ -965,9 +971,10 @@ def test_keys_card_replaces_the_body():
     assert "ctrl-g" in text
     assert "ctrl-y" in text
     assert "ctrl-q" in text
-    # The compact card gives its closing line to the footer, not to a missing
-    # key: the body's thirteen rows are the title plus all twenty-three keys.
-    assert plain_rows(result)[-2].strip() == "any key closes"
+    # The compact card puts the way out on its title row and uses the footer
+    # for keys, so no frame row is left blank.
+    assert "any key closes" in plain_rows(result)[2]
+    assert plain_rows(result)[-1].strip(), "the bottom frame row is blank"
     assert "- [ ] apply to one job" not in text
 
 
@@ -1054,9 +1061,9 @@ def test_keys_card_last_row_any_key_closes():
     for width, height in SIZES:
         rows = plain_rows(frame(width, height, card=True))
         if width < CARD_TWO_COLUMN_MIN:
-            # The compact card spends its body on the keys and puts the way out
-            # in the footer.
-            assert rows[-2].strip() == "any key closes", (width, rows[-2:])
+            # The compact card puts the way out on its title row.
+            assert "any key closes" in rows[2], (width, rows[2])
+            assert rows[-1].strip(), "the bottom frame row is blank"
             continue
         # A card replaces the body *and* the strip, so it gets those rows back.
         body = 19 if width < PANEL_MIN_WIDTH else 35

@@ -1052,8 +1052,15 @@ class NoteApp(App[None]):
 
     def _complete(self) -> None:
         line = self.buffer.cursor.line
-        text = complete_text(self.buffer.lines[line], self.now)
+        before = self.buffer.lines[line]
+        text = complete_text(before, self.now)
         self._set_line(line, text)
+        if text == before:
+            return
+        if not parse_line(before, self.now).has_box:
+            # The first press only promotes; say so, because the footer's
+            # `done` label otherwise reads as a press that did nothing.
+            self._show_message("promoted · ctrl-d completes", seconds=NOTICE_SECONDS)
 
     def _rescue(self) -> None:
         """``ctrl-r``: re-date a stale or future line to today, and say so.

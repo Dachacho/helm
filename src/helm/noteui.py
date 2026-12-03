@@ -899,7 +899,7 @@ def _strip_window(rail: Rail, count: int, cursor_line: int | None) -> list[RailR
     index = rail.positions.get(cursor_line)
     if index is not None:
         start = max(0, index - count + 1)
-        return list(islice(_iter_rows(rail), start, index + 1))
+        return list(islice(_iter_rows(rail), start, start + count))
     if rail.positions:
         return head
     # A rail constructed by hand (tests, a synthetic frame): one scan.
@@ -977,7 +977,18 @@ def _card_rows(
     closes`` moves to the footer, which has the room the body does not. No key
     is ever dropped without saying so.
     """
-    rows: list[Text] = [Text("KEYS", style=palette.heading)]
+    rows: list[Text] = []
+    if compact:
+        # The way out shares the title row, so the card can show every key in
+        # the body and the frame's bottom row is never blank.
+        title = Text("KEYS", style=palette.heading)
+        closing = "any key closes"
+        gap = max(1, width - cell_len(title.plain) - cell_len(closing))
+        title.append(" " * gap)
+        title.append(closing, style=palette.quiet)
+        rows.append(title)
+    else:
+        rows.append(Text("KEYS", style=palette.heading))
     if height <= 1:
         return rows[: max(0, height)]
 
@@ -1074,7 +1085,7 @@ def _resize_notice(width: int, height: int) -> Frame:
     rows: list[Text] = [
         Text(fit("  helm", safe_width)),
         Text(fit(f"  needs 60x18 · this is {width}x{height}", safe_width), style=DARK.quiet),
-        Text(fit("  resize the window or press ctrl-q", safe_width), style=DARK.whisper),
+        Text(fit("  resize the window or press ctrl-q", safe_width), style=DARK.quiet),
     ]
     notice = [row for row in rows[: max(0, height)]]
     while len(notice) < height:
@@ -1245,7 +1256,10 @@ def render_frame(
                 if line_index == current_hit or line_index in hit_lines:
                     base = palette.body
                 else:
-                    base = palette.whisper
+                    # Muted, not faint: a dimmed line is still the note, and
+                    # #555B66 is 2.86:1 against the paper. The difference from
+                    # body text is enough to see; it must stay readable.
+                    base = palette.quiet
             elif kind not in {"task-done", "marker"} and age is None:
                 cached_spans = span_cache.get(line_index)
                 if cached_spans is None:
@@ -1324,8 +1338,7 @@ def render_frame(
         rows.extend(strip)
 
     rows.append(_rule(width, palette))
-    footer_message = "any key closes" if compact_card else message
-    rows.extend(_footer_rows(width, palette, read_only=read_only, message=footer_message))
+    rows.extend(_footer_rows(width, palette, read_only=read_only, message=message))
 
     if len(rows) < height:
         rows.extend(Text(" " * width) for _ in range(height - len(rows)))

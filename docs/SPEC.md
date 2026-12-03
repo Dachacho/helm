@@ -102,8 +102,8 @@ Order: **overdue** (oldest first) → **today** (timed before all-day) → **nex
 (undated open lines under a marker older than 7 days, oldest first).
 
 - Overdue is a muted age in words (`3d late`), never a red badge.
-- Rows are pointers to lines, not copies. `ctrl-n` walks them and puts the cursor
-  on the line. The rail never takes focus and is never editable in place. At
+- Rows are pointers to lines, not copies. `ctrl-n` walks them in rail order
+  (overdue first) and puts the cursor on the line. The rail never takes focus and is never editable in place. At
   strip widths the strip is a window that follows the caret's row — a stale row
   is reachable at 80×24 — and that row's title is bold, never gold.
 - No counts, no badges, no scores, no "23 more". A section with nothing is
@@ -285,7 +285,7 @@ normal, or command mode, and no `:` prompt.
 | `pgup` `pgdn` | one viewport |
 | `home` `end` / `ctrl-home` `ctrl-end` | line / note start and end |
 | `shift-arrow` / `ctrl-a` | extend selection / select the line |
-| `ctrl-d` | complete / uncomplete; on a plain line, promote to `- [ ]` first |
+| `ctrl-d` | complete / uncomplete; on a plain line, promote to `- [ ]` first and say `promoted · ctrl-d completes` |
 | `ctrl-r` | rescue: move a stale line to today and add `today`; re-date a future line to today; on a plain line say `nothing to rescue` |
 | `ctrl-shift-r` / `alt-r` / `ctrl-g` | archive / unarchive under `## archive` |
 | `ctrl-f` | find; `enter` next, `shift-enter` previous, `esc` close and select the hit |
@@ -301,8 +301,8 @@ normal, or command mode, and no `:` prompt.
 `ctrl` chords are only encoded by Kitty/Ghostty/WezTerm-class terminals;
 `alt-r`, `alt-z` and `F1` are the fallbacks. Nothing in the core loop depends on
 a shifted chord. The keys card shows every key at every size: at 60 it is two
-columns with a 13-cell key column and short labels, and `any key closes` moves
-to the footer, because dropping seven keys silently is worse than a shorter
+columns with a 13-cell key column and short labels, and `any key closes` shares
+the title row, because dropping seven keys silently is worse than a shorter
 label.
 
 `ctrl-g` archives/unarchives and `ctrl-y` redoes: one chord each that every
@@ -319,7 +319,9 @@ characters do nothing. Debounce 120 ms. No regex, no filters, no syntax. The
 band sits under the header: `find dentist█  1/1`. With two or more hits the band
 appends `enter next · shift-enter prev`, so the second hit is discoverable
 without the keys card. Non-matching lines dim in
-place; the rail narrows with the search. The current hit keeps body weight and
+place: a dimmed line is muted (`#9AA0AA`, 7.44:1), never faint, so it stays
+readable while the hits keep body weight; the rail narrows with the search. The
+current hit keeps body weight and
 the `▌` stays the only accent on its line. `esc` closes the band and lands the
 cursor on the current hit with its text selected; zero hits returns the cursor
 to where search opened.

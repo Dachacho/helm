@@ -97,14 +97,25 @@ class Rail:
         return None
 
     def next_after(self, line: int) -> RailRow | None:
-        """The next rail row below the caret, wrapping at the end of the note."""
+        """The next rail row in rail order, wrapping at the end.
+
+        ``ctrl-n`` walks the projection top-down: overdue, today, next, later,
+        stale. Walking the note's line numbers instead made a timed row come
+        before an overdue one and made the strip's window jump backwards. A
+        caret that is not on a rail row starts at the first row in rail order
+        that is below it, or at the top when there is none.
+        """
         rows = self.rows
         if not rows:
             return None
+        if self.positions and line in self.positions:
+            return rows[(self.positions[line] + 1) % len(rows)]
         below = [row for row in rows if row.line > line]
         if below:
+            if self.positions:
+                return min(below, key=lambda row: self.positions.get(row.line, 0))
             return min(below, key=lambda row: row.line)
-        return min(rows, key=lambda row: row.line)
+        return rows[0]
 
     def is_empty(self) -> bool:
         return not self.sections

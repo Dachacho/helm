@@ -210,7 +210,7 @@ def test_archive_lines_never_appear():
     assert rail.by_line(4) is None
 
 
-def test_next_after_walks_document_order_and_wraps():
+def test_next_after_walks_the_rail_top_down_and_wraps():
     rail = build_rail(
         [
             "## thu 03 dec",
@@ -227,12 +227,14 @@ def test_next_after_walks_document_order_and_wraps():
     assert rail.by_line(2) is not None and rail.by_line(2).section == "today"
     assert rail.by_line(3) is None
 
-    assert rail.next_after(0).line == 1
-    assert rail.next_after(1).line == 2
-    assert rail.next_after(2).line == 4
-    assert rail.next_after(4).line == 5
-    assert rail.next_after(5).line == 1
-    assert rail.next_after(99).line == 1
+    # Rail order, not note order: overdue comes first, then today, next, stale.
+    assert rail.next_after(0).line == 4
+    assert rail.next_after(4).line == 2
+    assert rail.next_after(2).line == 1
+    assert rail.next_after(1).line == 5
+    assert rail.next_after(5).line == 4  # wraps
+    assert rail.next_after(3).line == 4  # off-rail, below: first in rail order
+    assert rail.next_after(99).line == 4
 
 
 def test_reminders_and_repeating_prose_appear_but_plain_bullets_do_not():

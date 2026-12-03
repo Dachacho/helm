@@ -541,6 +541,44 @@ async def test_ctrl_n_reaches_stale_rows_and_the_strip_follows(tmp_path: Path) -
 # ---------------------------------------------------------------------------
 
 
+async def test_ctrl_n_walks_the_rail_in_rail_order(tmp_path: Path) -> None:
+    """Overdue comes first, even when its note line is lower than today's."""
+    path = seeded(
+        tmp_path,
+        today_marker(datetime.now()),
+        "",
+        "- [ ] dentist today 14:00",
+        "- [ ] apply today",
+        "",
+        "## tue 24 nov",
+        "- [ ] read CSAPP",
+        "- [ ] renew passport 2026-11-30",
+    )
+    app = NoteApp(path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        rows = await until(lambda: app.rail.rows, "the rail never built")
+        assert rows[0].section == "overdue"
+
+        await pilot.press("ctrl+n")
+        await pilot.pause()
+        assert app.buffer.cursor.line == rows[0].line
+        assert rows[0].line == path.read_text(encoding="utf-8").splitlines().index(
+            "- [ ] renew passport 2026-11-30"
+        )
+
+
+async def test_ctrl_d_says_when_it_only_promoted(tmp_path: Path) -> None:
+    app = NoteApp(tmp_path / "helm.md")
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        await type_text(pilot, "read the attention paper")
+        await pilot.press("ctrl+d")
+        await pilot.pause()
+        assert app.buffer.lines[1] == "- [ ] read the attention paper"
+        assert "promoted · ctrl-d completes" in screen(app)
+
+
 async def test_undo_and_redo_round_trip(tmp_path: Path) -> None:
     app = NoteApp(tmp_path / "helm.md")
     async with app.run_test(size=(80, 24)) as pilot:

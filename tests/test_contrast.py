@@ -100,6 +100,30 @@ def test_a_done_line_is_at_least_four_point_five_to_one_at_every_size() -> None:
             assert ratio >= 4.5, f"{width}x{height}: done is {ratio:.2f}:1 ({style})"
 
 
+def test_a_dimmed_search_non_match_is_still_readable() -> None:
+    lines = [
+        "## thu 03 dec",
+        "",
+        "- [ ] dentist today 14:00",
+        "- [ ] pay rent today",
+    ]
+    result = frame(
+        120,
+        40,
+        lines,
+        query="dentist",
+        hits=[2],
+        hit_index=0,
+        search_open=True,
+    )
+    row = row_with(result, "pay rent")
+    styles = styles_for(row, "pay rent")
+    assert styles
+    for style in styles:
+        ratio = contrast(foreground(style), PAPER)
+        assert ratio >= 4.5, f"a non-match is {ratio:.2f}:1 ({style})"
+
+
 def test_the_unreadable_note_path_is_body_text() -> None:
     error = "note unavailable · ctrl-l retry\n~/helm.md"
     result = render_frame(
