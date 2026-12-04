@@ -685,7 +685,9 @@ MOTIONS: frozenset[str] = frozenset(
 )
 
 
-def run_sequence(lines: list[str], cursor: Pos, actions: list[Action], seed: int) -> None:
+def run_sequence(
+    lines: list[str], cursor: Pos, actions: list[Action], seed: int, case: int
+) -> None:
     """Replay one sequence and assert every undo/redo invariant it must hold."""
     buf = Buffer.from_lines(lines, cursor)
     initial = state(buf)
@@ -695,46 +697,46 @@ def run_sequence(lines: list[str], cursor: Pos, actions: list[Action], seed: int
         if not apply_action(buf, action):
             continue
         trail = actions[: index + 1]
-        check_buffer(buf, seed, 0, trail)
+        check_buffer(buf, seed, case, trail)
         after = state(buf)
         if action.kind in MOTIONS:
             assert after[0] == before[0], (
-                f"seed={seed} trail={fmt(trail)}: the movement {action.kind} "
-                f"changed the note text ({before[0]!r} -> {after[0]!r})"
+                f"seed={seed} case={case} trail={fmt(trail)}: the movement "
+                f"{action.kind} changed the note text ({before[0]!r} -> {after[0]!r})"
             )
         if action.kind in ("undo", "redo"):
             assert after[0] in seen, (
-                f"seed={seed} trail={fmt(trail)}: {action.kind} restored lines that "
-                f"were never observed: {after[0]!r}"
+                f"seed={seed} case={case} trail={fmt(trail)}: {action.kind} restored "
+                f"lines that were never observed: {after[0]!r}"
             )
         seen.add(after[0])
         if action.kind == "undo" and after != before:
             clone = copy.deepcopy(buf)
             clone.redo()
             assert state(clone) == before, (
-                f"seed={seed} trail={fmt(trail)}: redo after undo did not restore "
-                f"{before!r}, got {state(clone)!r}"
+                f"seed={seed} case={case} trail={fmt(trail)}: redo after undo did "
+                f"not restore {before!r}, got {state(clone)!r}"
             )
     while buf._undo:
         buf.undo()
     assert state(buf) == initial, (
-        f"seed={seed} initial={initial!r} actions={fmt(actions)}: undoing everything "
-        f"left {state(buf)!r}"
+        f"seed={seed} case={case} initial={initial!r} actions={fmt(actions)}: "
+        f"undoing everything left {state(buf)!r}"
     )
 
 
 def sequence_fails(
-    lines: list[str], cursor: Pos, actions: list[Action], seed: int
+    lines: list[str], cursor: Pos, actions: list[Action], seed: int, case: int
 ) -> bool:
     try:
-        run_sequence(lines, cursor, actions, seed)
+        run_sequence(lines, cursor, actions, seed, case)
     except AssertionError:
         return True
     return False
 
 
 def shrink(
-    lines: list[str], cursor: Pos, actions: list[Action], seed: int
+    lines: list[str], cursor: Pos, actions: list[Action], seed: int, case: int
 ) -> list[Action]:
     """Greedily remove actions while the same failure still reproduces."""
     best = list(actions)
@@ -743,7 +745,7 @@ def shrink(
         progress = False
         for index in range(1, len(best)):
             candidate = best[:index] + best[index + 1 :]
-            if sequence_fails(lines, cursor, candidate, seed):
+            if sequence_fails(lines, cursor, candidate, seed, case):
                 best = candidate
                 progress = True
                 break
@@ -758,9 +760,9 @@ def test_undo_sequences_never_lose_or_corrupt_state(seed: int) -> None:
         cursor = gen_cursor(rng, lines)
         actions = gen_actions(rng, rng.randint(6, 18))
         try:
-            run_sequence(lines, cursor, actions, seed)
+            run_sequence(lines, cursor, actions, seed, case)
         except AssertionError as exc:
-            minimal = shrink(lines, cursor, actions, seed)
+            minimal = shrink(lines, cursor, actions, seed, case)
             raise AssertionError(
                 f"seed={seed} case={case} initial={lines!r} cursor={cursor!r} "
                 f"minimal_actions={fmt(minimal)}: {exc}"
@@ -1113,18 +1115,37 @@ def test_line_home_and_line_end_toggle_and_clamp(seed: int) -> None:
         )
         assert 0 <= end.cursor.col <= len(line), f"{label}: line_home left the line"
 
-        # A narrow row is irrelevant: both are logical-line operations.
+        # The logical methods ignore wrapping; the width-taking row methods
+        # follow the row the caret is on. The width is what makes them differ.
         width = rng.randint(1, 12)
-        narrow = Buffer.from_lines(lines, cursor)
-        narrow.line_end()
-        assert narrow.cursor.col == len(narrow.lines[narrow.cursor.line]), (
+        line = lines[cursor.line]
+        spans = wrap_line(line, width)
+        logical = Buffer.from_lines(lines, cursor)
+        logical.line_end()
+        assert logical.cursor.col == len(line), (
             f"{label} width={width}: line_end followed the wrapped row, not the line"
         )
-        narrow.goto(cursor)
-        narrow.line_home()
-        assert narrow.cursor.col == first_non_blank(
-            narrow.lines[narrow.cursor.line]
-        ), f"{label} width={width}: line_home followed the wrapped row"
+        logical.goto(cursor)
+        logical.line_home()
+        assert logical.cursor.col == first_non_blank(line), (
+            f"{label} width={width}: line_home followed the wrapped row, not the line"
+        )
+
+        visual = Buffer.from_lines(lines, cursor)
+        row_index = max(
+            index for index, (start, _) in enumerate(spans) if start <= visual.cursor.col
+        )
+        visual.end(width=width)
+        assert visual.cursor.col == spans[row_index][1], (
+            f"{label} width={width}: end(width) did not stop at the caret row's end "
+            f"({visual.cursor!r}, expected {spans[row_index][1]})"
+        )
+        visual.goto(cursor)
+        visual.home(width=width)
+        assert visual.cursor.col == spans[row_index][0], (
+            f"{label} width={width}: home(width) did not stop at the caret row's "
+            f"start ({visual.cursor!r}, expected {spans[row_index][0]})"
+        )
 
         # The v0.4 row home is still idempotent and lands on a wrap boundary.
         row = Buffer.from_lines(lines, cursor)
