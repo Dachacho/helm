@@ -216,10 +216,11 @@ class RenderCache:
                 if day is not None:
                     marker = day
                     if day == today:
-                        if today_index is None:
-                            today_index = index
-                        elif block_end is None:
-                            block_end = index
+                        # A note can span years, so several markers may resolve
+                        # to today. Today's block is the last one; the last
+                        # marker wins and its block starts the capture search.
+                        today_index = index
+                        block_end = None
                     elif today_index is not None and block_end is None:
                         block_end = index
                 markers.append(marker)
@@ -733,7 +734,10 @@ def _capture_line(lines: Sequence[str], today: date, order: Sequence[int]) -> in
         next_text = lines[following]
         if next_text.strip().lower() == ARCHIVE_MARKER:
             return index
-        if parse_marker(next_text, today) is not None:
+        next_day = parse_marker(next_text, today)
+        # Several markers may resolve to today (a note crossing years); only a
+        # different day after the blank proves this is the end of today's block.
+        if next_day is not None and next_day != today:
             return index
     return None
 

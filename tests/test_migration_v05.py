@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 from textual.pilot import Pilot
 
+from helm.__main__ import add_line
 from helm.note import Note, needs_reorder, reorder_lines, today_marker
 from helm.noteapp import REORDER_FAILED, REORDER_MESSAGE, NoteApp
 from helm.notebuf import Pos
@@ -107,6 +108,22 @@ def test_reorder_is_chronological_and_keeps_the_archive_last() -> None:
 def test_reorder_preserves_every_non_blank_line() -> None:
     body = reorder_lines(NEWEST_FIRST, NOW)
     assert Counter(nonblank(body)) == Counter(nonblank(NEWEST_FIRST))
+
+
+def test_add_writes_in_the_last_same_date_block(tmp_path: Path) -> None:
+    """``helm add`` uses the same last-marker rule as the app's capture line."""
+    path = seeded(
+        tmp_path,
+        "## thu 03 dec",
+        "- [ ] old",
+        "",
+        "## wed 03 dec",
+        "- [ ] today",
+    )
+    add_line(path, "- [ ] x", NOW)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert lines[-1] == "- [ ] x"
+    assert lines.index("- [ ] old") < lines.index("- [ ] today") < lines.index("- [ ] x")
 
 
 def test_a_chronological_note_is_untouched() -> None:

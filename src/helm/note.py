@@ -325,18 +325,21 @@ def _archive_start(lines: Sequence[str]) -> int:
 
 
 def _find_marker(lines: Sequence[str], day: date) -> int | None:
-    """The first day marker for ``day`` above ``## archive``.
+    """The last day marker for ``day`` above ``## archive``.
 
-    The archive is a hard boundary: a line below it is archived, so a day
-    marker down there is not a block in the note's calendar and must never
-    receive today's capture line.
+    A note may span years, and ``parse_marker`` resolves both ``## mon 04 dec``
+    (last year) and ``## fri 04 dec`` (today) to today's date. In a
+    chronological note today's block is the last one, so the last match wins;
+    the first match would put the capture line inside an older block. The
+    archive is a hard boundary: a marker below it is archived content.
     """
+    found: int | None = None
     for index, text in enumerate(lines):
         if _is_archive(text):
-            return None
+            return found
         if parse_marker(text, day) == day:
-            return index
-    return None
+            found = index
+    return found
 
 
 def _block_end(lines: Sequence[str], marker_index: int, now: datetime) -> int:

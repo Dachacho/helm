@@ -419,6 +419,33 @@ def test_capture_never_treats_a_marker_below_the_archive_as_today() -> None:
     assert body[archive:] == malformed
 
 
+def test_capture_uses_the_last_marker_that_resolves_to_today() -> None:
+    """A note can cross years, so two markers may resolve to the same date."""
+    lines = ["## thu 03 dec", "- [ ] old", "", "## wed 03 dec", "- [ ] today"]
+    body, capture = ensure_capture(lines, NOW)
+    assert body == [*lines, ""]
+    assert capture == len(lines)
+    assert body[capture - 1] == "- [ ] today"
+
+    again, index = ensure_capture(body, NOW)
+    assert (again, index) == (body, capture)
+
+
+def test_capture_uses_the_last_of_three_same_date_markers() -> None:
+    lines = ["## sat 03 dec", "- a", "## fri 03 dec", "- b", "## thu 03 dec", "- c"]
+    body, capture = ensure_capture(lines, NOW)
+    assert body[-1] == ""
+    assert capture == len(lines)
+    assert body[capture - 1] == "- c"
+
+
+def test_capture_ignores_same_date_markers_below_the_archive() -> None:
+    lines = [MARKER, "- [ ] above", "", ARCHIVE_MARKER, MARKER, "- [ ] archived"]
+    body, capture = ensure_capture(lines, NOW)
+    assert body == lines
+    assert capture == 2
+
+
 # ---------------------------------------------------------------------------
 # marker_above and stale age
 # ---------------------------------------------------------------------------

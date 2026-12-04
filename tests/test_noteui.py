@@ -334,6 +334,18 @@ def test_capture_is_never_found_below_the_archive():
     assert cache.capture is None
 
 
+def test_capture_uses_the_last_same_date_block():
+    """Two markers can resolve to today; the last block owns the capture line."""
+    lines = ["## thu 03 dec", "- [ ] old", "", "## wed 03 dec", "- [ ] today", ""]
+    result = frame(60, 18, lines=lines, cursor=Pos(len(lines) - 1, 0), show_caret=True)
+    rows = plain_rows(result)
+    ghost_rows = [index for index, row in enumerate(rows) if GHOST in row]
+    assert len(ghost_rows) == 1
+    assert "today" in rows[ghost_rows[0] - 1]
+    cache = RenderCache.build(lines, NOW, width=text_width(60))
+    assert cache.capture == len(lines) - 1
+
+
 def test_caret_is_none_without_show_caret():
     assert frame(60, 18).caret is None
 

@@ -502,8 +502,8 @@ def test_reorder_is_idempotent_and_loss_free_over_adversarial_shapes() -> None:
         (
             "duplicate today markers",
             [MARK, "- [ ] a", MARK, "- [ ] b"],
-            [MARK, "- [ ] a", "", MARK, "- [ ] b"],
-            2,
+            [MARK, "- [ ] a", MARK, "- [ ] b", ""],
+            4,
         ),
         (
             "no today marker",
