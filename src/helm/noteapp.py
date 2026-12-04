@@ -108,6 +108,14 @@ RAIL_NOW = 0.01
 CLOCK_SECONDS = 30
 #: Six visual lines for ``alt``-arrow, as the interaction note specifies.
 JUMP_LINES = 6
+#: The scroll margin: rows of context kept between the caret and the body edge.
+#: A ten-row body (60x18) holds two; a taller one holds three.
+MARGIN_ROWS_TIGHT = 2
+MARGIN_ROWS_WIDE = 3
+#: Bodies at or under this height get the tight margin.
+MARGIN_TIGHT_MAX_ROWS = 12
+#: How many rows one wheel notch moves the caret (and so the viewport).
+WHEEL_ROWS = 3
 #: ``tab`` inserts spaces; it never moves focus.
 TAB_SPACES = "  "
 
@@ -667,6 +675,18 @@ class NoteApp(App[None]):
         self._paint_pending = False
         self._paint_now()
 
+    def _scroll_margin(self) -> int:
+        """Rows of context to keep around the caret, in the current state.
+
+        Only the note body has a caret to keep off the edge: the read-only body
+        and the keys card have no note on screen, so they get no margin.
+        """
+        if self.read_only or self.card:
+            return 0
+        if self._viewport_rows() <= MARGIN_TIGHT_MAX_ROWS:
+            return MARGIN_ROWS_TIGHT
+        return MARGIN_ROWS_WIDE
+
     def _paint_now(self, width: int | None = None, height: int | None = None) -> None:
         if not self.is_mounted:
             return
@@ -691,6 +711,8 @@ class NoteApp(App[None]):
             extra["read_only"] = self.read_only
         if "rail_ready" in _FRAME_PARAMS:
             extra["rail_ready"] = self.rail_ready
+        if "margin" in _FRAME_PARAMS:
+            extra["margin"] = self._scroll_margin()
 
         self.frame = render_frame(
             self.buffer.lines,
