@@ -225,6 +225,43 @@ def _word_left_pos(lines: Sequence[str], pos: Pos) -> Pos:
     return Pos(line, col)
 
 
+def _word_span_at(text: str, index: int) -> tuple[int, int]:
+    """The word containing code point ``index``, as ``(start, end)``.
+
+    The word is the one word motion steps over: a maximal run of ASCII
+    letters/digits/underscore, or one non-ASCII letter (each CJK character is
+    its own word). ``end`` is pushed out over the cluster that rides on the last
+    character — a combining mark, variation selector, skin tone or ZWJ chain —
+    so a selection never ends inside a glyph.
+    """
+    if _is_word_char(text[index]):
+        start = index
+        while start > 0 and _is_word_char(text[start - 1]):
+            start -= 1
+        end = index + 1
+        while end < len(text) and _is_word_char(text[end]):
+            end += 1
+        return start, _cluster_end(text, end - 1)
+    return index, _cluster_end(text, index)
+
+
+def _word_span_before(text: str, col: int) -> tuple[int, int] | None:
+    """The word that ends at ``col``, or ``None`` when no word does.
+
+    A caret at the end of a word belongs to that word, not to the next one: the
+    character just before the caret decides. A cluster tail there (a mark, a
+    selector, a skin tone, a joiner) is stepped over to its base first.
+    """
+    if col <= 0:
+        return None
+    index = col - 1
+    while index > 0 and (text[index] == _ZWJ or _is_extender(text[index])):
+        index -= 1
+    if not _is_word_start(text[index]):
+        return None
+    return _word_span_at(text, index)
+
+
 def _is_paragraph_break(text: str) -> bool:
     """True for the lines paragraph motion stops on: blank or a day marker."""
     return not text.strip() or text.startswith("## ")
@@ -1135,6 +1172,35 @@ class Buffer:
         self._close_run()
         self.anchor = Pos(self.cursor.line, 0)
         self.cursor = Pos(self.cursor.line, len(self.lines[self.cursor.line]))
+
+    def select_word(self, pos: Pos | None = None) -> None:
+        """Select the word under ``pos`` (default: the caret), caret at its end.
+
+        The word is the one ``word_left``/``word_right`` move over: a maximal
+        run of ASCII letters/digits/underscore, or one non-ASCII letter (each CJK
+        character is its own word); punctuation, whitespace and symbols are not
+        words. A caret at the end of a word selects that word and not the next;
+        a caret inside a word selects the whole word. The anchor goes to the
+        word's first character and the caret to its end — the editor convention a
+        double-click expects.
+
+        Nothing under the caret (an empty line, whitespace, a symbol, an emoji or
+        a line end past the text) clears the selection instead of leaving an
+        empty range, so a double-click on blank paper never leaves a zero-width
+        selection behind; the caret does not move in that case.
+        """
+        self._close_run()
+        target = _clamp_pos(self.lines, self.cursor if pos is None else pos)
+        text = self.lines[target.line]
+        span = _word_span_before(text, target.col)
+        if span is None and target.col < len(text) and _is_word_start(text[target.col]):
+            span = _word_span_at(text, target.col)
+        if span is None:
+            self.clear_selection()
+            return
+        start, end = span
+        self.anchor = Pos(target.line, start)
+        self.cursor = Pos(target.line, end)
 
     def clear_selection(self) -> None:
         """Drop the selection without moving the caret or touching text."""

@@ -540,3 +540,146 @@ def test_home_and_end_are_untouched() -> None:
     assert buffer.cursor == Pos(0, 8)
     buffer.home(width=4)
     assert buffer.cursor == Pos(0, 4)
+
+
+# ---------------------------------------------------------------------------
+# select the word under the caret (double-click)
+# ---------------------------------------------------------------------------
+
+
+def selected(buffer: Buffer) -> str:
+    return buffer.selected_text()
+
+
+def test_select_word_selects_the_whole_word() -> None:
+    buffer = buf("hello world", 2)
+    buffer.select_word()
+    assert buffer.anchor == Pos(0, 0)
+    assert buffer.cursor == Pos(0, 5)
+    assert selected(buffer) == "hello"
+
+
+def test_select_word_at_the_end_of_a_word_takes_that_word() -> None:
+    buffer = buf("hello world", 5)
+    buffer.select_word()
+    assert selected(buffer) == "hello"
+    assert (buffer.anchor, buffer.cursor) == (Pos(0, 0), Pos(0, 5))
+
+
+def test_select_word_at_the_start_of_a_word_takes_it() -> None:
+    buffer = buf("hello world", 6)
+    buffer.select_word()
+    assert (buffer.anchor, buffer.cursor) == (Pos(0, 6), Pos(0, 11))
+    assert selected(buffer) == "world"
+
+
+def test_select_word_matches_the_span_word_motion_uses() -> None:
+    for text, col in (
+        ("hello, world", 8),
+        ("#tag", 2),
+        ("- [ ] apply", 8),
+        ("2026-12-05", 6),
+        ("café", 1),
+        ("你好世界", 2),
+        ("a  b", 0),
+    ):
+        buffer = Buffer.from_lines([text], Pos(0, col))
+        buffer.select_word()
+        start, end = buffer.anchor, buffer.cursor
+        assert start is not None
+        moved = Buffer.from_lines([text], Pos(0, col))
+        moved.word_left()
+        assert moved.cursor == start, (text, col, start)
+        moved.word_right()
+        assert moved.cursor == end, (text, col, end)
+
+
+def test_select_word_on_punctuation_selects_nothing() -> None:
+    for text, col in (("hello, world", 6), ("#tag", 0), ("- [ ] apply", 0), ("hello,", 6), ("a - b", 2)):
+        buffer = Buffer.from_lines([text], Pos(0, col))
+        buffer.select_word()
+        assert buffer.selection() is None, (text, col)
+        assert buffer.anchor is None
+        assert buffer.cursor == Pos(0, col), "a clear must not move the caret"
+
+
+def test_select_word_selects_one_cjk_character() -> None:
+    assert_span("你好世界", 0, 0, 1)
+    assert_span("你好世界", 1, 0, 1)
+    assert_span("你好世界", 2, 1, 2)
+    assert_span("你好世界", 4, 3, 4)
+
+
+def assert_span(text: str, col: int, start: int, end: int) -> None:
+    buffer = Buffer.from_lines([text], Pos(0, col))
+    buffer.select_word()
+    assert (buffer.anchor, buffer.cursor) == (Pos(0, start), Pos(0, end)), (text, col)
+    assert selected(buffer) == text[start:end]
+
+
+def test_select_word_treats_an_emoji_as_a_separator() -> None:
+    # "a 🎉 b": the emoji is a symbol, not a word; the spaces beside it select
+    # nothing, while the caret at the end of "a" belongs to "a".
+    for col in (2, 3):
+        buffer = Buffer.from_lines(["a 🎉 b"], Pos(0, col))
+        buffer.select_word()
+        assert buffer.selection() is None, col
+    assert_span("a 🎉 b", 4, 4, 5)
+    assert_span("a 🎉 b", 1, 0, 1)
+    assert_span("a 🎉 b", 0, 0, 1)
+
+
+def test_select_word_on_whitespace_selects_nothing() -> None:
+    for text, col in (("   ", 1), ("", 0), ("one  two", 4), ("abc  ", 5)):
+        buffer = Buffer.from_lines([text], Pos(0, col))
+        buffer.select_word()
+        assert buffer.selection() is None, (text, col)
+        assert buffer.anchor is None
+
+
+def test_select_word_at_a_line_end() -> None:
+    assert_span("abc", 3, 0, 3)
+    buffer = Buffer.from_lines(["abc  "], Pos(0, 5))
+    buffer.select_word()  # past the word, on the trailing spaces
+    assert buffer.selection() is None
+
+
+def test_select_word_with_an_explicit_pos() -> None:
+    buffer = Buffer.from_lines(["one", "two three"], Pos(0, 1))
+    buffer.select_word(Pos(1, 6))
+    assert (buffer.anchor, buffer.cursor) == (Pos(1, 4), Pos(1, 9))
+    assert selected(buffer) == "three"
+
+
+def test_select_word_clamps_an_out_of_range_pos() -> None:
+    buffer = Buffer.from_lines(["one", "two three"], Pos(0, 1))
+    buffer.select_word(Pos(9, 99))  # clamped to the end of the last line
+    assert (buffer.anchor, buffer.cursor) == (Pos(1, 4), Pos(1, 9))
+    assert selected(buffer) == "three"
+
+
+def test_select_word_clears_a_selection_it_cannot_replace() -> None:
+    buffer = Buffer.from_lines(["one  two"], Pos(0, 0))
+    buffer.goto(Pos(0, 3), extend=True)
+    assert buffer.selection() is not None
+    buffer.select_word(Pos(0, 4))  # between two spaces: no word
+    assert buffer.selection() is None
+    assert buffer.anchor is None
+    assert buffer.cursor == Pos(0, 3)
+
+
+def test_select_word_keeps_a_combining_mark_with_its_base() -> None:
+    # "e" plus a combining acute is one cluster; the selection never ends
+    # between the base and its mark.
+    assert_span("e\u0301", 0, 0, 2)
+    assert_span("e\u0301", 1, 0, 2)
+    assert_span("e\u0301", 2, 0, 2)
+
+
+def test_select_word_closes_the_typing_run() -> None:
+    buffer = Buffer.from_lines(["hello"], Pos(0, 0))
+    buffer.insert("x", run=True)
+    buffer.select_word(Pos(0, 0))
+    assert selected(buffer) == "xhello"
+    buffer.insert("y", run=True)  # replaces the selection: a new step
+    assert snapshots(buffer) == 2
