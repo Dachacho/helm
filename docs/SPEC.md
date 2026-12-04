@@ -613,9 +613,8 @@ else.
 | `helm --version` | `helm 0.5.0` |
 
 `--demo` never reads or writes the real note; it builds a sample note relative
-to the clock, so the frame is honest on any day. `--no-color` is accepted and
-ignored by the plain preview. Those flags and `--version` are the whole
-surface: any other command exits 2 with
+to the clock, so the frame is honest on any day. Those flags and `--version`
+are the whole surface: any other command exits 2 with
 `unknown command '…' · helm has one: add`.
 
 ---

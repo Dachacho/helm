@@ -97,12 +97,6 @@ def build_parser() -> argparse.ArgumentParser:
         dest="dump_note",
         help="print the note model as JSON and exit",
     )
-    parser.add_argument(
-        "--no-color",
-        action="store_true",
-        dest="no_color",
-        help="plain text (the plain preview is always plain)",
-    )
     return parser
 
 
