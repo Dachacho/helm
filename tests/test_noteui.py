@@ -1392,6 +1392,50 @@ def test_50k_render_touches_only_the_visible_window(monkeypatch):
     assert p95 < 0.003, f"p95 {p95 * 1e3:.2f} ms"
 
 
+def test_the_uncached_caret_scan_does_not_price_a_plain_line(monkeypatch):
+    """A plain line never asks for a hanging indent; only a bullet can hang.
+
+    The caret's uncached row scan wraps every line before it, and the indent
+    lookup used to run a regex for each one. The guard is the call count: a
+    note of plain lines must not call `_hanging_indent` per line, and a note
+    with a bullet every ten lines calls it at most once per bullet per scan.
+    """
+    from helm import noteui
+
+    calls = {"n": 0}
+    real = noteui._hanging_indent
+
+    def counted(text: str, width: int) -> int:
+        calls["n"] += 1
+        return real(text, width)
+
+    monkeypatch.setattr(noteui, "_hanging_indent", counted)
+
+    plain = ["## thu 03 dec", ""] + [
+        f"line {index} of the note" for index in range(50_000)
+    ]
+    render_frame(plain, Pos(len(plain) - 1, 0), None, Rail(()), NOW, 60, 18)
+    # One call for the caret's own line, plus the visible rows; not 50,000.
+    assert calls["n"] < 100, calls["n"]
+
+    mixed = ["## thu 03 dec", ""] + [
+        f"- [ ] task {index}" if index % 10 == 0 else f"line {index}"
+        for index in range(50_000)
+    ]
+    bullets = sum(1 for text in mixed if text.startswith("- "))
+    assert bullets > 1_000
+
+    calls["n"] = 0
+    noteui._cursor_visual(mixed, 54, Pos(len(mixed) - 1, 0))
+    assert calls["n"] <= bullets + 1, (calls["n"], bullets)
+
+    # A whole frame scans twice in the lazy path (to the caret, then to the
+    # scroll anchor), so the bound is two bullets, never two lines.
+    calls["n"] = 0
+    render_frame(mixed, Pos(len(mixed) - 1, 0), None, Rail(()), NOW, 60, 18)
+    assert calls["n"] <= 2 * bullets + 100, (calls["n"], bullets)
+
+
 def test_50k_empty_rail_composes_without_scanning_the_note():
     from helm import noteui
 

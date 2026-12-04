@@ -371,6 +371,10 @@ _HANGING_RE = re.compile(r"^- \[[ xX]\] |^- ")
 
 def _marker_cells(text: str) -> int:
     """Width of the bullet a line starts with, in cells; zero when none."""
+    # Every bullet starts with "- ": one C-level check keeps a plain line out
+    # of the regex, which is the whole cost of the row count at 50k lines.
+    if not text.startswith("- "):
+        return 0
     match = _HANGING_RE.match(text)
     return cell_len(match.group(0)) if match is not None else 0
 
@@ -382,7 +386,7 @@ def _hanging_indent(text: str, width: int) -> int:
     hanging indent can never eat the row it is hanging (and the effective wrap
     width stays at least half the column).
     """
-    if width <= 0:
+    if width <= 0 or not text.startswith("- "):
         return 0
     return min(_marker_cells(text), width // 2)
 
@@ -401,8 +405,15 @@ def _line_width(text: str, width: int) -> int:
 
 
 def _rows_of(text: str, width: int) -> int:
-    """Visual rows a line occupies, hanging indent included."""
-    return row_count(text, _line_width(text, width))
+    """Visual rows a line occupies, hanging indent included.
+
+    A line that is not a bullet cannot hang, so it goes straight to the row
+    count: the caret's uncached scan wraps 50,000 lines, and a plain line must
+    not pay for an indent it cannot have.
+    """
+    if text.startswith("- "):
+        return row_count(text, _line_width(text, width))
+    return row_count(text, width)
 
 
 def _has_schedule(text: str) -> bool:
