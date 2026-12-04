@@ -225,19 +225,26 @@ and the footer says `note reordered to read top-down`.
 A short delta between this frozen page and the code that shipped in v0.5.0.
 §1–§4 above are the contract as frozen and are not rewritten here.
 
-- **Mouse (P2) did not ship.** `noteapp.py` has no mouse handlers: click, drag,
-  double-click, shift-click and the wheel do nothing beyond the terminal's own
-  selection, and there is no `tests/test_mouse_v05.py`. `Frame.rows` /
-  `FrameRow` did ship exactly as specified (`screen_row`, `line`, `start`, `end`,
-  `x`, `indent`) and are covered by `tests/test_frame_map_v05.py`, so the map a
-  handler needs exists; no handler uses it. Every key in §3's table shipped as
-  written, including `alt+backspace`.
-- **The scroll margin is implemented but not wired.** `scroll_for(...,
-  margin=)` and `render_frame(..., margin=)` ship, with the tested values of two
-  rows at 60×18 and three at 80×24/120×40 (`tests/test_scroll_v05.py`,
-  `tests/test_scroll_frame_v05.py`), and the `margin: int = 0` default is
-  unchanged. The shell passes no margin, so the running app scrolls at
-  `margin=0`, the v0.4 edge rule.
+- **The mouse shipped with one reading to record.** `noteapp.py` has
+  `on_mouse_down` / `on_mouse_move` / `on_mouse_up` / `on_click` /
+  `on_mouse_scroll_{up,down}`, all mapped through `Frame.rows` by
+  `mouse_caret(frame, lines, text_width, x, y)` (one `FrameRow` lookup, one
+  cluster walk from `row.x`; no second wrap). Click places the caret, drag
+  selects from the mouse-down cell, double-click calls
+  `Buffer.select_word(pos)` (new: `select_word(pos: Pos | None = None)` selects
+  the word under the caret by default, caret at its end), `shift+click` extends,
+  and the wheel moves the caret `WHEEL_ROWS = 3` visual rows, so the viewport
+  follows. `shift+drag` extends nothing in helm and leaves the terminal its own
+  selection; `ALLOW_SELECT = False` turns off Textual's selectable layer. The
+  handlers are inert in a read-only note, the card, an open search band and the
+  resize notice. §3's "wheel = scroll three rows" is the same behaviour seen
+  from the other end: the wheel moves the caret and the frame keeps it visible.
+- **The scroll margin is wired.** `_scroll_margin()` returns
+  `MARGIN_ROWS_TIGHT = 2` when the note body is at most `MARGIN_TIGHT_MAX_ROWS =
+  12` rows (60×18 has ten), `MARGIN_ROWS_WIDE = 3` above that (80×24, 120×40),
+  and `0` for a read-only note and the keys card; `_paint_now` passes it as
+  `render_frame(..., margin=...)`. The `margin: int = 0` default is unchanged for
+  callers that ask for no context (the preview, tests).
 - **The cut message is `cut · ctrl-z undoes`.** The "plus the paste hint if it
   fits" was dropped; the paste hint stays on the copy message.
 - **`Frame.selection` is `None` for the keys card and a read-only note**, and is

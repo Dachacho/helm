@@ -98,9 +98,16 @@ writer; the rail is pure; no SQLite in the v0.5 path; no network.
 - **The clipboard never blocks.** Slot first, then OSC 52 through the driver,
   then a native writer in a worker with a timeout. No paint awaits it and no
   new dependency is allowed.
-- **Every action has a key.** Nothing may become mouse-only, and no action may
-  require a shifted `ctrl` chord alone. 0.5.0 has no mouse handler; if one
-  lands, this rule still holds.
+- **Every action has a key.** The mouse ships as a shortcut — click, drag,
+  double-click, shift-click, wheel — and every one of them repeats a key. Nothing
+  may become mouse-only, and no action may require a shifted `ctrl` chord alone.
+  The mouse is inert while the search band, the keys card, a read-only note or
+  the resize notice owns the screen; `shift+drag` stays the terminal's own
+  selection.
+- **The scroll margin is part of the feel.** `_scroll_margin()` asks for two rows
+  on the ten-row body at 60×18, three at 80×24 and 120×40, and none for the
+  read-only note or the card; the frame clamps it to the last full window so it
+  collapses at the ends. Do not pass `margin=0` from the shell.
 - **The keys card shows every key at every size.** Shorten a label before
   dropping a key.
 
@@ -149,6 +156,12 @@ writer; the rail is pure; no SQLite in the v0.5 path; no network.
   a word delete are one step each; `ctrl-y` redoes the run.
 - A selected range is painted behind the text and `▌` keeps the accent; with no
   selection the frame is byte-identical to the same frame without the slab.
+- The mouse ships at 60×18, 80×24 and 120×40: click places the caret, drag
+  selects, double-click selects the word, shift-click extends, the wheel moves
+  three rows; `shift+drag` leaves helm's selection alone; it is inert in a
+  read-only note, the card, search and the resize notice.
+- The scroll margin keeps the caret two rows off the edge on the ten-row body
+  and three on the taller ones, and collapses at the first and last line.
 - No action is mouse-only or reachable only through a shifted `ctrl` chord at
   60×18; the keys card names every key at every size.
 - `helm --demo --preview 60x18`, `80x24`, `120x40` are complete frames, with no

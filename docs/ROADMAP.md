@@ -84,24 +84,22 @@ and its SPEC paragraph.
       `note reordered in memory · not saved`
 - [x] `helm add` writes at today's capture line, at the end of today's block
 
-### Editor feel (shipped in 0.5.0, except two)
+### Editor feel (shipped in 0.5.0)
 
 - [x] Word-aware soft wrap; one wrap implementation for the caret, the screen and
       the row map
 - [x] A painted selection in a neutral graphite background; the caret keeps the
       accent
 - [x] Undo by word run, not by character
-- [ ] A scroll margin at every size. `scroll_for(..., margin=)` and
-      `render_frame(..., margin=)` ship and are tested at two rows for 60×18 and
-      three for 80×24/120×40, but the shell passes no margin, so the app still
-      scrolls with the v0.4 edge rule
+- [x] A scroll margin at every size: two rows on the ten-row body at 60×18,
+      three at 80×24 and 120×40, collapsing at the ends
 - [x] An editor caret (steady bar), restored on every exit path
 - [x] Word motion and word delete (`alt-backspace`)
 - [x] Clipboard: OSC 52 plus a best-effort native fallback and one internal slot
 - [x] Select all (`ctrl-a`), select line (`alt-a`), logical Home/End, auto-indent
 - [x] Paragraph movement on `ctrl-↑` / `ctrl-↓`
-- [ ] Mouse as a shortcut: click, drag, double-click, wheel. The frame's
-      visible-row map ships (`Frame.rows`); no mouse handler does
+- [x] Mouse as a shortcut: click, drag, double-click, shift-click and the wheel,
+      mapped through `Frame.rows`; every action has a key
 - [x] Hanging indent for wrapped task rows
 
 ## Next — only if it serves the brief

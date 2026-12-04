@@ -5,9 +5,9 @@ chronological note, written top-down, with today's block last and the capture
 line the last line of that block — and a buffer that edits like a text editor.
 The editor-feel release ships word-aware soft wrap, a painted selection, undo by
 typed run, an editor caret, word and paragraph motion, logical Home/End, select
-all and select line, auto-indent on `enter`, copy/cut/paste with OSC 52, and a
-hanging indent for wrapped task rows. It does not ship mouse handlers, and the
-shell asks the frame for no scroll margin (both are named as limits in Scope).
+all and select line, auto-indent on `enter`, copy/cut/paste with OSC 52, a
+hanging indent for wrapped task rows, a scroll margin around the caret, and a
+mouse that is a shortcut for actions the keys already own.
 No v0.3 timer, receipt, weather or command palette is left; anything in older
 commits that describes one is history, not behaviour.
 
@@ -228,18 +228,21 @@ history and a 50k-line note keeps a short one.
 
 ### Scroll margin and the caret
 
-`notebuf.scroll_for(cursor_row, scroll, height, margin)` is the smallest change
-that keeps the caret visible with `margin` rows of context, and `render_frame`
-takes the same `margin` (default 0, the v0.4 edge rule). The tested margin is two
-rows at 60×18 and three at 80×24 and 120×40; it cannot exceed half the window and
-collapses at the first and last line instead of scrolling past the paper. That
-behaviour is implemented and pinned by `tests/test_scroll_v05.py` and
-`tests/test_scroll_frame_v05.py`.
+The frame keeps the caret off the edge of the note column. The shell's
+`_scroll_margin()` returns **two rows** when the note body is at most twelve rows
+(60×18 has ten) and **three** when it is taller (80×24 and 120×40); a read-only
+note and the keys card have no caret to keep off an edge, so they ask for none.
+The rule itself is `notebuf.scroll_for(cursor_row, scroll, height, margin)`: the
+smallest change to the scroll that keeps the caret `margin` rows inside the
+window, never negative and never a centre jump. The margin cannot exceed half the
+window, and it collapses at the first and last line because the frame clamps the
+scroll to the last full window instead of scrolling past the paper — so typing at
+the end of the note still moves the caret down the page.
 
-**Limit in this build:** the shell passes no margin to the frame, so the running
-app scrolls with `margin=0`, the v0.4 edge rule. The buffer, the frame and the
-tested values are in place; the shell wiring that would make the margin visible
-is not in 0.5.0, and this spec does not claim it.
+`render_frame(..., margin=0)` keeps the v0.4 edge rule for callers that ask for
+no context (the CLI preview, the tests, a frame composed before the shell knows
+its size). Typing, motion, `pgup`/`pgdn` and the wheel all paint through the same
+margin.
 
 The caret is an editor bar, not a block: helm writes DECSCUSR `ESC[5 q` (steady
 bar) once on mount and `ESC[0 q` back on every exit path — quit, unmount,
@@ -295,12 +298,34 @@ The keys card teaches `ctrl-a alt-a`, `ctrl-c ctrl-x`, `ctrl-v`, `ctrl-←/→`,
 
 ### Mouse
 
-There are no mouse handlers in 0.5.0: click, drag, double-click, shift-click and
-the wheel do nothing beyond the terminal's own selection. The frame does publish
-the visible-row map (`Frame.rows`, one `FrameRow` per visible note row with the
-exact cell of its first code point and its hanging indent) so a later release can
-add the mouse without a second wrap; the map is covered by
-`tests/test_frame_map_v05.py`. No action is or may become mouse-only.
+The mouse is a shortcut, never the only way. A click places the caret on the
+cell under the pointer and clears any selection; a drag selects from the
+mouse-down cell as `shift+arrow` would; a double-click selects the word under
+the pointer (`Buffer.select_word`, the same word rule as `ctrl-←/→`);
+a `shift+click` extends the selection to the pointer — from the anchor, or from
+the caret when there is none; the wheel moves the caret three visual rows, so
+the viewport follows.
+
+The cell is mapped through the frame's own row map — `Frame.rows`, one
+`FrameRow` per visible note row with the exact cell of its first code point and
+its hanging indent — so a click never re-wraps the line and never lands inside a
+wide glyph: the caret goes before the cluster, a cell in the hanging indent maps
+to the row's first character, and a cell past the row's last glyph maps to its
+end. A cell outside the note column — the header, the sticky marker, the rail,
+the strip, the footer, the outer padding or the gutter — is inert.
+
+`shift+drag` is the terminal's own selection and helm never claims it: the drag
+extends nothing on helm's side, and the terminal draws and copies what it always
+did. Textual's own selectable-text layer is off (`ALLOW_SELECT = False`), so
+there is one slab on screen and helm paints it.
+
+The mouse is inert in every state that owns the keyboard or has no note on
+screen: a read-only note, the keys card, an open search band, and the resize
+notice. There is no hover state and no context menu. Nothing is mouse-only:
+click is the arrows, drag is `shift+arrow`, the word is a `ctrl-←/→` walk
+selected with `ctrl+shift-←/→`, and the wheel is three `↓`;
+`tests/test_mouse_v05.py` walks both paths to the same caret and the same
+selection.
 
 ---
 
@@ -512,6 +537,9 @@ normal, or command mode, and no `:` prompt.
 | `ctrl-/` / `F1` | one static keys card; any key closes it |
 | `esc` | close the transient, clear the selection |
 
+The mouse adds no key and no action: click, drag, double-click, shift-click and
+the wheel each repeat a row of this table.
+
 `ctrl-d` is the only key that does two different things to a line, and the
 footer calls it `done`. Shifted `ctrl` chords are only encoded by
 Kitty/Ghostty/WezTerm-class terminals. Where a chord has a fallback it is an
@@ -546,7 +574,7 @@ and no selection slab is painted. `esc` closes the band and lands the cursor on
 the current hit with its text selected; zero hits returns the cursor to where
 search opened.
 
-At 50k lines a plain Python scan is 8.5–12.3 ms p95 across three queries (20
+At 50k lines a plain Python scan is 5.0–5.5 ms p95 across three queries (20
 runs each), inside the 120 ms debounce, so there is no index to keep in sync.
 SQLite FTS5 remains the escape hatch past ~100k lines.
 
@@ -634,13 +662,13 @@ which exited 0 (every budget met):
 
 | Metric | Budget | Measured |
 |---|---|---|
-| Note open (`bench_note.py`) | < 350 ms | 71.5 ms |
-| Frame compose | < 3 ms p95 | 0.465 ms p95 (p50 0.384) |
-| RSS after open | < 80 MB | 49.0 MB |
-| Rail build, 50k lines | off the UI thread | 505.8 ms, in a worker |
-| Render cache build, 50k lines | off the UI thread | 1.25 s, in the same worker |
-| Typing echo, line 1 and last line | < 16.7 ms p95 | 0.458 ms / 0.412 ms p95 |
-| Typing echo at 120×40 (panel) | < 16.7 ms p95 | 1.143 ms / 1.614 ms p95 |
+| Note open (`bench_note.py`) | < 350 ms | 48.5 ms |
+| Frame compose | < 3 ms p95 | 0.258 ms p95 (p50 0.233) |
+| RSS after open | < 80 MB | 53.2 MB |
+| Rail build, 50k lines | off the UI thread | 311.5 ms, in a worker |
+| Render cache build, 50k lines | off the UI thread | 693.7 ms, in the same worker |
+| Typing echo, line 1 and last line | < 16.7 ms p95 | 0.269 ms / 0.255 ms p95 |
+| Typing echo at 120×40 (panel) | < 16.7 ms p95 | 0.906 ms / 0.943 ms p95 |
 
 A burst of keystrokes is coalesced into one paint of the latest buffer state:
 the request is made per edit, the frame is composed at paint time, and an
@@ -648,9 +676,9 @@ intermediate frame can never win. That is why the caret's row is current after
 a 400-line burst and why the visible slice, not the document, is re-wrapped.
 
 A cold `helm --demo --preview 80x24` — a Python process that imports `rich` and
-the note modules but not Textual — took 105–135 ms wall in three runs; the app
+the note modules but not Textual — took 54–66 ms wall in three runs; the app
 path also imports Textual and the Textual shell. The budget is < 350 ms to first
-frame, and `bench_note.py` measures the model-level open above at 71.5 ms.
+frame, and `bench_note.py` measures the model-level open above at 48.5 ms.
 
 `render_frame` never raises for width ≥ 60 and height ≥ 18, returns exactly
 `height` lines, and no line exceeds `width` cells. CJK and emoji are measured in
@@ -701,15 +729,11 @@ bar caret restored on every exit path; word motion and word delete (with
 first-non-blank toggle; `ctrl-a` select all and `alt-a` select line (a
 deliberate break of the 0.4.2 binding); auto-indent on `enter`; copy, cut and
 paste through OSC 52, a best-effort native fallback and one internal slot, with
-`ctrl-c` no longer quitting outside the resize notice; and a hanging indent for
-wrapped task rows. The keys card shows every key at 60, 80 and 120.
-
-**Not in this build:** mouse handlers (click, drag, double-click, shift-click,
-wheel), and the shell wiring for the scroll margin — the buffer and the frame
-implement and test a margin of two rows at 60×18 and three at 80×24 and 120×40,
-but the app passes none, so the running viewport still uses the v0.4 edge rule.
-The frame publishes the row map the mouse would need; both are named here so no
-later document claims them.
+`ctrl-c` no longer quitting outside the resize notice; a hanging indent for
+wrapped task rows; a scroll margin of two rows on the ten-row body and three on
+the taller ones, collapsing at the ends; and a mouse that clicks, drags,
+double-clicks, shift-clicks and wheels through the same row map, every action
+also a key. The keys card shows every key at 60, 80 and 120.
 
 **Cut and never coming back by the back door:** timer, focus score, NOW hero,
 and never a receipt, a sparkline, a week chart, weather or a command palette;

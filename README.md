@@ -52,8 +52,11 @@ continues an indent. `ctrl-a` selects the whole note; `alt-a` selects the line.
 and to one internal slot, so `ctrl-v` pastes even in a terminal with no
 clipboard; over 100 KB, or when the terminal refuses, the footer says
 `copied inside helm · terminal clipboard skipped`. `ctrl-c` no longer quits.
-Prose wraps by word, and a wrapped task line hangs under its text. There is no
-mouse handling in this release: keys do everything.
+Prose wraps by word, and a wrapped task line hangs under its text. The mouse is
+a shortcut for the same actions: click places the caret, drag selects,
+double-click selects the word, shift-click extends, and the wheel moves three
+rows. Nothing is mouse-only, and `shift+drag` keeps the terminal's own
+selection.
 
 ### 80×24
 
@@ -150,6 +153,10 @@ insert mode and no normal mode.
 | `ctrl-/` / `F1` | the keys card; any key closes it |
 | `esc` | close the transient, clear the selection |
 
+The mouse repeats these — click, drag, double-click, shift-click, the wheel — and
+adds no action of its own. Nothing is mouse-only, and `shift+drag` keeps the
+terminal's own selection.
+
 ## The note
 
 Plain text, UTF-8. Day markers are `## thu 03 dec`. A task is a box; anything
@@ -236,10 +243,10 @@ buffer; `noterail.py` is the pure projection; `noteui.py` is the exact renderer;
 the note path; `theme.py` holds the colours. `docs/SPEC.md` is the behaviour spec;
 `docs/DESIGN-BRIEF.md` is the v0.4 record.
 
-Measured at 50,000 lines (`bench_note.py --lines 50000`, 2026-12-04): open
-71.5 ms, frame compose 0.465 ms p95, typing echo 0.458 ms p95 at line 1 and
-0.412 ms p95 at the last line, RSS 49.0 MB. The rail and render cache are built
-off the UI thread (505.8 ms and 1.25 s in a worker).
+Measured at 50,000 lines (`bench_note.py --lines 50000`, 2026-12-04, quiet
+machine): open 48.5 ms, frame compose 0.258 ms p95, typing echo 0.269 ms p95 at
+line 1 and 0.255 ms p95 at the last line, RSS 53.2 MB. The rail and render cache
+are built off the UI thread (311.5 ms and 693.7 ms in a worker).
 `tests/test_gate.py` runs the fast gate; the 50k bench is run by hand.
 
 ## What it refuses
