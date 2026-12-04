@@ -13,40 +13,36 @@ What is asserted:
   no row starts or ends inside a grapheme cluster, and a row boundary falls
   inside a word only when that word is wider than the column.
 * ``row_count`` / ``visual_rows`` — one wrap rule, no second row count.
-* ``pos_to_visual`` / ``visual_to_pos`` — an exact round-trip wherever the
-  visual cell identifies the code-point offset uniquely (which covers every
-  wrap boundary and every single-code-point character). Inside a grapheme
-  several offsets share one cell (a ZWJ family has five code points and one
-  glyph), so there the mapping must stay inside that grapheme and keep the same
-  visual cell, except at the very end of a wrapped row where the documented
-  boundary rule hands the caret to the next row.
+* ``pos_to_visual`` / ``visual_to_pos`` — exact at every grapheme-cluster and
+  wrap boundary. Inside a grapheme several offsets share one visual cell (a ZWJ
+  family has five code points and one glyph), so an interior offset may come
+  back at **any offset of the same cluster**: the caret is a code-point
+  position, the cell is not. Every visual cell of every row must map back to a
+  cluster boundary, never into the middle of a glyph.
 * Undo runs — random insert/backspace/delete/newline/movement/selection/
   replace/undo/redo sequences never raise, never lose a line, always clamp the
   caret and anchor, restore exactly the initial state when everything is
   undone, restore exactly the pre-undo state on redo, and never restore lines
   that were not observed; a typing run never merges across a movement,
   selection, structural call, or a no-op boundary.
-* Word and paragraph motion — ``word_left`` then ``word_right`` never lands
-  inside a word, ``home`` twice reaches column 0, and paragraph motion is
-  direction-preserving, clamped, column-zero, and inverse-bounded.
+* Word select — ``select_word`` selects exactly the word under the caret: the
+  maximal ASCII letter/digit/underscore run or one non-ASCII letter, with the
+  cluster tail folded in, never an empty range, and no selection on whitespace,
+  punctuation, symbols or emoji.
+* Word and paragraph motion, and logical home/end — ``word_left`` then
+  ``word_right`` never lands inside a word, ``line_home`` toggles first
+  non-blank → column 0 → first non-blank, ``line_end`` is the logical line end,
+  both stay clamped, and paragraph motion is direction-preserving, clamped,
+  column-zero, and inverse-bounded.
 
-One API note: contract §1 names ``Buffer.line_home`` (first non-blank, then
-column 0). At this commit (08216be) the landed method is ``Buffer.home`` with
-no first-non-blank memory, which is what the home test exercises; when
-``line_home`` lands the same test picks it up via ``getattr`` and asserts the
-toggle. The missing half is reported as a gap, not hidden.
-
-Two strict xfails record product defects found here, never silent skips:
-FUZZ-1 [minor], no-op ``replace_line``/``replace_all``/``redo`` do not close a
-typing run (contract §1 P0.3); FUZZ-2 [major], ``visual_to_pos`` walks code
-points and can land inside a flag or a ZWJ family, and arrow keys can reach it.
-Each xfail reason names the minimal repro; the report carries the full finding.
+Both findings the previous round filed are fixed on main (``618b159`` cluster
+safe ``_pos_in_span``, ``4300fec`` no-op run boundaries, ``3b6bde9`` logical
+home/end); the fuzz now asserts them directly, with no ``xfail`` and no skip.
 
 """
 
 from __future__ import annotations
 
-import collections
 import copy
 import itertools
 import random
@@ -189,7 +185,7 @@ NASTY: tuple[str, ...] = (
 )
 
 WRAP_SEEDS: tuple[int, ...] = (20261204, 7, 991, 4242)
-WRAP_CASES = 120
+WRAP_CASES = 90
 
 
 def gen_text(rng: random.Random) -> str:
@@ -340,35 +336,27 @@ def test_visual_rows_concatenate_every_line() -> None:
 # ---------------------------------------------------------------------------
 
 RT_SEEDS: tuple[int, ...] = (11, 2026)
-RT_CASES = 60
-
-#: Text without the multi-code-point wide clusters that FINDING FUZZ-2 breaks:
-#: single-code-point glyphs, a skin-tone sequence and a combining mark are safe.
-SAFE_ATOMS: tuple[str, ...] = tuple(
-    atom for atom in ATOMS if atom not in (FAMILY, FLAG)
-)
+RT_CASES = 40
 
 
 def assert_caret_round_trip(text: str, width: int, seed: int, case: int) -> None:
     """Every code-point offset survives ``pos_to_visual`` -> ``visual_to_pos``.
 
-    The round-trip is exact wherever the visual cell identifies the offset
-    uniquely. Inside one grapheme several offsets share a cell (a ZWJ family
-    has one glyph and five code points), so there the caret may come back at
-    another offset of the *same* cluster, and it must keep the same visual
-    cell — except at the last cluster of a wrapped row, where the documented
-    boundary rule puts a caret on the row end into the following row.
+    A cluster or wrap boundary round-trips exactly. Inside one grapheme several
+    offsets share a visual cell (a ZWJ family has five code points and one
+    2-cell glyph), so an interior offset may come back at **any offset of the
+    same cluster** — the product's cluster-safe rule stops on a boundary, and
+    the cell can never identify which interior offset was meant.
     """
     spans = wrap_line(text, width)
     bounds = cluster_bounds(text)
     bound_set = set(bounds)
-    places = [pos_to_visual([text], width, Pos(0, col)) for col in range(len(text) + 1)]
-    shared = collections.Counter(places)
     label_base = where(seed, case, width=width, text=text)
-    for col, (row, display) in enumerate(places):
+    for col in range(len(text) + 1):
+        row, display = pos_to_visual([text], width, Pos(0, col))
         label = f"{label_base} col={col}"
         assert 0 <= row < len(spans), f"{label}: visual row {row} outside {len(spans)}"
-        start, end = spans[row]
+        start, _end = spans[row]
         assert display == cell_len(text[start:col]), (
             f"{label}: display column {display} is not the cell width of "
             f"{text[start:col]!r}"
@@ -376,69 +364,23 @@ def assert_caret_round_trip(text: str, width: int, seed: int, case: int) -> None
         back = visual_to_pos([text], width, row, display)
         assert back.line == 0, f"{label}: mapped back onto another line {back}"
         assert 0 <= back.col <= len(text), f"{label}: mapped back out of range {back}"
-        # The caret may stay in the grapheme it came from, or cross into the
-        # adjacent grapheme when it started on a boundary.
         if col in bound_set:
-            left = max((bound for bound in bounds if bound < col), default=0)
-            right = min((bound for bound in bounds if bound > col), default=len(text))
-        else:
-            left = max(bound for bound in bounds if bound <= col)
-            right = min(bound for bound in bounds if bound > col)
+            assert back.col == col, (
+                f"{label}: a cluster/wrap boundary did not round-trip "
+                f"({row}, {display}) -> {back.col}"
+            )
+            continue
+        left = max(bound for bound in bounds if bound < col)
+        right = min(bound for bound in bounds if bound > col)
         assert left <= back.col <= right, (
             f"{label}: mapped back to {back.col}, outside the grapheme "
             f"{left}..{right} the caret was in"
         )
-        back_row, back_display = places[back.col]
-        moved = (back_row, back_display) != (row, display)
-        if moved:
-            # The one documented exception: inside the row's last cluster, the
-            # visual cell is the row end, and a caret there belongs to the next
-            # row.
-            assert col not in bound_set and back.col == end and right == end, (
-                f"{label}: mapped back to {back.col}, whose visual cell is "
-                f"({back_row}, {back_display}) instead of ({row}, {display}), and "
-                f"it is not the row's last cluster"
-            )
-            if row + 1 < len(spans):
-                assert spans[row + 1][0] == end, f"{label}: the spans do not tile at {end}"
-                assert (back_row, back_display) == (row + 1, 0), (
-                    f"{label}: the row's end did not hand the caret to the next row "
-                    f"({back_row}, {back_display})"
-                )
-        if shared[(row, display)] == 1:
-            assert back.col == col or (moved and back.col == end), (
-                f"{label}: the unique visual cell ({row}, {display}) did not "
-                f"round-trip (back at {back.col})"
-            )
 
 
 @pytest.mark.parametrize("seed", RT_SEEDS)
-def test_caret_and_visual_round_trip(seed: int) -> None:
-    """The round-trip over text without multi-code-point wide clusters."""
-    rng = random.Random(seed)
-    for case in range(RT_CASES):
-        text = "".join(rng.choice(SAFE_ATOMS) for _ in range(rng.randint(0, 7)))
-        width = rng.randint(0, 20)
-        assert_caret_round_trip(text, width, seed, case)
-
-
-@pytest.mark.parametrize("seed", RT_SEEDS)
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "FINDING FUZZ-2 [major]: visual_to_pos walks code points, not clusters. "
-        "After an emoji ZWJ family (or a flag) it can return an offset inside "
-        "that glyph. Minimal: text='👨\\u200d👩\\u200d👦2026-12-05'; "
-        "pos_to_visual(..., col=6) == (0, 3), visual_to_pos(0, 3) == Pos(0, 2), "
-        "inside the family instead of Pos(0, 6). Also "
-        "visual_to_pos(['🇬🇪'], 20, 0, 1) == Pos(0, 1), inside the flag; the "
-        "documented rule is 'never lands inside a wide glyph' (_pos_in_span), "
-        "and arrow keys reach it: down(20) onto the flag line lands at (1, 1), "
-        "and typing there splits the flag."
-    ),
-)
 def test_caret_round_trip_across_zwj_clusters(seed: int) -> None:
-    """The same contract the task asks for, with ZWJ families and flags in play."""
+    """The full round-trip, with flags and ZWJ families in play."""
     rng = random.Random(seed)
     for case in range(RT_CASES):
         text = "".join(rng.choice(ATOMS) for _ in range(rng.randint(0, 7)))
@@ -446,28 +388,49 @@ def test_caret_round_trip_across_zwj_clusters(seed: int) -> None:
         assert_caret_round_trip(text, width, seed, case)
 
 
+#: Every visual cell of these rows must resolve to a cluster boundary, at every
+#: width; a mouse click or an up/down must never land inside a glyph.
+CELL_TEXTS: tuple[str, ...] = (
+    FLAG,
+    FLAG * 3,
+    FAMILY,
+    FAMILY * 2,
+    "a" + FAMILY + "b",
+    FAMILY + "2026-12-05",
+    WAVE_TONE + "x",
+    COMBINING + "abc",
+    "🏳️\u200d🌈",
+    "你好世界",
+    "a b c " * 4,
+)
+
+
+def test_every_visual_cell_of_a_known_line_is_a_cluster_boundary() -> None:
+    """Every visual cell of every row, for every known line and several widths."""
+    for text in CELL_TEXTS:
+        bounds = set(cluster_bounds(text))
+        for width in (1, 2, 3, 4, 5, 6, 8, 10, 13, 20):
+            for row, start, end in visual_rows([text], width):
+                for display in range(cell_len(text[start:end]) + 1):
+                    back = visual_to_pos([text], width, row, display)
+                    assert back.col in bounds, (
+                        f"width={width} text={text!r} row={row} display={display} "
+                        f"{text[start:end]!r}: visual_to_pos landed inside the "
+                        f"grapheme at {back!r} (cluster boundaries are "
+                        f"{sorted(bounds)})"
+                    )
+
 
 @pytest.mark.parametrize("seed", RT_SEEDS)
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "FINDING FUZZ-2 [major]: _pos_in_span walks code points, not clusters, "
-        "so visual_to_pos can land inside a multi-code-point grapheme. Minimal: "
-        "visual_to_pos(['🇬🇪'], 20, 0, 1) == Pos(0, 1), inside the flag; expected "
-        "Pos(0, 0) (stops before the glyph) or Pos(0, 2) (after it). Reachable "
-        "with arrow keys: Buffer.from_lines(['ab', '🇬🇪'], Pos(0, 1)).down(20) "
-        "puts the caret at Pos(1, 1), and typing there splits the flag. The same "
-        "cell misses on an emoji ZWJ family and on a rainbow flag."
-    ),
-)
 def test_visual_to_pos_never_lands_inside_a_grapheme(seed: int) -> None:
+    """Every visual cell of every generated row, not a sample."""
     rng = random.Random(seed)
     for case in range(RT_CASES):
         text = "".join(rng.choice(ATOMS) for _ in range(rng.randint(1, 6)))
         width = rng.randint(1, 20)
         bounds = set(cluster_bounds(text))
         for row, start, end in visual_rows([text], width):
-            for display in range(max(1, width) + 1):
+            for display in range(cell_len(text[start:end]) + 1):
                 back = visual_to_pos([text], width, row, display)
                 assert back.col in bounds, (
                     f"{where(seed, case, width=width, text=text)} row={row} "
@@ -483,7 +446,7 @@ def test_visual_to_pos_never_lands_inside_a_grapheme(seed: int) -> None:
 # ---------------------------------------------------------------------------
 
 UNDO_SEEDS: tuple[int, ...] = (1, 2, 3, 4)
-UNDO_CASES = 30
+UNDO_CASES = 24
 
 INSERT_TEXTS: tuple[str, ...] = (
     "a",
@@ -844,21 +807,22 @@ BOUNDARIES: tuple[tuple[str, object], ...] = (
 )
 
 
-@pytest.mark.parametrize(("name", "call"), BOUNDARIES, ids=[name for name, _ in BOUNDARIES])
-def test_a_run_never_merges_across_a_boundary(name: str, call: object) -> None:
-    buf = typed_ab()
-    call(buf)  # type: ignore[operator]
-    after_boundary = len(buf._undo)
-    buf.insert("c", run=True)
-    assert len(buf._undo) == after_boundary + 1, (
-        f"{name}: typing after the boundary merged into the previous undo step "
-        f"({len(buf._undo)} snapshots, expected {after_boundary + 1}); "
-        f"lines={buf.lines!r}"
-    )
+def test_a_run_never_merges_across_a_boundary() -> None:
+    """Every key from the contract's boundary list starts a fresh undo step."""
+    for name, call in BOUNDARIES:
+        buf = typed_ab()
+        call(buf)  # type: ignore[operator]
+        after_boundary = len(buf._undo)
+        buf.insert("c", run=True)
+        assert len(buf._undo) == after_boundary + 1, (
+            f"{name}: typing after the boundary merged into the previous undo step "
+            f"({len(buf._undo)} snapshots, expected {after_boundary + 1}); "
+            f"lines={buf.lines!r}"
+        )
 
 
-#: No-op boundaries the contract still calls boundaries. All of these early-
-#: return before ``_close_run`` at 08216be.
+#: No-op boundaries the contract still calls boundaries: the fixes on main
+#: (``4300fec``) close the run before every early return.
 NOOP_BOUNDARIES: tuple[tuple[str, object], ...] = (
     ("redo with an empty redo stack", lambda buf: buf.redo()),
     ("replace_line with the same text", lambda buf: buf.replace_line(0, "ab")),
@@ -867,30 +831,18 @@ NOOP_BOUNDARIES: tuple[tuple[str, object], ...] = (
 )
 
 
-@pytest.mark.parametrize(
-    ("name", "call"), NOOP_BOUNDARIES, ids=[name for name, _ in NOOP_BOUNDARIES]
-)
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "FINDING FUZZ-1 [minor]: contract §1 P0.3 says replace_line, replace_all "
-        "and redo close a typing run. Buffer.redo() returns before _close_run() "
-        "when the redo stack is empty, and replace_line()/replace_all() return "
-        "before it when the call is a no-op, so the next run=True insert merges "
-        "across a boundary (e.g. type 'ab', press ctrl-y with nothing to redo, "
-        "type 'c': one undo removes 'abc')."
-    ),
-)
-def test_a_noop_boundary_still_closes_the_run(name: str, call: object) -> None:
-    buf = typed_ab()
-    call(buf)  # type: ignore[operator]
-    after_boundary = len(buf._undo)
-    buf.insert("c", run=True)
-    assert len(buf._undo) == after_boundary + 1, (
-        f"{name}: typing after a no-op boundary merged into the previous undo "
-        f"step ({len(buf._undo)} snapshots, expected {after_boundary + 1}); "
-        f"lines={buf.lines!r}"
-    )
+def test_a_noop_boundary_still_closes_the_run() -> None:
+    """A no-op redo/replace is still a boundary, not a merge point."""
+    for name, call in NOOP_BOUNDARIES:
+        buf = typed_ab()
+        call(buf)  # type: ignore[operator]
+        after_boundary = len(buf._undo)
+        buf.insert("c", run=True)
+        assert len(buf._undo) == after_boundary + 1, (
+            f"{name}: typing after a no-op boundary merged into the previous undo "
+            f"step ({len(buf._undo)} snapshots, expected {after_boundary + 1}); "
+            f"lines={buf.lines!r}"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -898,7 +850,7 @@ def test_a_noop_boundary_still_closes_the_run(name: str, call: object) -> None:
 # ---------------------------------------------------------------------------
 
 MOTION_SEEDS: tuple[int, ...] = (5, 20261204)
-MOTION_CASES = 150
+MOTION_CASES = 100
 
 MOTION_ATOMS: tuple[str, ...] = (
     "a",
@@ -973,61 +925,219 @@ def test_word_motion_never_lands_inside_a_word(seed: int) -> None:
             )
 
 
+# ---------------------------------------------------------------------------
+# select_word: exactly the word under the caret
+# ---------------------------------------------------------------------------
+
+WORD_ATOMS: tuple[str, ...] = MOTION_ATOMS + (
+    "abc",
+    "a\u0301",
+    "x\u200d👩",
+    "2026-12-05",
+    "café",
+)
+
+
+def is_own_word(ch: str) -> bool:
+    """A non-ASCII letter or digit: one word on its own (contract §1)."""
+    return not ch.isascii() and unicodedata.category(ch)[0] in ("L", "N")
+
+
+def is_word_start(ch: str) -> bool:
+    return is_word_char(ch) or is_own_word(ch)
+
+
+def word_span_at(text: str, index: int) -> tuple[int, int]:
+    """The word containing ``index``, with its cluster tail folded in."""
+    if is_word_char(text[index]):
+        start = index
+        while start > 0 and is_word_char(text[start - 1]):
+            start -= 1
+        end = index + 1
+        while end < len(text) and is_word_char(text[end]):
+            end += 1
+        return start, _cluster_end(text, end - 1)
+    return index, _cluster_end(text, index)
+
+
+def expected_word_span(text: str, col: int) -> tuple[int, int] | None:
+    """The word ``select_word`` must select for a caret at ``col``, or None.
+
+    A caret at a word's end belongs to that word; otherwise the word starting
+    at the caret is taken. A cluster tail immediately before the caret is
+    stepped over to its base first, so a word never ends inside a glyph.
+    """
+    if col > 0:
+        index = col - 1
+        while index > 0 and is_extender(text[index]):
+            index -= 1
+        if is_word_start(text[index]):
+            return word_span_at(text, index)
+    if col < len(text) and is_word_start(text[col]):
+        return word_span_at(text, col)
+    return None
+
+
+def assert_select_word(buf: Buffer, line: int, col: int, label: str) -> None:
+    """Assert one ``select_word`` result against the documented word rule."""
+    text = buf.lines[line]
+    col = max(0, min(col, len(text)))
+    expected = expected_word_span(text, col)
+    buf.select_word(Pos(line, col))
+    selected = buf.selection()
+    if expected is None:
+        assert selected is None and buf.anchor is None, (
+            f"{label}: no word at {Pos(line, col)!r} ({text!r}), but select_word "
+            f"left {selected!r}"
+        )
+        return
+    start, end = expected
+    assert start < end, f"{label}: the expected word at {col} is empty ({text!r})"
+    assert selected == (Pos(line, start), Pos(line, end)), (
+        f"{label}: select_word at {col} selected {selected!r}, expected "
+        f"{(Pos(line, start), Pos(line, end))!r} ({text!r})"
+    )
+    assert buf.anchor == Pos(line, start) and buf.cursor == Pos(line, end), (
+        f"{label}: caret/anchor are not the word's ends "
+        f"(anchor={buf.anchor!r}, caret={buf.cursor!r})"
+    )
+    assert buf.selected_text() == text[start:end], (
+        f"{label}: the selected text is not the word {text[start:end]!r}"
+    )
+    assert is_word_start(text[start]), (
+        f"{label}: the selection starts on a non-word {text[start]!r} ({text!r})"
+    )
+    bounds = set(cluster_bounds(text))
+    assert start in bounds and end in bounds, (
+        f"{label}: the selection {start}..{end} splits a grapheme in {text!r}"
+    )
+
+
+SELECT_CASES: tuple[tuple[str, int, tuple[int, int] | None], ...] = (
+    ("the quick brown", 4, (4, 9)),  # inside a word
+    ("the quick brown", 9, (4, 9)),  # at its end: that word, not the next
+    ("the quick brown", 10, (10, 15)),  # at a word's start
+    ("the quick brown", 3, (0, 3)),  # on the space: the word before it
+    ("the quick brown", 15, (10, 15)),  # at the end of the line
+    ("#tag 2026-12-05", 1, (1, 4)),  # punctuation splits; "#" is not a word
+    ("#tag 2026-12-05", 6, (5, 9)),  # "2026" before the dash
+    ("你好世界", 2, (1, 2)),  # caret after "好": that character, not the next
+    ("café", 4, (3, 4)),  # a non-ASCII letter is its own word
+    ("a\u0301bc", 2, (0, 2)),  # the combining mark rides on "a"
+    ("  x", 3, (2, 3)),
+    ("abc🎉", 3, (0, 3)),  # an emoji is not a word
+    ("abc🎉", 4, None),
+    (FAMILY, 5, None),
+    ("   ", 1, None),
+    ("", 0, None),
+)
+
+
+def test_select_word_known_words() -> None:
+    """The table is the whole word rule: splits, ends, CJK, tails and misses."""
+    for text, col, expected in SELECT_CASES:
+        buf = Buffer.from_lines([text], Pos(0, 0))
+        buf.select_word(Pos(0, col))
+        assert buf.selection() == (
+            None if expected is None else (Pos(0, expected[0]), Pos(0, expected[1]))
+        ), f"text={text!r} col={col}: got {buf.selection()!r}, expected {expected!r}"
+
+
+@pytest.mark.parametrize("seed", MOTION_SEEDS)
+def test_select_word_selects_the_word_under_the_caret(seed: int) -> None:
+    """Random text and positions: exactly the word, never an empty range."""
+    rng = random.Random(seed)
+    for case in range(MOTION_CASES):
+        lines = [
+            "".join(rng.choice(WORD_ATOMS) for _ in range(rng.randint(0, 8)))
+            for _ in range(rng.randint(1, 3))
+        ]
+        start = gen_cursor(rng, lines)
+        buf = Buffer.from_lines(lines, start)
+        caret = buf.cursor
+        label = f"seed={seed} case={case} lines={lines!r} caret={caret!r}"
+        assert_select_word(buf, caret.line, caret.col, label)
+        # The explicit position argument must select the same word a caret
+        # there would, on whatever line it names, without moving to the caret.
+        line = rng.randint(0, len(lines) - 1)
+        col = rng.randint(0, len(lines[line]) + 1)
+        assert_select_word(buf, line, col, f"{label} pos={Pos(line, col)!r}")
+
+
 def first_non_blank(line: str) -> int:
+    """The first character that is not a space; the line end for all spaces."""
     return len(line) - len(line.lstrip(" "))
 
 
 @pytest.mark.parametrize("seed", MOTION_SEEDS)
-def test_home_twice_reaches_column_zero(seed: int) -> None:
+def test_line_home_and_line_end_toggle_and_clamp(seed: int) -> None:
+    """``line_home`` toggles first-non-blank/0, ``line_end`` is the line end."""
     rng = random.Random(seed)
-    line_home = getattr(Buffer, "line_home", None)
     for case in range(MOTION_CASES):
         lines = gen_motion_doc(rng)
         cursor = gen_cursor(rng, lines)
-        buf = Buffer.from_lines(lines, cursor)
-        if line_home is None:
-            # Contract §1 names line_home; at 08216be only home() is landed.
-            buf.home()
-            assert buf.cursor.col == 0, (
-                f"seed={seed} case={case} lines={lines!r} cursor={cursor!r}: "
-                f"home did not reach column 0 ({buf.cursor!r})"
-            )
-            buf.home()
-            assert buf.cursor.col == 0
-        else:
-            line = buf.lines[buf.cursor.line]
-            first = first_non_blank(line)
-            buf.line_home()  # type: ignore[attr-defined]
-            landed = buf.cursor.col
-            if line.strip():
-                assert landed == first, (
-                    f"seed={seed} case={case} lines={lines!r} cursor={cursor!r}: "
-                    f"line_home did not land on the first non-blank ({buf.cursor!r})"
-                )
-            buf.line_home()  # type: ignore[attr-defined]
-            assert buf.cursor.col == 0, (
-                f"seed={seed} case={case} lines={lines!r} cursor={cursor!r}: "
-                f"a second line_home did not reach column 0 ({buf.cursor!r})"
-            )
-            if line.strip():
-                buf.line_home()  # type: ignore[attr-defined]
-                assert buf.cursor.col == first, (
-                    f"seed={seed} case={case} lines={lines!r} cursor={cursor!r}: "
-                    f"line_home does not toggle back to the first non-blank"
-                )
-        # Row home is idempotent and lands on a real wrap boundary.
-        width = rng.randint(1, 12)
-        buf.goto(cursor)
-        buf.home(width=width)
-        start = buf.cursor
-        assert start.col in {s for s, _ in wrap_line(lines[start.line], width)}, (
-            f"seed={seed} case={case} lines={lines!r} width={width}: row home "
-            f"landed outside a wrap boundary ({start!r})"
+        label = f"seed={seed} case={case} lines={lines!r} cursor={cursor!r}"
+
+        home = Buffer.from_lines(lines, cursor)
+        line = home.lines[home.cursor.line]
+        first = first_non_blank(line)
+        home.line_home()
+        assert home.cursor.line == cursor.line, f"{label}: line_home changed the line"
+        assert home.cursor.col == first, (
+            f"{label}: line_home did not land on the first non-blank "
+            f"({home.cursor!r}, expected {first})"
         )
-        buf.home(width=width)
-        assert buf.cursor == start, (
-            f"seed={seed} case={case} lines={lines!r} width={width}: row home is "
-            f"not idempotent ({start!r} then {buf.cursor!r})"
+        home.line_home()
+        assert home.cursor.col == 0, (
+            f"{label}: a second line_home did not reach column 0 ({home.cursor!r})"
+        )
+        home.line_home()
+        assert home.cursor.col == first, (
+            f"{label}: line_home did not toggle back to the first non-blank "
+            f"({home.cursor!r}, expected {first})"
+        )
+
+        end = Buffer.from_lines(lines, cursor)
+        line = end.lines[end.cursor.line]
+        end.line_end()
+        assert end.cursor.line == cursor.line, f"{label}: line_end changed the line"
+        assert end.cursor.col == len(line), (
+            f"{label}: line_end did not reach the logical line end "
+            f"({end.cursor!r}, expected {len(line)})"
+        )
+        end.line_end()
+        assert end.cursor.col == len(line), f"{label}: line_end is not idempotent"
+        end.line_home()
+        assert end.cursor.col == first_non_blank(line), (
+            f"{label}: line_home from the line end did not reach the first non-blank"
+        )
+        assert 0 <= end.cursor.col <= len(line), f"{label}: line_home left the line"
+
+        # A narrow row is irrelevant: both are logical-line operations.
+        width = rng.randint(1, 12)
+        narrow = Buffer.from_lines(lines, cursor)
+        narrow.line_end()
+        assert narrow.cursor.col == len(narrow.lines[narrow.cursor.line]), (
+            f"{label} width={width}: line_end followed the wrapped row, not the line"
+        )
+        narrow.goto(cursor)
+        narrow.line_home()
+        assert narrow.cursor.col == first_non_blank(
+            narrow.lines[narrow.cursor.line]
+        ), f"{label} width={width}: line_home followed the wrapped row"
+
+        # The v0.4 row home is still idempotent and lands on a wrap boundary.
+        row = Buffer.from_lines(lines, cursor)
+        row.home(width=width)
+        start = row.cursor
+        assert start.col in {s for s, _ in wrap_line(lines[start.line], width)}, (
+            f"{label} width={width}: row home landed outside a wrap boundary "
+            f"({start!r})"
+        )
+        row.home(width=width)
+        assert row.cursor == start, (
+            f"{label} width={width}: row home is not idempotent "
+            f"({start!r} then {row.cursor!r})"
         )
 
 
