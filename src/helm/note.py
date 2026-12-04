@@ -386,11 +386,6 @@ def ensure_capture(lines: Sequence[str], now: datetime) -> tuple[list[str], int]
     return days + archive, len(days) - 1
 
 
-def capture_index(lines: Sequence[str], now: datetime) -> int:
-    """The index the capture line has, or will have after :func:`ensure_capture`."""
-    return ensure_capture(lines, now)[1]
-
-
 # ---------------------------------------------------------------------------
 # migration: a v0.4 newest-first note becomes a chronological one
 # ---------------------------------------------------------------------------
