@@ -100,16 +100,20 @@ writer; the rail is pure; no SQLite in the v0.5 path; no network.
   new dependency is allowed.
 - **Every action has a key.** The mouse ships as a shortcut — click, drag,
   double-click, shift-click, wheel — and every one of them repeats a key. Nothing
-  may become mouse-only, and no action may require a shifted `ctrl` chord alone.
-  The mouse is inert while the search band, the keys card, a read-only note or
-  the resize notice owns the screen; `shift+drag` stays the terminal's own
-  selection.
+  may become mouse-only, and no action is reachable only through a shifted `ctrl`
+  chord; a shifted chord may be a faster spelling of an action the ordinary keys
+  already perform. The mouse is inert while the search band, the keys card, a
+  read-only note or the resize notice owns the screen; `shift+drag` stays the
+  terminal's own selection.
 - **The scroll margin is part of the feel.** `_scroll_margin()` asks for two rows
   on the ten-row body at 60×18, three at 80×24 and 120×40, and none for the
   read-only note or the card; the frame clamps it to the last full window so it
   collapses at the ends. Do not pass `margin=0` from the shell.
-- **The keys card shows every key at every size.** Shorten a label before
-  dropping a key.
+- **The keys card names every action at every size.** It cannot name every
+  chord: extend is one action (`shift-arrow` covers shift-home/end and the
+  ctrl-shift word and paragraph extends), and `backspace`, `delete`,
+  `ctrl-home` and `ctrl-end` are standard keys with no row of their own. Shorten
+  a label before dropping a row.
 
 ## Rules
 
@@ -163,7 +167,7 @@ writer; the rail is pure; no SQLite in the v0.5 path; no network.
 - The scroll margin keeps the caret two rows off the edge on the ten-row body
   and three on the taller ones, and collapses at the first and last line.
 - No action is mouse-only or reachable only through a shifted `ctrl` chord at
-  60×18; the keys card names every key at every size.
+  60×18; the keys card names every action at every size.
 - `helm --demo --preview 60x18`, `80x24`, `120x40` are complete frames, with no
   line wider than the terminal.
 - `helm --dump-note` prints valid JSON.

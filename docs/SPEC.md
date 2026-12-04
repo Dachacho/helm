@@ -545,10 +545,16 @@ footer calls it `done`. Shifted `ctrl` chords are only encoded by
 Kitty/Ghostty/WezTerm-class terminals. Where a chord has a fallback it is an
 `alt` spelling (`alt-r`, `alt-z`, `alt-a`, `alt-backspace`) or `F1` for the
 card; the shifted motions (`ctrl-shift-arrow`, `ctrl-shift-↑/↓`) have none, and
-nothing in the core loop depends on them. The keys card shows every key at every
-size: 24 rows of `key · label`, two columns with a 15-cell key column at 60, 80
-and 120, and `any key closes` shares the title row at 60, because dropping keys
-silently is worse than a shorter label.
+nothing in the core loop depends on them.
+
+The keys card names every action at every size, not every chord. It is 24 rows
+of `key · label`, two columns with a 15-cell key column at 60, 80 and 120, and
+`any key closes` shares the title row at 60. Extend is one action, so
+`shift-arrow` stands for `shift-home`, `shift-end`, `ctrl-shift-←/→` and
+`ctrl-shift-↑/↓` — each is the same extend over a different range, and
+`shift-arrow` alone reaches it without a shifted `ctrl` chord. The standard
+`backspace`, `delete`, `ctrl-home` and `ctrl-end` have no row of their own. No
+row is dropped and no label is truncated at any size.
 
 `ctrl-g` archives/unarchives and `ctrl-y` redoes: one chord each that every
 terminal encodes. `alt` chords are dispatched before the printable branch, and
@@ -733,7 +739,7 @@ paste through OSC 52, a best-effort native fallback and one internal slot, with
 wrapped task rows; a scroll margin of two rows on the ten-row body and three on
 the taller ones, collapsing at the ends; and a mouse that clicks, drags,
 double-clicks, shift-clicks and wheels through the same row map, every action
-also a key. The keys card shows every key at 60, 80 and 120.
+also a key. The keys card names every action at 60, 80 and 120.
 
 **Cut and never coming back by the back door:** timer, focus score, NOW hero,
 and never a receipt, a sparkline, a week chart, weather or a command palette;
