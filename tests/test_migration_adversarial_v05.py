@@ -12,8 +12,9 @@ What is invariant, at every layer:
 
 * every NON-BLANK line survives exactly once, byte for byte
   (``Counter(nonblank(before)) == Counter(nonblank(after))``);
-* in the shipped shape, ``## archive`` and its lines stay the last block,
-  unchanged (a pathological archive above the markers is left where it is);
+* the archive slice (``## archive`` through the end) is byte-identical: in the
+  shipped shape it stays last, and a pathological archive above the markers
+  keeps every byte while a new today block is inserted above it;
 * ``needs_reorder`` is idempotent: its own output is never reordered again;
 * ``ensure_capture`` is idempotent and returns a blank line that is the last
   line of today's block;
@@ -126,6 +127,16 @@ def is_archive(text: str) -> bool:
 
 def is_marker(text: str, today: date = TODAY) -> bool:
     return parse_marker(text, today) is not None
+
+
+def today_marker_above_archive(lines: Sequence[str]) -> int | None:
+    """The first today marker above ``## archive``; the archive is a hard boundary."""
+    for index, text in enumerate(lines):
+        if is_archive(text):
+            return None
+        if is_marker(text) and parse_marker(text, TODAY) == TODAY:
+            return index
+    return None
 
 
 @pytest.fixture
@@ -315,7 +326,8 @@ def test_a_mistyped_weekday_is_content_and_never_loses_a_line() -> None:
     assert reorder_lines(ascending, NOW) == ascending
 
 
-def test_an_archive_before_the_markers_is_left_alone() -> None:
+def test_reorder_does_not_touch_an_archive_before_the_markers() -> None:
+    """The migration scans markers above the archive only; capture is a separate row."""
     malformed = [
         "## archive",
         "- [ ] archived",
@@ -523,6 +535,21 @@ def test_reorder_is_idempotent_and_loss_free_over_adversarial_shapes() -> None:
             [MARK, "- [ ] x", "", "", "## archive"],
             3,
         ),
+        (
+            "today marker below the archive is not today's block",
+            ["## archive", "- [ ] old", MARK, "- [ ] today line", "## tue 24 nov", "- [ ] x"],
+            [
+                MARK,
+                "",
+                "## archive",
+                "- [ ] old",
+                MARK,
+                "- [ ] today line",
+                "## tue 24 nov",
+                "- [ ] x",
+            ],
+            1,
+        ),
     ],
 )
 def test_ensure_capture_table(
@@ -582,9 +609,22 @@ def test_ensure_capture_is_idempotent_and_loss_free_over_random_notes() -> None:
         assert added - Counter({MARK: 1}) == Counter(), (
             f"case {case}: capture invented a line: {dict(added)!r}\n{lines!r}"
         )
-        had_today = any(is_marker(text) and parse_marker(text, TODAY) == TODAY for text in lines)
-        if had_today:
+        # A marker below the archive is archived, so it cannot be today's block:
+        # the fix either finds a marker above the archive or inserts one there.
+        if today_marker_above_archive(lines) is None:
+            assert added == Counter({MARK: 1}), (
+                f"case {case}: no today marker was added above the archive "
+                f"(added={dict(added)!r})\n{lines!r}"
+            )
+        else:
             assert not added, f"case {case}: a second today marker was added: {out!r}"
+
+        first_archive = next((index for index, text in enumerate(out) if is_archive(text)), None)
+        if first_archive is not None:
+            # The archive is a hard boundary: the capture line never lives under it.
+            assert capture < first_archive, (
+                f"case {case}: the capture landed in the archive: {out!r}"
+            )
 
 
 def test_capture_after_a_note_read_without_a_final_newline(tmp_path: Path) -> None:
@@ -867,8 +907,8 @@ def test_helm_add_migrates_and_writes_downward_at_the_capture_line(
     assert temp_files(tmp_path) == []
 
 
-def test_add_under_a_malformed_archive_loses_nothing(tmp_path: Path) -> None:
-    """An archive marker above the markers is pathological, but never a loss."""
+def test_add_under_a_malformed_archive_writes_above_it(tmp_path: Path) -> None:
+    """A today marker below ``## archive`` is archived, so the line goes above it."""
     path = tmp_path / "helm.md"
     now = datetime.now()
     today = today_marker(now)
@@ -889,13 +929,58 @@ def test_add_under_a_malformed_archive_loses_nothing(tmp_path: Path) -> None:
     assert after[-1] == ""
     after = after[:-1]
 
-    assert Counter(nonblank(after)) - Counter(nonblank(before_lines)) == Counter(
-        {"- [ ] added line": 1}
-    )
-    assert Counter(nonblank(before_lines)) - Counter(nonblank(after)) == Counter()
+    # A fresh today block above the archive, with the line at its capture row.
+    assert after[0] == today
+    assert after[1] == "- [ ] added line"
+    assert after[2] == "## archive"
+    # The archive slice is byte-identical, stray marker below it included.
+    assert after[2:] == before_lines, "the archive slice changed"
     assert after.count("## archive") == 1
     assert after.count("- [ ] archived one") == 1
-    assert after.index("## archive") == 0, "an existing archive-first shape was rewritten"
+    assert after.count(today) == 2, "the stray marker below the archive did not survive"
+
+    assert Counter(nonblank(before_lines)) - Counter(nonblank(after)) == Counter()
+    assert Counter(nonblank(after)) - Counter(nonblank(before_lines)) == Counter(
+        {"- [ ] added line": 1, today: 1}
+    )
+    assert after.count("") == 0, f"helm add grew the note's blank lines: {after!r}"
+    assert temp_files(tmp_path) == []
+
+
+def test_two_adds_on_a_malformed_archive_both_land_above_it(tmp_path: Path) -> None:
+    """The second add finds the first today block above the archive, not the stray."""
+    path = tmp_path / "helm.md"
+    now = datetime.now()
+    today = today_marker(now)
+    older = today_marker(now - timedelta(days=10))
+    before_lines = [
+        "## archive",
+        "- [ ] archived one",
+        today,
+        "- [ ] today line",
+        older,
+        "- [ ] old line",
+    ]
+    path.write_text("\n".join(before_lines) + "\n", encoding="utf-8")
+
+    for text in ("- [ ] first added", "- [ ] second added"):
+        result = run_helm("add", text, note=path)
+        assert result.returncode == 0, result.stderr
+
+    after = path.read_text(encoding="utf-8").split("\n")
+    assert after[-1] == ""
+    after = after[:-1]
+
+    assert after[:4] == [today, "- [ ] first added", "- [ ] second added", "## archive"]
+    assert after[3:] == before_lines, "the archive slice changed under a second add"
+    assert after.count(today) == 2
+    assert after.count("") == 0, f"the second add grew the note's blank lines: {after!r}"
+    assert len(after) == len(before_lines) + 3, f"unexpected growth: {after!r}"
+
+    assert Counter(nonblank(before_lines)) - Counter(nonblank(after)) == Counter()
+    assert Counter(nonblank(after)) - Counter(nonblank(before_lines)) == Counter(
+        {today: 1, "- [ ] first added": 1, "- [ ] second added": 1}
+    )
     assert temp_files(tmp_path) == []
 
 
