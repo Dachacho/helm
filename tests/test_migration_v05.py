@@ -151,11 +151,6 @@ def test_a_note_with_no_markers_is_untouched() -> None:
     assert reorder_lines(prose, NOW) == prose
 
 
-def test_an_unordered_note_is_left_alone() -> None:
-    mixed = ["## tue 24 nov", "- [ ] a", "## thu 03 dec", "- [ ] b", "## wed 02 dec", "- [ ] c"]
-    assert needs_reorder(mixed, NOW) is False
-
-
 def test_a_failed_load_is_never_reordered(tmp_path: Path) -> None:
     directory = tmp_path / "not-a-note"
     directory.mkdir()

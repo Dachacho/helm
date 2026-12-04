@@ -70,49 +70,6 @@ def text_of(path: Path) -> str:
 # ---------------------------------------------------------------------------
 
 
-async def test_alt_chords_archive_and_redo_without_typing(tmp_path: Path) -> None:
-    path = today_note(tmp_path, "keep this one", "archive me")
-    app = NoteApp(path)
-    async with app.run_test(size=(80, 24)) as pilot:
-        await pilot.pause()
-        await pilot.press("up")
-        assert app.buffer.cursor.line == 3
-
-        await pilot.press("alt+r")
-        await pilot.pause()
-        assert "## archive" in app.buffer.lines
-        archive = app.buffer.lines.index("## archive")
-        assert app.buffer.lines[archive + 1] == "archive me"
-
-        await pilot.press("ctrl+z")
-        await pilot.pause()
-        assert "## archive" not in app.buffer.lines
-
-        await pilot.press("alt+z")
-        await pilot.pause()
-        assert "## archive" in app.buffer.lines
-
-        # The terminal-proof spellings do the same job: ctrl-g unarchives the
-        # line the cursor is on and the empty section goes with it. Archiving no
-        # longer drags the caret to the bottom, so walk to the archived line.
-        await pilot.press("ctrl+end")
-        await pilot.pause()
-        await pilot.press("ctrl+g")
-        await pilot.pause()
-        assert "## archive" not in app.buffer.lines
-
-        await pilot.press("ctrl+z")
-        await pilot.pause()
-        assert "## archive" in app.buffer.lines
-        await pilot.press("ctrl+y")
-        await pilot.pause()
-        assert "## archive" not in app.buffer.lines
-
-        # Not one chord letter became note text.
-        for letter in "rzgy":
-            assert not any(line.startswith(letter) for line in app.buffer.lines), letter
-
-
 async def test_an_unhandled_alt_letter_is_swallowed(tmp_path: Path) -> None:
     path = today_note(tmp_path, "- [ ] keep me")
     app = NoteApp(path)

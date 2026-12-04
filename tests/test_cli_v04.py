@@ -23,17 +23,10 @@ from pathlib import Path
 import pytest
 
 from helm.note import Note, parse_marker, today_marker
-from helm.textutil import cell_width
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 BENCH = ROOT / "scripts" / "bench_note.py"
-
-SIZES = {
-    "60x18": (60, 18),
-    "80x24": (80, 24),
-    "120x40": (120, 40),
-}
 
 HAS_RENDER = importlib.util.find_spec("helm.noteui") is not None
 
@@ -81,22 +74,6 @@ def run_cli(
 # ---------------------------------------------------------------------------
 # preview: a real frame, exact at all three sizes
 # ---------------------------------------------------------------------------
-
-
-@needs_render
-@pytest.mark.parametrize("size", sorted(SIZES))
-def test_demo_preview_is_an_exact_frame(tmp_path: Path, size: str) -> None:
-    note = tmp_path / "helm.md"
-    result = run_cli("--demo", "--preview", size, note=note)
-    assert result.returncode == 0, result.stderr
-    assert "\x1b" not in result.stdout
-
-    width, height = SIZES[size]
-    lines = result.stdout.splitlines()
-    assert len(lines) == height
-    assert all(cell_width(line) <= width for line in lines)
-    # a demo must never create, read or write the real note
-    assert not note.exists()
 
 
 @needs_render

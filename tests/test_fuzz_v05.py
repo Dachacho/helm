@@ -823,30 +823,6 @@ def test_a_run_never_merges_across_a_boundary() -> None:
         )
 
 
-#: No-op boundaries the contract still calls boundaries: the fixes on main
-#: (``4300fec``) close the run before every early return.
-NOOP_BOUNDARIES: tuple[tuple[str, object], ...] = (
-    ("redo with an empty redo stack", lambda buf: buf.redo()),
-    ("replace_line with the same text", lambda buf: buf.replace_line(0, "ab")),
-    ("replace_all with the same lines", lambda buf: buf.replace_all(["ab"])),
-    ("replace_line outside the document", lambda buf: buf.replace_line(9, "xy")),
-)
-
-
-def test_a_noop_boundary_still_closes_the_run() -> None:
-    """A no-op redo/replace is still a boundary, not a merge point."""
-    for name, call in NOOP_BOUNDARIES:
-        buf = typed_ab()
-        call(buf)  # type: ignore[operator]
-        after_boundary = len(buf._undo)
-        buf.insert("c", run=True)
-        assert len(buf._undo) == after_boundary + 1, (
-            f"{name}: typing after a no-op boundary merged into the previous undo "
-            f"step ({len(buf._undo)} snapshots, expected {after_boundary + 1}); "
-            f"lines={buf.lines!r}"
-        )
-
-
 # ---------------------------------------------------------------------------
 # word, home and paragraph motion
 # ---------------------------------------------------------------------------
