@@ -50,6 +50,7 @@ from pathlib import Path
 from types import FrameType
 from typing import ClassVar
 
+from rich.cells import cell_len
 from rich.text import Text
 from textual import events, work
 from textual.app import App, ComposeResult
@@ -76,7 +77,7 @@ from .note import (
     stale_age,
     unarchive_lines,
 )
-from .notebuf import Buffer, Pos
+from .notebuf import Buffer, Pos, _cluster_end
 from .noterail import Rail, build_rail
 from .noteui import (
     DIVIDER,
@@ -311,6 +312,55 @@ def _osc52(text: str) -> str:
     return OSC52_WRAP.format(payload)
 
 
+def mouse_caret(
+    frame: Frame | None,
+    lines: Sequence[str],
+    text_width: int,
+    x: int,
+    y: int,
+) -> Pos | None:
+    """The caret a mouse cell means, or None when the cell is not the note body.
+
+    The rule, exactly: find the :class:`~helm.noteui.FrameRow` whose
+    ``screen_row`` is ``y``. If there is none — the header, the sticky marker,
+    the strip, the footer, a spacer — the click is outside the note and does
+    nothing. The note's text column is ``PAD + GUTTER`` to
+    ``PAD + GUTTER + text_width``; a cell left of it (the margin/gutter) or
+    right of it (the padding before the divider, the rail) is not the note
+    either.
+
+    Inside the column, the cell is mapped through the row's own span, never a
+    re-wrap: start at ``row.x`` (the cell of code point ``row.start``, with the
+    hanging indent already folded in) and walk whole grapheme clusters,
+    measuring each with :func:`rich.cells.cell_len`, until the cluster that
+    covers ``x``; the caret lands before that cluster. A cell in the hanging
+    indent maps to ``row.start`` and a cell past the row's last glyph maps to
+    ``row.end`` — the clamp is the span, so a click can never land on another
+    line or inside a wide glyph.
+    """
+    if frame is None:
+        return None
+    row = next((candidate for candidate in frame.rows if candidate.screen_row == y), None)
+    if row is None or not (0 <= row.line < len(lines)):
+        return None
+    left = PAD + GUTTER
+    if x < left or x >= left + max(1, text_width):
+        return None
+    text = lines[row.line]
+    start = min(max(row.start, 0), len(text))
+    end = min(max(row.end, start), len(text))
+    cells = row.x
+    index = start
+    while index < end:
+        following = _cluster_end(text, index)
+        width = cell_len(text[index:following])
+        if x < cells + width:
+            break
+        cells += width
+        index = following
+    return Pos(row.line, index)
+
+
 def _native_copy(text: str) -> bool:
     """Put ``text`` on the OS clipboard with whichever writer exists.
 
@@ -342,6 +392,12 @@ class NoteApp(App[None]):
     CSS_PATH = "theme.tcss"
     TITLE = "helm"
     ENABLE_COMMAND_PALETTE = False
+    # Textual's own selectable-text layer would paint its own blue slab under
+    # helm's graphite one and claim the same drags; the note paints and maps
+    # its own selection, so the framework's is off. ``shift+drag`` still
+    # reaches the terminal's selection because the terminal, not Textual, owns
+    # that escape hatch.
+    ALLOW_SELECT = False
 
     # ``ctrl+q`` and ``tab`` are claimed by Textual's App/Screen bindings. A
     # priority binding replaces them per key, so quit still saves and tab still
@@ -386,6 +442,11 @@ class NoteApp(App[None]):
         #: already backs its read-only ``clipboard`` property with ``_clipboard``,
         #: so ``app.clipboard`` is this one slot and nothing else.
         self._clipboard = ""
+        #: The mouse: where a drag started, and whether it belongs to the
+        #: terminal (a shift+drag) rather than to helm's selection.
+        self._mouse_origin: Pos | None = None
+        self._mouse_shift = False
+        self._mouse_bypass = False
         #: True once a fatal signal has saved (or reported) and asked to exit.
         self._signal_exit = False
         #: True when this open reordered a newest-first note and owes one write.
@@ -1219,6 +1280,112 @@ class NoteApp(App[None]):
         self.render_cache = None
         self._changed()
         event.stop()
+
+    # ------------------------------------------------------------------ the mouse
+
+    def _mouse_live(self) -> bool:
+        """True when the note is on screen and accepts a pointer action."""
+        return not (self.read_only or self.card or self.search_open or self._below_minimum())
+
+    def _mouse_pos(self, x: int, y: int) -> Pos | None:
+        """The caret cell under the pointer, or None outside the note body."""
+        if not self._mouse_live():
+            return None
+        return mouse_caret(self.frame, self.buffer.lines, self._text_width(), x, y)
+
+    def on_mouse_down(self, event: events.MouseDown) -> None:
+        """Press: a plain click places the caret; shift waits for the release.
+
+        Nothing here is mouse-only — the same place is reachable with the
+        arrows, and a drag selects what ``shift+arrow`` selects.
+        """
+        if event.button != 1:
+            return
+        self._mouse_origin = None
+        self._mouse_bypass = False
+        self._mouse_shift = event.shift
+        pos = self._mouse_pos(event.x, event.y)
+        if pos is None:
+            return
+        self._mouse_origin = pos
+        if event.shift:
+            # ``shift+click`` extends on release; ``shift+drag`` is the
+            # terminal's own selection and must not touch helm's.
+            return
+        self.buffer.goto(pos)
+        self._paint()
+        event.stop()
+
+    def on_mouse_move(self, event: events.MouseMove) -> None:
+        """Drag: select from the mouse-down cell, as ``shift+arrow`` would.
+
+        A drag that began with shift held is the escape hatch for the
+        terminal's own selection: helm never extends, so the terminal keeps the
+        drag it drew. The trade-off is that a shifted drag does nothing inside
+        helm — by design, and ``shift+click`` still extends without moving.
+        """
+        if self._mouse_origin is None:
+            return
+        if self._mouse_shift:
+            self._mouse_bypass = True
+            return
+        pos = self._mouse_pos(event.x, event.y)
+        if pos is None:
+            return
+        origin = self._mouse_origin
+        self.buffer.anchor = origin
+        self.buffer.goto(pos, extend=True)
+        self._paint()
+        event.stop()
+
+    def on_mouse_up(self, event: events.MouseUp) -> None:
+        """Release: the drag is over; a following Click owns the decision."""
+        self._mouse_origin = None
+
+    def on_click(self, event: events.Click) -> None:
+        """A click on the note: shift extends, a double-click selects a word."""
+        bypass = self._mouse_bypass
+        self._mouse_bypass = False
+        if bypass or event.button != 1:
+            return
+        pos = self._mouse_pos(event.x, event.y)
+        if pos is None:
+            return
+        if event.chain >= 2:
+            self._select_word_at(pos)
+            self._paint()
+            event.stop()
+            return
+        if event.shift:
+            self.buffer.goto(pos, extend=True)
+            self._paint()
+            event.stop()
+
+    def on_mouse_scroll_up(self, event: events.MouseScrollUp) -> None:
+        """Wheel up: the caret moves three visual rows, as ``alt+↑`` six do."""
+        self._wheel(-1)
+        event.stop()
+
+    def on_mouse_scroll_down(self, event: events.MouseScrollDown) -> None:
+        """Wheel down: the caret moves three visual rows, so the view follows."""
+        self._wheel(1)
+        event.stop()
+
+    def _wheel(self, direction: int) -> None:
+        """Move the caret (and with it the viewport) by one wheel notch."""
+        if not self._mouse_live():
+            return
+        width = self._text_width()
+        for _ in range(WHEEL_ROWS):
+            if direction < 0:
+                self.buffer.up(width)
+            else:
+                self.buffer.down(width)
+        self._paint()
+
+    def _select_word_at(self, pos: Pos) -> None:
+        """Double-click: select the word under the pointer, caret at its end."""
+        self.buffer.select_word(pos)
 
     def _move(self, direction: str, *, extend: bool) -> None:
         width = self._text_width()
