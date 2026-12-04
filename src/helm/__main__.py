@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
@@ -303,8 +304,16 @@ def _reason(exc: OSError) -> str:
 
 
 def open_app(path: Path, *, demo: bool) -> None:
-    """Run the Textual app. Imported here so preview and dump stay Textual-free."""
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+    """Run the Textual app. Imported here so preview and dump stay Textual-free.
+
+    A non-TTY and a ``TERM=dumb`` terminal take the same door: one plain line
+    naming the note and one hint, with no alt screen and no escape code. The
+    Textual import happens after that check, so a terminal with no cursor
+    addressing never pays for it.
+    """
+    if os.environ.get("TERM", "").strip().lower() == "dumb" or not (
+        sys.stdin.isatty() and sys.stdout.isatty()
+    ):
         print(f"helm · {path}")
         print("helm needs a terminal · try: helm --demo --preview 80x24")
         return

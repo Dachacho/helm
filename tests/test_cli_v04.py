@@ -12,6 +12,7 @@ lands in parallel. Until it does they are reported as skipped, never faked.
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -60,11 +61,16 @@ def cli_env(note: Path) -> dict[str, str]:
     return env
 
 
-def run_cli(*args: str, note: Path) -> subprocess.CompletedProcess[str]:
+def run_cli(
+    *args: str, note: Path, term: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    env = cli_env(note)
+    if term is not None:
+        env["TERM"] = term
     return subprocess.run(
         [sys.executable, "-m", "helm", *args],
         cwd=str(ROOT),
-        env=cli_env(note),
+        env=env,
         capture_output=True,
         text=True,
         timeout=120,
@@ -122,6 +128,56 @@ def test_no_color_is_accepted_and_stays_plain(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert "\x1b" not in result.stdout
     assert len(result.stdout.splitlines()) == 18
+
+
+def test_a_dumb_terminal_gets_the_path_not_escape_codes(tmp_path: Path) -> None:
+    note = tmp_path / "helm.md"
+    result = run_cli(note=note, term="dumb")
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert result.stdout.splitlines() == [
+        f"helm · {note}",
+        "helm needs a terminal · try: helm --demo --preview 80x24",
+    ]
+    assert "\x1b" not in result.stdout
+    assert not note.exists()
+
+
+class _Tty(io.StringIO):
+    """A stream that claims to be a terminal, so ``open_app`` takes a TTY path."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+def test_open_app_takes_the_dumb_door_even_at_a_real_tty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from helm.__main__ import open_app
+
+    note = tmp_path / "helm.md"
+    monkeypatch.setenv("TERM", "DUMB")
+    monkeypatch.setattr(sys, "stdin", _Tty())
+    out = _Tty()
+    monkeypatch.setattr(sys, "stdout", out)
+
+    open_app(note, demo=False)
+
+    assert out.getvalue().splitlines() == [
+        f"helm · {note}",
+        "helm needs a terminal · try: helm --demo --preview 80x24",
+    ]
+    assert not note.exists()
+
+
+@needs_render
+def test_a_preview_still_works_under_a_dumb_terminal(tmp_path: Path) -> None:
+    note = tmp_path / "helm.md"
+    result = run_cli("--demo", "--preview", "60x18", note=note, term="dumb")
+    assert result.returncode == 0, result.stderr
+    assert len(result.stdout.splitlines()) == 18
+    assert "\x1b" not in result.stdout
+    assert not note.exists()
 
 
 # ---------------------------------------------------------------------------
