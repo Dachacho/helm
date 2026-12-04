@@ -36,11 +36,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import inspect
-import os
 import shutil
 import signal
-import stat
 import subprocess
 import sys
 import time
@@ -59,12 +56,11 @@ from textual.css.query import NoMatches
 from textual.geometry import Offset
 from textual.widgets import Static
 
-from . import note as note_module
-from . import noteui as noteui_module
 from .note import (
     ARCHIVE_MARKER,
     SEARCH_MIN,
     Note,
+    NoteChangedOnDisk,
     archive_lines,
     complete_text,
     ensure_capture,
@@ -92,6 +88,7 @@ from .noteui import (
     STRIP_ROWS,
     STRIP_ROWS_SMALL,
     Frame,
+    RenderCache,
     render_frame,
 )
 
@@ -180,48 +177,14 @@ REDO_CHORDS = frozenset({"alt+z", "ctrl+shift+z", "ctrl+y"})
 #: The first line of the read-only body; the shortened path is the second.
 READ_ONLY_MESSAGE = "note unavailable · ctrl-l retry"
 
-# ---------------------------------------------------------------------------
-# feature detection, so the app runs before and after the v0.4.1 merges
-# ---------------------------------------------------------------------------
-
-#: ``Note.save`` raises this once the single-writer guard lands.
-_NOTE_CHANGED: type[BaseException] | None = getattr(note_module, "NoteChangedOnDisk", None)
-#: The renderer's prefix cache arrives with the frame stream.
-_RENDER_CACHE: type | None = getattr(noteui_module, "RenderCache", None)
-#: ``render_frame`` gains ``cache`` and ``read_only`` with the frame stream.
-_FRAME_PARAMS = frozenset(inspect.signature(render_frame).parameters)
-#: ``Buffer.replace_line`` arrives with the core stream.
-_HAS_REPLACE_LINE = hasattr(Buffer, "replace_line")
-
-
-def _unavailable(path: Path) -> str | None:
-    """The designed error line for a note that exists but cannot be read.
-
-    A missing note is not an error: it is a new note. A directory, an
-    unreadable file or a broken symlink is, and says so without a traceback.
-    """
-    try:
-        info = path.stat()
-    except FileNotFoundError:
-        return None
-    except OSError as exc:
-        return f"note unavailable · {path} · {exc.strerror or 'unreadable'}"
-    if not stat.S_ISREG(info.st_mode):
-        return f"note unavailable · {path} · ctrl-l retry"
-    if not os.access(path, os.R_OK):
-        return f"note unavailable · {path} · ctrl-l retry"
-    return None
-
 
 def _load_error(note: Note) -> str | None:
     """Why ``note`` could not be read, or None when the load was honest.
 
-    ``Note.load_error`` is the v0.4.1 source of truth. The stat-based check is
-    the fallback for a build whose note layer does not record the reason yet.
+    ``Note.load_error`` is the one-line reason a load failed; None when the load
+    was honest. The note layer always records it, so there is no fallback guess.
     """
-    if hasattr(note, "load_error"):
-        return note.load_error
-    return _unavailable(note.path)
+    return note.load_error
 
 
 def _tilde(path: Path) -> str:
@@ -241,7 +204,7 @@ def _one_line(text: object) -> str:
 
 def _save_reason(exc: OSError) -> str:
     """Why a save was refused, in words a footer and a stderr line can carry."""
-    if _NOTE_CHANGED is not None and isinstance(exc, _NOTE_CHANGED):
+    if isinstance(exc, NoteChangedOnDisk):
         return "file changed on disk"
     return f"could not save · {_one_line(exc.strerror or exc) or 'unknown error'}"
 
@@ -307,7 +270,7 @@ def _project(
 ) -> tuple[Rail, object | None]:
     """Everything the text implies, built off the UI thread: rail and cache."""
     rail = build_rail(lines, now)
-    cache = None if _RENDER_CACHE is None else _RENDER_CACHE.build(lines, now, width)
+    cache = RenderCache.build(lines, now, width)
     return rail, cache
 
 
@@ -537,7 +500,7 @@ class NoteApp(App[None]):
             self._reorder_pending = False
 
     def on_resize(self, event: events.Resize) -> None:
-        self._paint(event.size.width, event.size.height)
+        self._paint()
         # The cached row prefix was measured at the old text width.
         if not self.read_only:
             self._schedule_rail(RAIL_NOW)
@@ -728,7 +691,7 @@ class NoteApp(App[None]):
             return ""
         return "\n".join(line.plain for line in self.frame.lines)
 
-    def _paint(self, width: int | None = None, height: int | None = None) -> None:
+    def _paint(self) -> None:
         """Ask for one paint of the latest state; a burst of edits gets one frame.
 
         Composing on every keystroke is what leaves the terminal parked on an
@@ -762,7 +725,7 @@ class NoteApp(App[None]):
             return MARGIN_ROWS_TIGHT
         return MARGIN_ROWS_WIDE
 
-    def _paint_now(self, width: int | None = None, height: int | None = None) -> None:
+    def _paint_now(self) -> None:
         if not self.is_mounted:
             return
         try:
@@ -770,24 +733,8 @@ class NoteApp(App[None]):
         except NoMatches:
             return
         size = self.screen.size
-        paint_width = width or size.width
-        paint_height = height or size.height
-        if paint_width <= 0 or paint_height <= 0:
+        if size.width <= 0 or size.height <= 0:
             return
-
-        error = self.error
-        if error and "\n" in error and "read_only" not in _FRAME_PARAMS:
-            # A renderer without the read-only body paints one danger row.
-            error = error.split("\n", 1)[0]
-        extra: dict[str, object] = {}
-        if "cache" in _FRAME_PARAMS:
-            extra["cache"] = self.render_cache
-        if "read_only" in _FRAME_PARAMS:
-            extra["read_only"] = self.read_only
-        if "rail_ready" in _FRAME_PARAMS:
-            extra["rail_ready"] = self.rail_ready
-        if "margin" in _FRAME_PARAMS:
-            extra["margin"] = self._scroll_margin()
 
         self.frame = render_frame(
             self.buffer.lines,
@@ -795,19 +742,22 @@ class NoteApp(App[None]):
             self.buffer.anchor,
             self.rail,
             self.now,
-            paint_width,
-            paint_height,
+            size.width,
+            size.height,
             scroll=self.scroll,
             show_caret=not self.read_only,
             query=self.query if self.search_open else "",
             hits=tuple(self.hits) if self.search_open else (),
             hit_index=self.hit_index if self.search_open else -1,
             card=self.card,
-            error=error,
+            error=self.error,
             demo=self.demo,
             search_open=self.search_open,
             message=self.message,
-            **extra,
+            cache=self.render_cache,
+            read_only=self.read_only,
+            rail_ready=self.rail_ready,
+            margin=self._scroll_margin(),
         )
         self.scroll = self.frame.scroll
         screen.update(Text("\n").join(self.frame.lines), layout=False)
@@ -985,18 +935,7 @@ class NoteApp(App[None]):
         # the length it added or removed; ctrl-d mid-word must not move it into
         # the middle of the next word.
         caret = min(max(0, column + len(text) - len(old)), len(text)) if anchored else len(text)
-        if _HAS_REPLACE_LINE:
-            self.buffer.replace_line(index, text, caret)
-        else:
-            buffer = self.buffer
-            buffer.anchor = Pos(index, 0)
-            buffer.cursor = Pos(index, len(old))
-            if text:
-                buffer.insert(text)
-            else:
-                buffer.delete()
-            buffer.anchor = None
-            buffer.cursor = Pos(index, caret)
+        self.buffer.replace_line(index, text, caret)
         self._changed()
 
     def _replace_lines(self, lines: Sequence[str], cursor: Pos, *, touch: bool = True) -> None:
@@ -1793,7 +1732,7 @@ class NoteApp(App[None]):
             async with self._save_lock:
                 await asyncio.to_thread(self.note.save, lines, force=force)
         except OSError as exc:
-            if _NOTE_CHANGED is not None and isinstance(exc, _NOTE_CHANGED):
+            if isinstance(exc, NoteChangedOnDisk):
                 changed = True
             else:
                 error = exc
@@ -1834,7 +1773,7 @@ class NoteApp(App[None]):
             async with self._save_lock:
                 await asyncio.to_thread(self.note.save, list(self.buffer.lines))
         except OSError as exc:
-            if _NOTE_CHANGED is not None and isinstance(exc, _NOTE_CHANGED):
+            if isinstance(exc, NoteChangedOnDisk):
                 self._file_changed()
                 return False
             self._save_failed(exc)
