@@ -67,12 +67,26 @@ def sanitize_text(text: str, *, keep_newlines: bool = True) -> str:
 
     ``keep_newlines`` defaults to True for a buffer or a paste; pass ``False``
     for one note line, where a newline would silently become a second line.
+
+    A string with nothing to change is returned as the **same object**, not a
+    copy: saving a clean 50k-line note costs pointers, not 50k new strings.
+    ``str.isprintable`` is the fast path for ordinary text; the scan below also
+    covers joiners, emoji and a newline that is being kept, which
+    ``isprintable`` calls non-printable.
     """
     if not text:
         return ""
     # A plain printable line is the common case on load and on save; one C-level
     # scan keeps a 50k-line note's open cost where it was.
     if text.isprintable():
+        return text
+    # Nothing this function would change: no tab, no control, and (for a single
+    # note line) no newline to remove. Return the original object.
+    if (
+        "\t" not in text
+        and _CONTROL_RE.search(text) is None
+        and (keep_newlines or "\n" not in text)
+    ):
         return text
     cleaned = _CONTROL_RE.sub("", text)
     if not keep_newlines:

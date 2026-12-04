@@ -35,6 +35,7 @@ from helm.note import (
     today_marker,
     unarchive_lines,
 )
+from helm.textutil import sanitize_text
 
 NOW = datetime(2026, 12, 3, 9, 41)  # Thursday
 TODAY = date(2026, 12, 3)
@@ -634,6 +635,69 @@ def test_empty_note_saves_an_empty_file(tmp_path: Path) -> None:
     Note(path).save([])
     assert path.read_bytes() == b""
     assert Note.load(path).lines() == []
+
+
+def _joined_bytes(lines: list[str]) -> bytes:
+    """The old whole-file shape, as the streamed save must still produce."""
+    body = [sanitize_text(line, keep_newlines=False) for line in lines]
+    text = "\n".join(body)
+    if body:
+        text += "\n"
+    return text.encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    ("name", "lines"),
+    [
+        ("empty", []),
+        ("one line", ["one line"]),
+        ("no trailing blank", ["one", "two"]),
+        ("crlf input", ["one\r\n", "two\rthree"]),
+        ("tabs and controls", ["tab\there", "bell\x07", "nul\x00del\x7f"]),
+        ("cjk and emoji", ["日本語のメモ 🧠", "👨‍👩‍👧‍👦 café"]),
+        ("fifty thousand lines", [f"line {index:05d}" for index in range(50_000)]),
+    ],
+)
+def test_streamed_save_matches_the_joined_bytes_and_is_idempotent(
+    name: str, lines: list[str], tmp_path: Path
+) -> None:
+    """Streaming changes no byte: the disk is the old join, then the same again."""
+    path = tmp_path / "helm.md"
+    note = Note(path)
+    note.save(lines)
+    expected = _joined_bytes(lines)
+    assert path.read_bytes() == expected, name
+
+    loaded = Note.load(path).lines()
+    assert loaded == [sanitize_text(line, keep_newlines=False) for line in lines], name
+    note.save(loaded)
+    assert path.read_bytes() == expected, name
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["helm.md"], name
+
+
+def test_a_failed_load_writes_nothing_and_leaves_no_temp(tmp_path: Path) -> None:
+    directory = tmp_path / "not-a-note"
+    directory.mkdir()
+    note = Note.load(directory)
+    assert note.load_error
+
+    with pytest.raises(OSError):
+        note.save(["must not be written"])
+
+    assert list(tmp_path.iterdir()) == [directory]
+
+
+def test_a_changed_file_is_refused_before_a_temp_exists(tmp_path: Path) -> None:
+    path = tmp_path / "helm.md"
+    path.write_text("original\n", encoding="utf-8")
+    note = Note.load(path)
+    path.write_text("theirs\n", encoding="utf-8")
+
+    with pytest.raises(note_mod.NoteChangedOnDisk):
+        note.save(["mine"])
+
+    assert path.read_text(encoding="utf-8") == "theirs\n"
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["helm.md"]
 
 
 def test_load_handles_crlf_and_lone_cr(tmp_path: Path) -> None:

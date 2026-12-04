@@ -110,6 +110,19 @@ def test_the_sanitiser_keeps_text_and_joiners() -> None:
     assert sanitize_text("a\u200bb\u200ec") == "a\u200bb\u200ec"
 
 
+def test_the_sanitiser_returns_the_same_object_when_clean() -> None:
+    """A clean line is not copied: saving 50k lines costs pointers, not strings."""
+    clean = "prose with 日本語 and 🧠, no controls"
+    assert sanitize_text(clean) is clean
+    assert sanitize_text(clean, keep_newlines=False) is clean
+    joiner = "a\u200db"
+    assert sanitize_text(joiner) is joiner
+    kept_newline = "a\nb"
+    assert sanitize_text(kept_newline) is kept_newline
+    dirty = "tab\there"
+    assert sanitize_text(dirty) == "tab  here"
+
+
 def test_the_sanitiser_drops_controls_and_expands_tabs() -> None:
     assert sanitize_text("wipe\x1b[2Jthis") == "wipe[2Jthis"
     assert sanitize_text("bell\x07") == "bell"

@@ -814,11 +814,12 @@ class Note:
     def save(self, lines: Sequence[str], *, force: bool = False) -> None:
         """Write atomically: a temp file in the same directory, then rename.
 
-        The old note is either fully replaced or untouched. No CRLF and no
-        stray temporary file is left behind. A note that failed to load, or a
-        file that changed since this object last saw it, is refused before a
-        byte is written: the other writer's bytes survive and the caller decides
-        what to do.
+        The old note is either fully replaced or untouched. Lines are streamed
+        to the temp file one at a time, with no joined whole-file string and no
+        encoded copy in memory. No CRLF and no stray temporary file is left
+        behind. A note that failed to load, or a file that changed since this
+        object last saw it, is refused before a byte is written: the other
+        writer's bytes survive and the caller decides what to do.
 
         ``force`` is that decision, made explicitly by the reader: it writes
         this buffer over the changed file once and adopts the new version, so
@@ -836,12 +837,9 @@ class Note:
             raise NoteChangedOnDisk(
                 f"note changed on disk · {self.path} · reload before saving",
             )
-        body = [sanitize_text(line, keep_newlines=False) for line in lines]
         parent = self.path.parent
         parent.mkdir(parents=True, exist_ok=True)
-        text = "\n".join(body)
-        if body:
-            text += "\n"
+        body: list[str] = []
 
         handle_fd, tmp_name = tempfile.mkstemp(
             prefix=f".{self.path.name}.",
@@ -850,8 +848,16 @@ class Note:
         )
         tmp = Path(tmp_name)
         try:
+            # Stream one line at a time: no joined whole-file string and no
+            # encoded copy in memory. ``sanitize_text`` returns the same object
+            # for a clean line, so a 50k-line note costs pointers here, not
+            # 50k new strings; only a line with a tab or a control is copied.
             with os.fdopen(handle_fd, "w", encoding="utf-8", newline="\n") as handle:
-                handle.write(text)
+                for line in lines:
+                    clean = sanitize_text(line, keep_newlines=False)
+                    body.append(clean)
+                    handle.write(clean)
+                    handle.write("\n")
                 handle.flush()
                 os.fsync(handle.fileno())
             try:
