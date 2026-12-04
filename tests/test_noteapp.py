@@ -613,24 +613,38 @@ async def test_undo_and_redo_round_trip(tmp_path: Path) -> None:
         assert app.buffer.lines[1] == "- [ ] read the paper"
 
 
-async def test_undo_steps_back_through_typing(tmp_path: Path) -> None:
+async def test_undo_steps_back_through_a_typed_word(tmp_path: Path) -> None:
     app = NoteApp(tmp_path / "helm.md")
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
         await type_text(pilot, "abc")
+        # v0.5: a word is one undo step, not one character (P0.3).
         await pilot.press("ctrl+z")
         await pilot.pause()
-        assert app.buffer.lines[1] == "ab"
+        assert app.buffer.lines[1] == ""
+        await pilot.press("ctrl+y")
+        await pilot.pause()
+        assert app.buffer.lines[1] == "abc"
+
+        # The next word is its own step: the space after "abc" closes the run,
+        # so one ctrl-z takes "def" and leaves the rest of the line.
+        await type_text(pilot, " def")
+        assert app.buffer.lines[1] == "abc def"
+        await pilot.press("ctrl+z")
+        await pilot.pause()
+        assert app.buffer.lines[1] == "abc "
 
 
-async def test_ctrl_a_selects_the_line_and_typing_replaces_it(tmp_path: Path) -> None:
+async def test_alt_a_selects_the_line_and_typing_replaces_it(tmp_path: Path) -> None:
     app = NoteApp(tmp_path / "helm.md")
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
         await type_text(pilot, "read the paper")
-        await pilot.press("ctrl+a")
+        # v0.5: ctrl-a is select all; alt-a is the line, as 0.4.2 had it (P1.3).
+        await pilot.press("alt+a")
         await pilot.pause()
         assert app.buffer.selected_text() == "read the paper"
+        assert not any(line.startswith("a") for line in app.buffer.lines)
         await pilot.press("x")
         await pilot.pause()
         assert app.buffer.lines[1] == "x"

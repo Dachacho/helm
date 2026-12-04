@@ -156,6 +156,10 @@ _RENDER_CACHE: type | None = getattr(noteui_module, "RenderCache", None)
 _FRAME_PARAMS = frozenset(inspect.signature(render_frame).parameters)
 #: ``Buffer.replace_line`` arrives with the core stream.
 _HAS_REPLACE_LINE = hasattr(Buffer, "replace_line")
+#: Logical Home/End arrive with the editor primitives; the fallback below is the
+#: same behaviour through ``home``/``end`` plus the first-non-blank toggle.
+_HAS_LINE_HOME = hasattr(Buffer, "line_home")
+_HAS_LINE_END = hasattr(Buffer, "line_end")
 
 
 def _unavailable(path: Path) -> str | None:
@@ -919,12 +923,18 @@ class NoteApp(App[None]):
             self._redo()
             event.stop()
             return
+        if key == "alt+a":
+            # `alt+a` selects the line; `ctrl+a` is select all (P1.3).
+            self.buffer.select_line()
+            self._paint()
+            event.stop()
+            return
         if _is_alt_letter(key):
             event.stop()
             return
 
         if _typeable(event.character):
-            self.buffer.insert(event.character)
+            self.buffer.insert(event.character, run=True)
             self._changed()
             event.stop()
             return
@@ -933,21 +943,35 @@ class NoteApp(App[None]):
             self._enter()
         elif key == "backspace":
             lines_before = len(self.buffer.lines)
-            self.buffer.backspace()
+            self.buffer.backspace(run=True)
             if len(self.buffer.lines) != lines_before:
                 # Joining two lines is a move, not an edit inside one line.
                 self.render_cache = None
             self._changed()
         elif key == "delete":
             lines_before = len(self.buffer.lines)
-            self.buffer.delete()
+            self.buffer.delete(run=True)
             if len(self.buffer.lines) != lines_before:
                 self.render_cache = None
+            self._changed()
+        elif key in {"ctrl+backspace", "alt+backspace"}:
+            self.buffer.delete_word_left()
+            self._changed()
+        elif key == "ctrl+delete":
+            self.buffer.delete_word_right()
             self._changed()
         elif key in {"up", "down", "left", "right"}:
             self._move(key, extend=False)
         elif key in {"shift+up", "shift+down", "shift+left", "shift+right"}:
             self._move(key[len("shift+") :], extend=True)
+        elif key in {"ctrl+left", "ctrl+right"}:
+            self._word(key[len("ctrl+") :], extend=False)
+        elif key in {"ctrl+shift+left", "ctrl+shift+right"}:
+            self._word(key[len("ctrl+shift+") :], extend=True)
+        elif key in {"ctrl+up", "ctrl+down"}:
+            self._paragraph(key[len("ctrl+") :], extend=False)
+        elif key in {"ctrl+shift+up", "ctrl+shift+down"}:
+            self._paragraph(key[len("ctrl+shift+") :], extend=True)
         elif key in {"alt+up", "alt+down"}:
             self._jump(key[len("alt+") :])
         elif key == "pageup":
@@ -957,17 +981,13 @@ class NoteApp(App[None]):
             self.buffer.page(1, self._text_width(), self._viewport_rows())
             self._paint()
         elif key == "home":
-            self.buffer.home(width=self._text_width())
-            self._paint()
+            self._line_home(extend=False)
         elif key == "end":
-            self.buffer.end(width=self._text_width())
-            self._paint()
+            self._line_end(extend=False)
         elif key == "shift+home":
-            self.buffer.home(extend=True, width=self._text_width())
-            self._paint()
+            self._line_home(extend=True)
         elif key == "shift+end":
-            self.buffer.end(extend=True, width=self._text_width())
-            self._paint()
+            self._line_end(extend=True)
         elif key == "ctrl+home":
             self.buffer.note_home()
             self._paint()
@@ -975,7 +995,7 @@ class NoteApp(App[None]):
             self.buffer.note_end()
             self._paint()
         elif key == "ctrl+a":
-            self.buffer.select_line()
+            self.buffer.select_all()
             self._paint()
         elif key == "ctrl+d":
             self._complete()
@@ -1075,6 +1095,49 @@ class NoteApp(App[None]):
         elif line < len(buffer.lines) - 1:
             buffer.cursor = Pos(line + 1, 0)
 
+    def _word(self, direction: str, *, extend: bool) -> None:
+        """``ctrl+←/→``: word motion, extending the selection when shifted."""
+        if direction == "left":
+            self.buffer.word_left(extend=extend)
+        else:
+            self.buffer.word_right(extend=extend)
+        self._paint()
+
+    def _paragraph(self, direction: str, *, extend: bool) -> None:
+        """``ctrl+↑/↓``: the previous/next blank line or day marker."""
+        if direction == "up":
+            self.buffer.paragraph_up(extend=extend)
+        else:
+            self.buffer.paragraph_down(extend=extend)
+        self._paint()
+
+    def _line_home(self, *, extend: bool) -> None:
+        """``home``: the first non-blank cell of the logical line, then column 0.
+
+        One press goes to the indentation's end; a second press (with the caret
+        already there) goes to the hard start. On an unindented line the two are
+        the same place, so there is nothing to toggle.
+        """
+        if _HAS_LINE_HOME:
+            self.buffer.line_home(extend)
+            self._paint()
+            return
+        line = self.buffer.cursor.line
+        text = self.buffer.lines[line]
+        first = len(text) - len(text.lstrip(" "))
+        if first and self.buffer.cursor.col == first:
+            first = 0
+        self.buffer.goto(Pos(line, first), extend=extend)
+        self._paint()
+
+    def _line_end(self, *, extend: bool) -> None:
+        """``end``: the logical line end, even when the line wraps."""
+        if _HAS_LINE_END:
+            self.buffer.line_end(extend)
+        else:
+            self.buffer.end(extend)
+        self._paint()
+
     def _jump(self, direction: str) -> None:
         width = self._text_width()
         for _ in range(JUMP_LINES):
@@ -1085,12 +1148,14 @@ class NoteApp(App[None]):
         self._paint()
 
     def _enter(self) -> None:
-        """A plain newline below the caret, everywhere.
+        """A plain newline below the caret, everywhere, keeping an indent.
 
         On the capture line the typed text stays above the caret and the new
-        blank line becomes the capture line: the note is written downward.
+        blank line becomes the capture line: the note is written downward. An
+        indented line continues its leading spaces; the split and the indent are
+        one undo step.
         """
-        self.buffer.newline()
+        self.buffer.newline(indent=True)
         self.render_cache = None
         self._changed()
 
