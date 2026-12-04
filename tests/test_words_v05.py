@@ -428,3 +428,115 @@ def test_word_motion_closes_the_typing_run() -> None:
     buffer.insert("y", run=True)
     assert buffer.lines == ["xaby"]
     assert snapshots(buffer) == 2
+
+
+# ---------------------------------------------------------------------------
+# logical home and end (contract §1: line_home / line_end)
+# ---------------------------------------------------------------------------
+
+
+def test_line_home_lands_on_the_first_non_blank() -> None:
+    buffer = Buffer.from_lines(["    task here"], Pos(0, 9))
+    buffer.line_home()
+    assert buffer.cursor == Pos(0, 4)
+
+
+def test_line_home_toggles_between_the_indent_and_column_zero() -> None:
+    buffer = Buffer.from_lines(["    task here"], Pos(0, 9))
+    buffer.line_home()
+    assert buffer.cursor == Pos(0, 4)
+    buffer.line_home()
+    assert buffer.cursor == Pos(0, 0)
+    buffer.line_home()
+    assert buffer.cursor == Pos(0, 4)
+
+
+def test_line_home_is_column_zero_when_there_is_no_indent() -> None:
+    buffer = Buffer.from_lines(["prose"], Pos(0, 3))
+    buffer.line_home()
+    assert buffer.cursor == Pos(0, 0)
+    buffer.line_home()
+    assert buffer.cursor == Pos(0, 0)
+
+
+def test_line_home_on_a_blank_line_is_the_line_end_then_zero() -> None:
+    buffer = Buffer.from_lines(["   "], Pos(0, 1))
+    buffer.line_home()
+    assert buffer.cursor == Pos(0, 3)
+    buffer.line_home()
+    assert buffer.cursor == Pos(0, 0)
+
+
+def test_line_home_uses_the_logical_line_not_the_wrapped_row() -> None:
+    # The caret is on the second visual row; line_home still goes to the first
+    # non-blank cell of the line, not of the row.
+    buffer = Buffer.from_lines(["    the quick brown fox"], Pos(0, 15))
+    buffer.line_home()
+    assert buffer.cursor == Pos(0, 4)
+
+
+def test_line_home_after_a_move_goes_to_the_indent_again() -> None:
+    buffer = Buffer.from_lines(["    task"], Pos(0, 0))
+    buffer.line_home()
+    assert buffer.cursor == Pos(0, 4)
+    buffer.goto(Pos(0, 7))
+    buffer.line_home()  # the memory is not "already at the indent": it goes there
+    assert buffer.cursor == Pos(0, 4)
+
+
+def test_line_home_extends_the_selection() -> None:
+    buffer = Buffer.from_lines(["    task here"], Pos(0, 9))
+    buffer.line_home(extend=True)
+    assert buffer.anchor == Pos(0, 9)
+    assert buffer.cursor == Pos(0, 4)
+    assert buffer.selected_text() == "task "
+    buffer.line_home(extend=True)  # the second press extends on to column 0
+    assert buffer.anchor == Pos(0, 9)
+    assert buffer.cursor == Pos(0, 0)
+
+
+def test_line_home_closes_the_typing_run() -> None:
+    buffer = Buffer.from_lines(["    "], Pos(0, 4))
+    buffer.insert("a", run=True)
+    buffer.line_home()
+    buffer.insert("b", run=True)
+    assert snapshots(buffer) == 2
+
+
+def test_line_end_is_the_logical_line_end() -> None:
+    line = "the quick brown fox jumps over the lazy dog"
+    buffer = Buffer.from_lines([line], Pos(0, 3))
+    buffer.line_end()
+    assert buffer.cursor == Pos(0, len(line))
+
+    # Wrapped or not: no width is involved, so the end is the line's end.
+    wrapped = Buffer.from_lines([line], Pos(0, 3))
+    wrapped.line_end()
+    assert wrapped.cursor.col == len(line)
+
+
+def test_line_end_extends_the_selection() -> None:
+    buffer = Buffer.from_lines(["abc def"], Pos(0, 2))
+    buffer.line_end(extend=True)
+    assert buffer.anchor == Pos(0, 2)
+    assert buffer.cursor == Pos(0, 7)
+    assert buffer.selected_text() == "c def"
+
+
+def test_line_end_closes_the_typing_run() -> None:
+    buffer = Buffer.from_lines(["ab"], Pos(0, 0))
+    buffer.insert("x", run=True)
+    buffer.line_end()
+    buffer.insert("y", run=True)
+    assert snapshots(buffer) == 2
+
+
+def test_home_and_end_are_untouched() -> None:
+    # The v0.4 callers keep their behaviour; line_home/line_end are additions.
+    buffer = Buffer.from_lines(["    task"], Pos(0, 7))
+    buffer.home()
+    assert buffer.cursor == Pos(0, 0)
+    buffer.end()
+    assert buffer.cursor == Pos(0, 8)
+    buffer.home(width=4)
+    assert buffer.cursor == Pos(0, 4)

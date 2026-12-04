@@ -493,6 +493,7 @@ class Buffer:
     _run: str | None = field(default=None, repr=False, compare=False)
     _run_char: str = field(default="", repr=False, compare=False)
     _run_pos: Pos | None = field(default=None, repr=False, compare=False)
+    _home_at: Pos | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not self.lines:
@@ -1055,6 +1056,39 @@ class Buffer:
             _, spans, index, _ = self._line_view(width)
             col = spans[index][1]
         self.cursor = Pos(line_number, col)
+
+    def line_home(self, extend: bool = False) -> None:
+        """Move to the first non-blank cell of the logical line.
+
+        "Non-blank" is the first character that is not a space. Pressing it
+        again while the caret is still there goes to column 0, and a third press
+        toggles back: the buffer remembers where the last press landed, so the
+        shell needs no state and no timer. A line with no leading spaces, or a
+        blank line, is already at column 0 on the first press. The logical line
+        is used, wrapped or not.
+        """
+        self._begin_move(extend)
+        line = self.cursor.line
+        text = self.lines[line]
+        first = len(text) - len(text.lstrip(" "))
+        target = Pos(line, first)
+        if first > 0 and self._home_at == target and self.cursor == target:
+            self._home_at = None
+            self.cursor = Pos(line, 0)
+            return
+        self._home_at = target if first > 0 else None
+        self.cursor = target
+
+    def line_end(self, extend: bool = False) -> None:
+        """Move to the end of the logical line, wrapped or not.
+
+        The counterpart of ``line_home``: it always goes to the last character
+        of the line, never to the end of the wrapped row the caret is on. The
+        row-wise ``end(width=...)`` stays for callers that want that.
+        """
+        self._begin_move(extend)
+        line = self.cursor.line
+        self.cursor = Pos(line, len(self.lines[line]))
 
     def note_home(self, extend: bool = False) -> None:
         """Move to the very top of the note."""
