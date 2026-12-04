@@ -961,3 +961,44 @@ async def test_a_read_only_note_and_the_card_have_no_margin(tmp_path: Path) -> N
         assert app.card
         assert app._scroll_margin() == 0
         assert_exact(app, 60, 18)
+
+
+# ---------------------------------------------------------------------------
+# today is the last matching marker, not the first
+# ---------------------------------------------------------------------------
+
+
+async def test_today_is_the_last_matching_marker_not_the_first(tmp_path: Path) -> None:
+    """A note spanning a year repeats `## fri 04 dec`; the later block is today."""
+    marker = today_marker(datetime.now())
+    path = seeded(
+        tmp_path,
+        marker,
+        "- [ ] old thing",
+        "",
+        marker,
+        "- [ ] today one",
+        "",
+    )
+    app = NoteApp(path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        last = len(app.buffer.lines) - 1
+        assert app.buffer.lines[0] == marker and app.buffer.lines[3] == marker
+        assert app.capture == last
+        assert app.buffer.cursor.line == last
+        assert app._capture_row() == last
+
+        await pilot.press("ctrl+home")
+        await pilot.press("ctrl+t")
+        await pilot.pause()
+        assert app.buffer.cursor.line == last
+
+        await type_text(pilot, "new thought")
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.buffer.lines[last] == "new thought"
+        assert app.buffer.lines[last + 1] == ""
+        assert app.buffer.cursor.line == last + 1
+        # The older block is untouched: the line went to the end of today's.
+        assert app.buffer.lines[:4] == [marker, "- [ ] old thing", "", marker]

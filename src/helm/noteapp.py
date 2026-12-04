@@ -464,6 +464,13 @@ class NoteApp(App[None]):
         self._autosave_timer = None
         self._rail_timer = None
         self._rail_delay: float | None = None
+        #: The rail projection is single-flight: at most one runs, and at most
+        #: one is remembered while it does. ``asyncio.to_thread`` cannot be
+        #: cancelled, so cancelling the worker is not enough to stop the work.
+        self._projecting = False
+        self._project_pending = False
+        self._project_revision = -1
+        self._project_width = -1
         self._tick_timer = None
         self._message_timer = None
         #: Previous signal handlers, restored on unmount.
@@ -897,17 +904,22 @@ class NoteApp(App[None]):
     # ------------------------------------------------------------------ edits
 
     def _capture_row(self) -> int | None:
-        """The last line of today's block, or None when it cannot hold a line."""
+        """The last line of today's block, or None when it cannot hold a line.
+
+        A note that spans a year can repeat ``## fri 04 dec``: the block is the
+        LAST marker above ``## archive`` that resolves to today, because the
+        earlier one is history and the later one is the block being written.
+        """
         lines = self.buffer.lines
         today = self.now.date()
         archive_at = len(lines)
-        marker_index: int | None = None
         for index, text in enumerate(lines):
-            stripped = text.strip().lower()
-            if stripped == ARCHIVE_MARKER:
+            if text.strip().lower() == ARCHIVE_MARKER:
                 archive_at = index
                 break
-            if parse_marker(text, today) == today and marker_index is None:
+        marker_index: int | None = None
+        for index in range(archive_at):
+            if parse_marker(lines[index], today) == today:
                 marker_index = index
         if marker_index is None:
             return None
@@ -1810,23 +1822,46 @@ class NoteApp(App[None]):
         self._rail_timer = self.set_timer(delay, self._build_rail)
 
     def _build_rail(self) -> None:
+        """Start the rail projection unless one is already running.
+
+        ``asyncio.to_thread`` keeps running when its coroutine is cancelled, so
+        starting a second projection does not replace the first — it stacks on
+        top of it. Instead one projection runs at a time; a request that arrives
+        meanwhile is remembered only when it is for newer text or a different
+        text width, and the finished worker starts exactly one follow-up.
+        """
         self._rail_timer = None
         self._rail_delay = None
         if self.read_only:
             return
-        self._rail_worker(self._revision, list(self.buffer.lines), self._text_width())
+        revision = self._revision
+        width = self._text_width()
+        if self._projecting:
+            if revision != self._project_revision or width != self._project_width:
+                self._project_pending = True
+            return
+        self._projecting = True
+        self._project_revision = revision
+        self._project_width = width
+        self._rail_worker(revision, list(self.buffer.lines), width)
 
     @work(exclusive=True, group="rail")
     async def _rail_worker(self, revision: int, lines: list[str], width: int) -> None:
         """Project the note off the UI thread; discard the result if it went stale."""
         now = self.now
-        rail, cache = await asyncio.to_thread(_project, lines, now, width)
-        if revision != self._revision:
-            return
-        self.rail = rail
-        self.render_cache = cache
-        self.rail_ready = True
-        self._paint()
+        try:
+            rail, cache = await asyncio.to_thread(_project, lines, now, width)
+            if revision != self._revision:
+                return
+            self.rail = rail
+            self.render_cache = cache
+            self.rail_ready = True
+            self._paint()
+        finally:
+            self._projecting = False
+            if self._project_pending:
+                self._project_pending = False
+                self._schedule_rail(RAIL_NOW)
 
     # ------------------------------------------------------------------ reload
 
