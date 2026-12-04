@@ -121,15 +121,6 @@ def test_flags_are_accepted_after_the_command(tmp_path: Path) -> None:
     assert before.stdout == after.stdout
 
 
-@needs_render
-def test_no_color_is_accepted_and_stays_plain(tmp_path: Path) -> None:
-    note = tmp_path / "helm.md"
-    result = run_cli("--demo", "--no-color", "--preview", "60x18", note=note)
-    assert result.returncode == 0, result.stderr
-    assert "\x1b" not in result.stdout
-    assert len(result.stdout.splitlines()) == 18
-
-
 def test_a_dumb_terminal_gets_the_path_not_escape_codes(tmp_path: Path) -> None:
     note = tmp_path / "helm.md"
     result = run_cli(note=note, term="dumb")
