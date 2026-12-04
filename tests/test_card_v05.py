@@ -47,6 +47,7 @@ REQUIRED = (
     "ctrl-v",
     "ctrl-←/→",
     "ctrl-backspace",
+    "ctrl-delete",
     "ctrl-↑/↓",
     "shift-arrow",
     "home/end",
