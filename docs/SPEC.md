@@ -187,9 +187,15 @@ The painted slab is graphite `#2E323A` (`Palette.select`) as a background only:
 every token keeps its foreground, so a selected date stays muted and selected
 body text stays body. `faint` tokens (the checkbox brackets, tags and the
 `@done` stamp) are lifted to `muted` while selected, because faint on the slab
-is 1.88:1, under the 4.5:1 body-text floor. The two-cell gutter is never
-selected, and `▌` stays the only accent on the caret's row. In mono there is no
-slab and no lift beyond the styles that already exist.
+is 1.88:1, under the 4.5:1 body-text floor. On a terminal that renders the
+palette (truecolor or 256 colours) selected body text is 10.39:1 (9.17) and a
+selected done line or lifted tag 4.89:1 (4.93), so the selected-text floors
+hold. A 16-colour terminal quantises the graphite slab to bright black
+`#808080` — selected body 3.95:1, a selected tag 2.17:1 — so the floor cannot be
+promised there, though unselected text still meets its floors everywhere (done
+7.44/7.48/11.54). The two-cell gutter is never selected, and `▌` stays the only
+accent on the caret's row. In mono there is no slab and no lift beyond the
+styles that already exist.
 
 No selection means no slab: a frame with nothing selected is byte-identical to
 one composed before selection was painted. While the search band is open the
