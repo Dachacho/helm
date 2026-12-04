@@ -90,9 +90,12 @@ WHEN_COLUMN = 10
 
 #: The keys card: a fixed key column, then the label, at every column count.
 KEY_COLUMN = 18
-KEY_COLUMN_TWO = 13
-#: The 60-column two-column card: `ctrl-shift-r` (12) plus one cell.
-KEY_COLUMN_COMPACT = 13
+#: `ctrl-backspace` (14) plus one cell: the widest key the v0.5 card teaches
+#: must not push its own label out of alignment.
+KEY_COLUMN_TWO = 15
+#: The 60-column two-column card: the same 15-cell key column, leaving 12 cells
+#: for the short label in each 27-cell half of the 56-cell card body.
+KEY_COLUMN_COMPACT = 15
 CARD_TWO_COLUMN_MIN = 72
 
 #: A search shorter than this is silent: no counter, no `no match`.
@@ -1129,32 +1132,38 @@ def _strip_window(rail: Rail, count: int, cursor_line: int | None) -> list[RailR
 # ---------------------------------------------------------------------------
 
 #: Ordered by what a note needs first. Each entry is
-#: ``(key, label, compact label)``: the compact label is what fits the
-#: two-column card at 60 columns, where the full sentence cannot.
+#: ``(key, label, compact label)``. v0.5 combines the fallback spellings into the
+#: row of the chord that owns the action -- one row for archive (``alt-r`` in its
+#: label), one for undo/redo (``ctrl-y`` in the key, ``alt-z`` in the label), one
+#: for copy/cut, one for select all/line -- so the two-column 60-cell card can
+#: show every key in twelve rows. A shifted ``ctrl`` chord (``ctrl-shift-r``,
+#: ``ctrl-shift-z``) is the same action as its unshifted twin and is not given a
+#: row: only Kitty-class terminals encode it, and the ``alt`` spelling is named.
 _KEYS_CARD: tuple[tuple[str, str, str], ...] = (
-    ("enter", "new line", "new line"),
-    ("↑ ↓ ← →", "move", "move"),
     ("ctrl-d", "done · again reopens", "done / undo"),
-    ("ctrl-r", "move to today", "today"),
-    ("ctrl-g", "archive · or back", "archive"),
-    ("ctrl-z", "undo", "undo"),
-    ("ctrl-y", "redo", "redo"),
+    ("ctrl-r", "move to today", "move today"),
+    ("ctrl-g", "archive · or alt-r", "archive"),
+    ("ctrl-z ctrl-y", "undo · alt-z redo", "undo / redo"),
     ("ctrl-f", "find in the note", "find"),
-    ("ctrl-t", "today's capture line", "today"),
-    ("ctrl-q", "quit", "quit"),
+    ("ctrl-t", "today's capture line", "to today"),
     ("ctrl-n", "next rail row", "next row"),
-    ("ctrl-a", "select the line", "select line"),
+    ("ctrl-a alt-a", "select all / line", "all / line"),
+    ("ctrl-c ctrl-x", "copy · cut", "copy / cut"),
+    ("ctrl-v", "paste", "paste"),
+    ("ctrl-←/→", "word, left and right", "by word"),
+    ("ctrl-backspace", "delete the word", "word delete"),
+    ("ctrl-↑/↓", "paragraph, up and down", "paragraph"),
+    ("↑ ↓ ← →", "move, line by line", "move"),
     ("shift-arrow", "extend selection", "extend"),
     ("home/end", "line start, end", "line ends"),
     ("pgup/pgdn", "one screen", "a screen"),
+    ("alt-↑/↓", "six lines at once", "six lines"),
+    ("enter tab", "new line · tab indents", "new line"),
     ("ctrl-s", "save now · autosaves", "save"),
     ("ctrl-l", "reload from disk", "reload"),
-    ("ctrl-/", "this card", "this card"),
-    ("esc", "close", "close"),
-    ("ctrl-shift-r", "archive · shifted", "archive"),
-    ("alt-r", "archive · alt", "archive"),
-    ("ctrl-shift-z", "redo · shifted", "redo"),
-    ("alt-z", "redo · alt", "redo"),
+    ("ctrl-o", "overwrite the file", "overwrite"),
+    ("ctrl-/ esc", "this card · close", "card / close"),
+    ("ctrl-q", "quit", "quit"),
 )
 
 

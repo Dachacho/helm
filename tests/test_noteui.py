@@ -979,8 +979,8 @@ def test_search_with_no_hits_paints_nothing_in_the_rail():
 def test_v042_copy_is_plain():
     """The taglines are gone: the ghost and the card say what happens next."""
     assert GHOST == "type here"
-    labels = {key: label for key, label, _ in _KEYS_CARD}
-    assert labels["esc"] == "close"
+    # v0.5 packs the card: esc shares a row with ctrl-/, and the row says close.
+    assert any("esc" in key and "close" in label for key, label, _ in _KEYS_CARD)
     painted = " ".join(plain_rows(frame(60, 18)))
     assert "type here" in painted
     for tagline in ("it goes on top", "the note is the list", "the note is the record"):
@@ -1007,7 +1007,9 @@ def test_keys_card_is_readable_at_120_too():
     result = frame(120, 40, card=True)
     assert_exact(result, 120, 40)
     text = " ".join(plain_rows(result))
-    assert "ctrl-shift-r" in text
+    # v0.5: the editor keys are on the card at every size.
+    for key in ("ctrl-backspace", "ctrl-←/→", "ctrl-c", "ctrl-v", "ctrl-o", "alt-a"):
+        assert key in text, key
     # The rail is still visible beside the card.
     assert "│" in "".join(plain_rows(result)[3:38])
     assert "OVERDUE" in rail_text(result, 120)
@@ -1020,24 +1022,33 @@ def test_keys_card_lists_every_key_aligned_in_a_column():
     text = " ".join(rows)
     for key in (
         "enter",
+        "tab",
+        "↑ ↓ ← →",
         "ctrl-d",
         "ctrl-r",
-        "ctrl-shift-r",
+        "ctrl-g",
+        "alt-r",
         "ctrl-f",
         "ctrl-t",
         "ctrl-n",
         "ctrl-z",
-        "ctrl-shift-z",
-        "alt-r",
-        "ctrl-g",
-        "alt-z",
         "ctrl-y",
+        "alt-z",
         "ctrl-a",
+        "alt-a",
+        "ctrl-c",
+        "ctrl-x",
+        "ctrl-v",
+        "ctrl-←/→",
+        "ctrl-backspace",
+        "ctrl-↑/↓",
         "shift-arrow",
         "home/end",
         "pgup/pgdn",
+        "alt-↑/↓",
         "ctrl-s",
         "ctrl-l",
+        "ctrl-o",
         "ctrl-/",
         "ctrl-q",
         "esc",
@@ -1052,11 +1063,13 @@ def test_keys_card_lists_every_key_aligned_in_a_column():
     # Two columns at 80: each is 37 cells, the key column is 13, so column 0's
     # labels start at cell 13 and column 1's at 52. Never anywhere else.
     for row in entries:
-        assert row[12] == " ", row
-        assert row[13] != " ", row
-        if row[52:].strip():
-            assert row[51] == " ", row
-            assert row[52] != " ", row
+        # v0.5 key column is 15 cells (`ctrl-backspace`), so labels start at 15
+        # in the first column and at 54 in the second (column 37 + gutter 2).
+        assert row[14] == " ", row
+        assert row[15] != " ", row
+        if row[54:].strip():
+            assert row[53] == " ", row
+            assert row[54] != " ", row
 
     # Two columns at 60: the card hides the marker row, so the note column is
     # thirteen rows (the title plus twelve key rows) and every key is present.
@@ -1072,14 +1085,13 @@ def test_keys_card_lists_every_key_aligned_in_a_column():
         assert key in narrow_text, f"the 60-column card is missing {key}"
         assert short in narrow_text, f"the 60-column card lost the label {short!r}"
     for row in narrow_rows:
-        # Key column 13, gap 2, second column 27: the label and the second key
-        # never start anywhere but their column. The last row has no second
-        # entry — 23 keys between two columns leave one column a row short.
-        assert row[12] == " ", row
-        assert row[13] != " ", row
-        if row[29:].strip():
-            assert row[28] == " ", row
-            assert row[29] != " ", row
+        # Key column 15, gap 2, second column 27: the label and the second key
+        # never start anywhere but their column. v0.5 has exactly 24 entries, so
+        # both columns are full.
+        assert row[14] == " ", row
+        assert row[15] != " ", row
+        assert row[28] == " ", row
+        assert row[29] != " ", row
 
 
 def test_keys_card_last_row_any_key_closes():
