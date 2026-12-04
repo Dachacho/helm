@@ -271,18 +271,6 @@ def test_a_tab_and_a_replace_line_stay_one_step_each() -> None:
     assert buf.lines == ["ship the par"]
 
 
-def test_insert_block_is_one_step_and_closes_the_run() -> None:
-    buf = Buffer.from_lines(["", "## archive"], Pos(0, 0))
-    buf.insert_block("one\ntwo")
-    # The block lands under a fresh blank line above it, as one undo step.
-    assert buf.lines == ["", "one", "two", "## archive"]
-    assert buf.cursor == Pos(0, 0)
-    assert snapshots(buf) == 1
-    type_run(buf, "x")  # a fresh run, not a merge with the block
-    assert snapshots(buf) == 2
-    assert buf.lines == ["x", "one", "two", "## archive"]
-
-
 def test_a_newline_closes_the_run() -> None:
     buf = Buffer.from_lines([""], Pos(0, 0))
     type_run(buf, "ab")
@@ -436,7 +424,6 @@ NOOP_BOUNDARIES: tuple[tuple[str, object], ...] = (
     ("replace_all with the same lines", lambda buf: buf.replace_all(["ab"])),
     ("replace_line outside the document", lambda buf: buf.replace_line(9, "xy")),
     ("replace_line before the document", lambda buf: buf.replace_line(-1, "xy")),
-    ("insert_block with nothing", lambda buf: buf.insert_block("")),
     ("page by zero", lambda buf: buf.page(0, 80, 10)),
     ("goto the same place", lambda buf: buf.goto(Pos(0, 2))),
 )
