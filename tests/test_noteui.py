@@ -325,6 +325,15 @@ def test_ghost_disappears_when_the_cursor_moves_away():
     assert any("▌ - [ ] dentist today 14:00" in row for row in rows)
 
 
+def test_capture_is_never_found_below_the_archive():
+    """A day marker under ``## archive`` is archived, not today's block."""
+    lines = ["## archive", "- [ ] gone", "## thu 03 dec", "- [ ] archived marker", ""]
+    result = frame(60, 18, lines=lines, cursor=Pos(len(lines) - 1, 0), show_caret=True)
+    assert GHOST not in "".join(plain_rows(result))
+    cache = RenderCache.build(lines, NOW, width=text_width(60))
+    assert cache.capture is None
+
+
 def test_caret_is_none_without_show_caret():
     assert frame(60, 18).caret is None
 

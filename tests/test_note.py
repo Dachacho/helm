@@ -393,6 +393,32 @@ def test_capture_does_not_mistake_the_archive_for_today() -> None:
     assert index == 2
 
 
+def test_capture_never_treats_a_marker_below_the_archive_as_today() -> None:
+    """The archive is a hard boundary, even for a marker with today's date."""
+    malformed = [
+        ARCHIVE_MARKER,
+        "- [ ] archived one",
+        MARKER,
+        "- [ ] today line",
+        "## tue 24 nov",
+        "- [ ] old line",
+    ]
+    body, capture = ensure_capture(malformed, NOW)
+    expected = [MARKER, "", *malformed]
+    assert body == expected
+    assert capture == 1
+
+    # Idempotent: a second call finds the new marker above the archive.
+    again, index = ensure_capture(body, NOW)
+    assert (again, index) == (body, capture)
+
+    # The new line lands above the archive; the archive itself is untouched.
+    body[capture] = "- [ ] x"
+    archive = body.index(ARCHIVE_MARKER)
+    assert body.index("- [ ] x") < archive
+    assert body[archive:] == malformed
+
+
 # ---------------------------------------------------------------------------
 # marker_above and stale age
 # ---------------------------------------------------------------------------

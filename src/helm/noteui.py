@@ -165,6 +165,7 @@ class RenderCache:
         marker: date | None = None
         today_index: int | None = None
         block_end: int | None = None
+        archive_seen = False
         longest = 0
         rows = 0
 
@@ -173,11 +174,12 @@ class RenderCache:
             lower = stripped.lower()
 
             if lower == ARCHIVE_MARKER:
+                archive_seen = True
                 if today_index is not None and block_end is None:
                     block_end = index
                 marker = None
                 markers.append(None)
-            elif stripped.startswith("#"):
+            elif stripped.startswith("#") and not archive_seen:
                 day = parse_marker(text, today)
                 if day is not None:
                     marker = day
@@ -530,11 +532,11 @@ def _capture_line(lines: Sequence[str], today: date, order: Sequence[int]) -> in
     for index in order:
         text = lines[index]
         if text.strip().lower() == ARCHIVE_MARKER:
-            marker = None
-        else:
-            day = parse_marker(text, today)
-            if day is not None:
-                marker = day
+            # Everything below the archive is archived, not a day block.
+            break
+        day = parse_marker(text, today)
+        if day is not None:
+            marker = day
         if marker != today or text.strip():
             continue
         following = index + 1

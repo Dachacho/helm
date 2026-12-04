@@ -225,6 +225,32 @@ def test_add_is_idempotent_about_the_capture_scaffolding(tmp_path: Path) -> None
     assert lines == [markers[0]] + ["same line, typed three times"] * 3
 
 
+def test_add_on_a_marker_below_the_archive_still_writes_above_it(tmp_path: Path) -> None:
+    """A day marker under ``## archive`` is archived, not a place for new lines."""
+    note = tmp_path / "helm.md"
+    marker = today_marker(datetime.now())
+    before = [
+        "## archive",
+        "- [ ] archived one",
+        marker,
+        "- [ ] today line",
+        "## tue 24 nov",
+        "- [ ] old line",
+    ]
+    note.write_text("\n".join(before) + "\n", encoding="utf-8")
+
+    result = run_cli("add", "- [ ] x", note=note)
+    assert result.returncode == 0, result.stderr
+
+    lines = note.read_text(encoding="utf-8").splitlines()
+    archive = lines.index("## archive")
+    assert lines.index("- [ ] x") < archive
+    assert lines[0] == marker
+    assert lines[1] == "- [ ] x"
+    # The archive section, including the stray marker below it, is untouched.
+    assert lines[archive:] == before
+
+
 def test_add_rejects_an_empty_line(tmp_path: Path) -> None:
     note = tmp_path / "helm.md"
     result = run_cli("add", note=note)

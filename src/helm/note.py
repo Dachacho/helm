@@ -325,9 +325,15 @@ def _archive_start(lines: Sequence[str]) -> int:
 
 
 def _find_marker(lines: Sequence[str], day: date) -> int | None:
+    """The first day marker for ``day`` above ``## archive``.
+
+    The archive is a hard boundary: a line below it is archived, so a day
+    marker down there is not a block in the note's calendar and must never
+    receive today's capture line.
+    """
     for index, text in enumerate(lines):
         if _is_archive(text):
-            continue
+            return None
         if parse_marker(text, day) == day:
             return index
     return None
@@ -404,9 +410,12 @@ def needs_reorder(lines: Sequence[str], now: datetime) -> bool:
     """True when the day markers run newest to oldest (the v0.4 shape).
 
     Pure and honest: a note with one dated marker, no markers, unordered
-    markers or markers already in chronological order is left alone. The check
-    is idempotent — :func:`reorder_lines` produces ascending markers, so the
-    same test returns False on its output.
+    markers or markers already in chronological order is left alone. A one-day
+    note is deliberately never reordered: a blank line under its marker is
+    legal in both shapes, so there is no honest signal that the day's lines are
+    newest-first, and guessing would reverse a chronological block on open.
+    The check is idempotent — :func:`reorder_lines` produces ascending markers,
+    so the same test returns False on its output.
     """
     dates = _marker_dates(lines, now)
     if len(dates) < 2:
