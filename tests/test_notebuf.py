@@ -285,6 +285,49 @@ def test_delete_at_the_end_of_the_note_is_a_no_op() -> None:
     assert buf.cursor == Pos(0, 2)
 
 
+def test_delete_line_removes_the_row_and_its_newline() -> None:
+    buf = Buffer.from_lines(["one", "two", "three"], Pos(1, 2))
+    buf.delete_line()
+    assert buf.lines == ["one", "three"]
+    assert buf.cursor == Pos(1, 0)
+    assert buf.anchor is None
+    buf.undo()
+    assert buf.lines == ["one", "two", "three"]
+    assert buf.cursor == Pos(1, 2)
+
+
+def test_delete_line_removes_an_empty_row() -> None:
+    buf = Buffer.from_lines(["one", "", "three"], Pos(1, 0))
+    buf.delete_line()
+    assert buf.lines == ["one", "three"]
+    assert buf.cursor == Pos(1, 0)
+
+
+def test_delete_line_at_the_end_lands_on_the_previous_line_end() -> None:
+    buf = Buffer.from_lines(["one", "two"], Pos(1, 1))
+    buf.delete_line()
+    assert buf.lines == ["one"]
+    assert buf.cursor == Pos(0, 3)
+
+
+def test_delete_line_empties_the_last_remaining_line_instead_of_removing_it() -> None:
+    buf = Buffer.from_lines(["only"], Pos(0, 2))
+    buf.delete_line()
+    assert buf.lines == [""]
+    assert buf.cursor == Pos(0, 0)
+    buf.undo()
+    assert buf.lines == ["only"]
+
+
+def test_delete_line_on_an_empty_note_is_a_no_op_without_a_snapshot() -> None:
+    buf = Buffer.from_lines([""], Pos(0, 0))
+    buf.delete_line()  # no-op, must not push an undo entry
+    assert buf._undo == []
+    buf.insert("a")
+    buf.undo()
+    assert buf.lines == [""]
+
+
 # ---------------------------------------------------------------------------
 # horizontal movement
 # ---------------------------------------------------------------------------

@@ -14,7 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from helm.noteapp import CARET_RESTORE, CARET_SHAPE, NoteApp
+from helm.noteapp import CARET_RESTORE, CARET_SHAPE, CURSOR_HIDE, CURSOR_SHOW, NoteApp
+from helm.notebuf import Pos
 
 pytestmark = pytest.mark.anyio
 
@@ -106,14 +107,68 @@ async def test_the_set_lands_on_mount_and_the_restore_on_unmount(tmp_path: Path)
     writes = record(app)
     async with app.run_test(size=(60, 18)) as pilot:
         await pilot.pause()
-        assert writes == [CARET_SHAPE]
+        # The bar's shape, then the bar itself: the driver starts with the
+        # terminal caret hidden, so a DECSCUSR shape alone would draw nothing.
+        assert writes == [CARET_SHAPE, CURSOR_SHOW]
         # No blink timer, no animation: a few event-loop turns later the
         # sequence was asked for exactly once.
         await asyncio.sleep(0.25)
-        assert writes == [CARET_SHAPE]
+        assert writes == [CARET_SHAPE, CURSOR_SHOW]
         assert not hasattr(app, "_caret_timer")
 
-    assert writes == [CARET_SHAPE, CARET_RESTORE]
+    assert writes == [CARET_SHAPE, CURSOR_SHOW, CARET_RESTORE]
+
+
+async def test_the_bar_sits_on_the_frame_caret_not_the_line_start(tmp_path: Path) -> None:
+    """A caret in the middle of a line is visible there, not only at the gutter."""
+    app = NoteApp(tmp_path / "helm.md")
+    record(app)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        app.buffer.lines[:] = ["hello there"]
+        app.buffer.goto(Pos(0, 5))
+        app._paint()
+        await pilot.pause()
+        assert app.frame is not None and app.frame.caret is not None
+        row, column = app.frame.caret
+        assert (app.cursor_position.y, app.cursor_position.x) == (row, column)
+        assert column > 2 + 2  # past the outer pad and the two-cell gutter
+
+
+async def test_the_bar_hides_while_no_note_caret_owns_the_screen(tmp_path: Path) -> None:
+    app = NoteApp(tmp_path / "helm.md")
+    writes = record(app)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        assert writes[-1] == CURSOR_SHOW
+
+        await pilot.press("ctrl+/")  # the keys card replaces the note
+        await pilot.pause()
+        assert writes[-1] == CURSOR_HIDE
+
+        await pilot.press("escape")  # any key closes the card
+        await pilot.pause()
+        assert writes[-1] == CURSOR_SHOW
+
+        await pilot.press("ctrl+f")  # the search band owns the keys
+        await pilot.pause()
+        assert writes[-1] == CURSOR_HIDE
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert writes[-1] == CURSOR_SHOW
+
+
+async def test_the_bar_stays_hidden_on_a_read_only_note(tmp_path: Path) -> None:
+    path = tmp_path / "helm.md"
+    path.mkdir()  # a directory is not a note
+    app = NoteApp(path)
+    writes = record(app)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        assert app.read_only
+        assert CURSOR_SHOW not in writes
+        assert CURSOR_HIDE not in writes  # the driver never showed it
 
 
 async def test_ctrl_q_restores_the_caret_on_the_normal_quit(tmp_path: Path) -> None:

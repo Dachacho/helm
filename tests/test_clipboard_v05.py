@@ -164,21 +164,53 @@ async def test_cut_a_selection_then_undo_brings_it_back(tmp_path: Path) -> None:
         assert app.buffer.lines[2] == "hello world"
 
 
-async def test_cut_without_a_selection_empties_the_line_in_one_step(
+async def test_cut_without_a_selection_removes_the_whole_line_in_one_step(
     tmp_path: Path,
 ) -> None:
     app = NoteApp(tmp_path / "helm.md")
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        put(app, [today_marker(datetime.now()), "", "cut me"], Pos(2, 2))
+        marker = today_marker(datetime.now())
+        put(app, [marker, "", "keep", "cut me", "tail", ""], Pos(2, 2))
         await pilot.press("ctrl+x")
         await pilot.pause()
 
-        assert app.buffer.lines[2] == ""
-        assert app.clipboard == "cut me"
+        assert app.buffer.lines == [marker, "", "cut me", "tail", ""]
+        assert app.clipboard == "keep"
+        assert app.buffer.cursor == Pos(2, 0)
+        assert CUT in app.painted()
         await pilot.press("ctrl+z")
         await pilot.pause()
-        assert app.buffer.lines[2] == "cut me"
+        assert app.buffer.lines == [marker, "", "keep", "cut me", "tail", ""]
+        assert app.buffer.cursor == Pos(2, 2)
+
+
+async def test_cut_removes_an_empty_line_too(tmp_path: Path) -> None:
+    """The blank row a line delete leaves behind is itself deletable."""
+    app = NoteApp(tmp_path / "helm.md")
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        put(app, [today_marker(datetime.now()), "", "one", "", "three"], Pos(3, 0))
+        await pilot.press("ctrl+x")
+        await pilot.pause()
+
+        assert app.buffer.lines == [today_marker(datetime.now()), "", "one", "three"]
+        assert app.clipboard == ""
+        assert app.buffer.cursor == Pos(3, 0)
+
+
+async def test_cut_never_deletes_todays_capture_line(tmp_path: Path) -> None:
+    """The blank line at the end of today's block is the place to write."""
+    app = NoteApp(tmp_path / "helm.md")
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        put(app, [today_marker(datetime.now()), "", "one", ""], Pos(3, 0))
+        await pilot.press("ctrl+x")
+        await pilot.pause()
+
+        assert app.buffer.lines == [today_marker(datetime.now()), "", "one", ""]
+        assert app.buffer.cursor == Pos(3, 0)
+        assert CUT not in app.painted()
 
 
 # ---------------------------------------------------------------------------

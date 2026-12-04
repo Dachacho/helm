@@ -947,6 +947,37 @@ class Buffer:
         else:
             self._close_run()
 
+    def delete_line(self) -> None:
+        """Remove the caret's whole logical line, its newline included.
+
+        This is what ``ctrl-x`` does with nothing selected: the row leaves the
+        note instead of being left behind as a blank line, so deleting a line
+        twice never leaves a growing field of empty rows. One undo step. The
+        caret lands at the start of the line that took its place; when the last
+        line goes, it lands at the end of the new last line. A one-line note is
+        emptied, never removed: the buffer always has a line to put a caret on.
+        """
+        self._close_run()
+        line_number = self.cursor.line
+        if len(self.lines) == 1:
+            if not self.lines[0]:
+                return
+            self._push_undo()
+            self.lines[0] = ""
+            self.cursor = Pos(0, 0)
+            self.anchor = None
+            self._close_run()
+            return
+        self._push_undo()
+        del self.lines[line_number]
+        if line_number < len(self.lines):
+            self.cursor = Pos(line_number, 0)
+        else:
+            last = len(self.lines) - 1
+            self.cursor = Pos(last, len(self.lines[last]))
+        self.anchor = None
+        self._close_run()
+
     # -- movement -----------------------------------------------------------
 
     def _begin_move(self, extend: bool) -> None:

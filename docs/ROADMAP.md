@@ -93,9 +93,12 @@ and its SPEC paragraph.
 - [x] Undo by word run, not by character
 - [x] A scroll margin at every size: two rows on the ten-row body at 60×18,
       three at 80×24 and 120×40, collapsing at the ends
-- [x] An editor caret (steady bar), restored on every exit path
+- [x] An editor caret (steady bar), restored on every exit path, and actually
+      shown — the driver starts with the terminal caret hidden
 - [x] Word motion and word delete (`alt-backspace`)
 - [x] Clipboard: OSC 52 plus a best-effort native fallback and one internal slot
+- [x] `ctrl-x` with nothing selected removes the logical line, newline included,
+      instead of emptying it; a blank line is deletable too
 - [x] Select all (`ctrl-a`), select line (`alt-a`), logical Home/End, auto-indent
 - [x] Paragraph movement on `ctrl-↑` / `ctrl-↓`
 - [x] Mouse as a shortcut: click, drag, double-click, shift-click and the wheel,

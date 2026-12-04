@@ -122,9 +122,18 @@ TAB_SPACES = "  "
 
 #: DECSCUSR: a steady bar as the terminal caret, and the default shape back.
 #: Best effort — a terminal that ignores the sequence loses nothing, and the
-#: painted ``▌`` cell is still what shows the caret's position.
+#: painted ``▌`` cell is still what shows which line the caret is on.
 CARET_SHAPE = "\x1b[5 q"
 CARET_RESTORE = "\x1b[0 q"
+
+#: Show / hide the terminal's own caret. The driver hides it when it starts and
+#: only writes ``?25h`` again on exit, so a DECSCUSR bar on that hidden caret is
+#: no caret at all: the only marker left would be ``▌`` in the gutter, which
+#: marks the line but not the cell where backspace and delete act. helm shows
+#: the bar with the first frame and hides it again in every state that has no
+#: note caret (read-only, the keys card, the search band, the resize notice).
+CURSOR_SHOW = "\x1b[?25h"
+CURSOR_HIDE = "\x1b[?25l"
 
 #: Every spelling a terminal may use for the keys card.
 CARD_KEYS = frozenset({"ctrl+/", "ctrl+underscore", "f1"})
@@ -449,6 +458,8 @@ class NoteApp(App[None]):
         self._reorder_pending = False
         #: A paint is already scheduled for the next event-loop turn.
         self._paint_pending = False
+        #: True once helm has shown the terminal's caret; the driver starts hidden.
+        self._cursor_visible = False
         #: Completed paints; the burst test counts frames, not keystrokes.
         self.paints = 0
         # Search is the one transient that changes what typing means.
@@ -804,14 +815,32 @@ class NoteApp(App[None]):
         self._place_cursor()
 
     def _place_cursor(self) -> None:
-        """Put the terminal caret where the frame drew it; headless ignores it."""
-        if self.frame is None or self.frame.caret is None or self.card or self.read_only:
+        """Put the terminal caret where the frame drew it, and make it visible.
+
+        The driver hides the terminal's caret at start and only shows it again
+        on exit, so placing it is not enough: the bar has to be asked for. It is
+        hidden again wherever the screen has no note caret to point at, and
+        shown once more when the note returns.
+        """
+        caret = None
+        if self.frame is not None and not (self.card or self.read_only or self.search_open):
+            caret = self.frame.caret
+        if caret is None:
+            self._set_cursor_visible(False)
             return
-        row, column = self.frame.caret
+        row, column = caret
         try:
             self.cursor_position = Offset(column, row)
         except Exception:  # noqa: BLE001 - not every driver has a cursor to move
             return
+        self._set_cursor_visible(True)
+
+    def _set_cursor_visible(self, visible: bool) -> None:
+        """Write ``?25h`` / ``?25l`` only when the state changes, never per frame."""
+        if visible == self._cursor_visible:
+            return
+        self._cursor_visible = visible
+        self._write_terminal(CURSOR_SHOW if visible else CURSOR_HIDE)
 
     # ------------------------------------------------------------------ the answer
 
@@ -1027,7 +1056,14 @@ class NoteApp(App[None]):
         self._show_message(COPIED if sent else CLIPBOARD_SKIPPED, seconds=NOTICE_SECONDS)
 
     def _cut(self) -> None:
-        """``ctrl+x``: copy the same range, then remove it in one undo step."""
+        """``ctrl-x``: cut the selection, or the whole line when none is set.
+
+        With no selection the logical line leaves the note — text and the
+        newline after it — in one undo step, the way a line cut works in every
+        editor. The blank line at today's capture point is the one exception:
+        it is the place to write, not content, so there is nothing to take and
+        the insertion point is never deleted out from under the reader.
+        """
         buffer = self.buffer
         selected = buffer.selected_text()
         if selected:
@@ -1035,12 +1071,12 @@ class NoteApp(App[None]):
             buffer.backspace()  # deletes the selection
         else:
             line = buffer.lines[buffer.cursor.line]
-            if not line:
-                # An empty line is nothing to cut: say nothing, change nothing.
+            if not line and (
+                len(buffer.lines) == 1 or self._capture_row() == buffer.cursor.line
+            ):
                 return
             text = line
-            buffer.select_line()
-            buffer.backspace()
+            buffer.delete_line()
         self.render_cache = None
         self._changed()
         sent = self._put_clipboard(text)

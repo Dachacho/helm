@@ -50,8 +50,11 @@ markers, `home` goes to the first non-blank cell and then column 0, and `enter`
 continues an indent. `ctrl-a` selects the whole note; `alt-a` selects the line.
 `ctrl-c` and `ctrl-x` copy and cut to the terminal's clipboard through OSC 52
 and to one internal slot, so `ctrl-v` pastes even in a terminal with no
-clipboard; over 100 KB, or when the terminal refuses, the footer says
-`copied inside helm · terminal clipboard skipped`. `ctrl-c` no longer quits.
+clipboard; a `ctrl-x` with nothing selected removes the whole line, newline and
+all, so deleting a line deletes the row. The editor bar sits on the cell where
+the caret is, not just on the line. Over 100 KB, or when the terminal refuses,
+the footer says `copied inside helm · terminal clipboard skipped`. `ctrl-c` no
+longer quits.
 Prose wraps by word, and a wrapped task line hangs under its text. The mouse is
 a shortcut for the same actions: click places the caret, drag selects,
 double-click selects the word, shift-click extends, and the wheel moves three
@@ -139,7 +142,7 @@ insert mode and no normal mode.
 | `ctrl-↑ ↓` / `ctrl-shift-↑ ↓` | move / extend by a paragraph |
 | `ctrl-backspace` `ctrl-delete` | delete the word before / after the caret, one step |
 | `ctrl-a` / `alt-a` | select the whole note / select the line |
-| `ctrl-c` `ctrl-x` `ctrl-v` | copy / cut / paste; the line when nothing is selected |
+| `ctrl-c` `ctrl-x` `ctrl-v` | copy / cut / paste; with nothing selected, copy or cut the whole line, and a cut removes the row |
 | `tab` | two spaces, never focus |
 | `ctrl-d` | done / undone; on a plain line, promote it to `- [ ]` first |
 | `ctrl-r` | rescue: re-date a stale or future line to today; a plain line gets `nothing to rescue` |

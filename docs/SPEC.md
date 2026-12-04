@@ -251,10 +251,14 @@ its size). Typing, motion, `pgup`/`pgdn` and the wheel all paint through the sam
 margin.
 
 The caret is an editor bar, not a block: helm writes DECSCUSR `ESC[5 q` (steady
-bar) once on mount and `ESC[0 q` back on every exit path — quit, unmount,
-`SIGTERM`/`SIGHUP`/`SIGINT`. It is best effort: a terminal that ignores the
-sequence loses nothing, and the painted `▌` cell is still what shows the caret's
-position. There is no blink timer and no animation.
+bar) once on mount, shows the terminal's own caret with `ESC[?25h` so the bar is
+actually visible on the cell where typing and deleting happen, and restores
+`ESC[0 q` on every exit path — quit, unmount, `SIGTERM`/`SIGHUP`/`SIGINT`. The
+bar is hidden again (`ESC[?25l`) in every state that has no note caret: a
+read-only note, the keys card, the search band and the resize notice. It is best
+effort: a terminal that ignores the sequences loses nothing, and the painted
+`▌` cell still shows which line the caret is on. There is no blink timer and no
+animation.
 
 ### Motion and deletion
 
@@ -281,9 +285,12 @@ position. There is no blink timer and no animation.
 One internal slot, the terminal, and a best-effort native fallback.
 
 - `ctrl-c` copies the selection, or the whole logical line without its newline
-  when nothing is selected. `ctrl-x` cuts the same range and empties the line in
-  one undo step; `ctrl-v` pastes the slot at the caret, replacing a selection, in
-  one undo step.
+  when nothing is selected. `ctrl-x` cuts the same range; with nothing selected
+  the whole logical line leaves the note — text and the newline after it — in one
+  undo step, so a line delete deletes the row instead of leaving a blank one
+  behind, and cutting a blank line removes that blank row. The blank line at
+  today's capture point is never cut: it is the place to write, not content.
+  `ctrl-v` pastes the slot at the caret, replacing a selection, in one undo step.
 - The text goes into the slot first, so `ctrl-v` works even when the terminal or
   the OS has no clipboard. Then the terminal's clipboard: OSC 52
   (`ESC]52;c;<base64>BEL`) through the driver. Then a native writer in a worker —
@@ -530,7 +537,7 @@ normal, or command mode, and no `:` prompt.
 | `ctrl-backspace` / `alt-backspace` | delete the word before the caret, one step |
 | `ctrl-delete` | delete the word after the caret, one step |
 | `ctrl-a` / `alt-a` | select the whole note / select the logical line |
-| `ctrl-c` `ctrl-x` `ctrl-v` | copy / cut / paste; the slot when nothing is selected |
+| `ctrl-c` `ctrl-x` `ctrl-v` | copy / cut / paste; with nothing selected, copy or cut the whole logical line, and a cut removes the row |
 | `ctrl-d` | complete / uncomplete; on a plain line, promote to `- [ ]` first and say `promoted · ctrl-d completes` |
 | `ctrl-r` | rescue: move a stale line to today and add `today`; re-date a future line to today; on a plain line say `nothing to rescue` |
 | `ctrl-shift-r` / `alt-r` / `ctrl-g` | archive / unarchive under `## archive` |
@@ -736,12 +743,14 @@ no backup and no second store. The CLI and the rail are unchanged.
 The editor-feel half: word-aware soft wrap with one implementation behind the
 caret, the screen and the row map; a painted graphite selection that keeps the
 accent on the caret; undo by typed run with a seam rule and no clock; a steady
-bar caret restored on every exit path; word motion and word delete (with
+bar caret, shown on the caret's own cell and hidden wherever no note caret owns
+the screen, restored on every exit path; word motion and word delete (with
 `alt-backspace`); paragraph motion on `ctrl-↑/↓`; logical Home/End with the
 first-non-blank toggle; `ctrl-a` select all and `alt-a` select line (a
 deliberate break of the 0.4.2 binding); auto-indent on `enter`; copy, cut and
 paste through OSC 52, a best-effort native fallback and one internal slot, with
-`ctrl-c` no longer quitting outside the resize notice; a hanging indent for
+`ctrl-c` no longer quitting outside the resize notice and a no-selection
+`ctrl-x` removing the whole logical line; a hanging indent for
 wrapped task rows; a scroll margin of two rows on the ten-row body and three on
 the taller ones, collapsing at the ends; and a mouse that clicks, drags,
 double-clicks, shift-clicks and wheels through the same row map, every action
