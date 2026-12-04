@@ -596,18 +596,25 @@ class Buffer:
         self._run_pos = self.cursor
 
     def undo(self) -> None:
-        """Restore the state before the last text mutation; no-op when empty."""
+        """Restore the state before the last text mutation; no-op when empty.
+
+        Even a no-op closes the typing run: an undo key is a boundary, so the
+        next typed character starts its own step (contract §1).
+        """
+        self._close_run()
         if not self._undo:
             return
-        self._close_run()
         self._redo.append(self._snapshot())
         self._restore(self._undo.pop())
 
     def redo(self) -> None:
-        """Re-apply the last undone mutation; no-op when nothing was undone."""
+        """Re-apply the last undone mutation; no-op when nothing was undone.
+
+        A redo with an empty stack still closes the typing run.
+        """
+        self._close_run()
         if not self._redo:
             return
-        self._close_run()
         self._undo.append(self._snapshot())
         self._trim_undo()
         self._restore(self._redo.pop())
@@ -665,6 +672,7 @@ class Buffer:
         the new line are a single undo step — one action, one undo.
         """
         clean = sanitize_text(text.replace("\r\n", "\n").replace("\r", "\n"), keep_newlines=True)
+        self._close_run()
         if not clean:
             return
         first = self.cursor.line
@@ -711,6 +719,7 @@ class Buffer:
         on the replaced line, and the selection is always cleared after a real
         change. An index outside the document is a no-op, never an exception.
         """
+        self._close_run()
         if not (0 <= index < len(self.lines)):
             return
         clean = sanitize_text(text, keep_newlines=False)
@@ -734,6 +743,7 @@ class Buffer:
         landed at the bottom.
         """
         data = [sanitize_text(line, keep_newlines=False) for line in lines] or [""]
+        self._close_run()
         if data == self.lines:
             return
         self._push_undo()
@@ -752,6 +762,7 @@ class Buffer:
         the indent are one undo step. A blank line and a line with no leading
         spaces copy nothing, so the capture line stays in column 0.
         """
+        self._close_run()
         self._push_undo()
         self._delete_selection()
         line_number = self.cursor.line
@@ -1058,6 +1069,7 @@ class Buffer:
 
     def page(self, delta: int, width: int, viewport: int, extend: bool = False) -> None:
         """Move ``delta`` pages of ``viewport - 3`` visual rows, saving column."""
+        self._close_run()
         if delta == 0:
             return
         rows = visual_rows(self.lines, width)

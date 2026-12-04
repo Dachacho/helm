@@ -414,3 +414,72 @@ def test_fifty_thousand_lines_keep_the_run_inside_the_budget() -> None:
     buf.undo()
     assert buf.lines[25_000] == lines[25_000]
     assert buf.cursor == Pos(25_000, 6)
+
+
+# ---------------------------------------------------------------------------
+# a no-op is still a boundary
+# ---------------------------------------------------------------------------
+
+def typed_ab() -> Buffer:
+    """A buffer with "ab" typed as one open run: one snapshot, caret at 2."""
+    buffer = Buffer.from_lines([""], Pos(0, 0))
+    type_run(buffer, "ab")
+    assert buffer.lines == ["ab"]
+    return buffer
+
+
+#: Every one of these returns early on a no-op, and every one of them still
+#: closes the run: the next typed character is a step of its own (contract §1).
+NOOP_BOUNDARIES: tuple[tuple[str, object], ...] = (
+    ("redo with an empty redo stack", lambda buf: buf.redo()),
+    ("replace_line with the same text", lambda buf: buf.replace_line(0, "ab")),
+    ("replace_all with the same lines", lambda buf: buf.replace_all(["ab"])),
+    ("replace_line outside the document", lambda buf: buf.replace_line(9, "xy")),
+    ("replace_line before the document", lambda buf: buf.replace_line(-1, "xy")),
+    ("insert_block with nothing", lambda buf: buf.insert_block("")),
+    ("page by zero", lambda buf: buf.page(0, 80, 10)),
+    ("goto the same place", lambda buf: buf.goto(Pos(0, 2))),
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "call"), NOOP_BOUNDARIES, ids=[name for name, _ in NOOP_BOUNDARIES]
+)
+def test_a_noop_boundary_still_closes_the_run(name: str, call: object) -> None:
+    buffer = typed_ab()
+    call(buffer)  # type: ignore[operator]
+    assert buffer.lines == ["ab"], f"{name}: the no-op changed the text"
+    assert snapshots(buffer) == 1, f"{name}: the no-op took an undo snapshot"
+    buffer.insert("c", run=True)
+    assert snapshots(buffer) == 2, (
+        f"{name}: typing after a no-op boundary merged into the previous undo "
+        f"step (lines={buffer.lines!r})"
+    )
+    buffer.undo()
+    assert buffer.lines == ["ab"], f"{name}: undo removed more than the typed 'c'"
+
+
+def test_an_empty_undo_and_redo_are_boundaries_too() -> None:
+    buffer = Buffer.from_lines(["ab"], Pos(0, 2))
+    buffer.undo()  # nothing to undo
+    buffer.insert("c", run=True)
+    assert snapshots(buffer) == 1
+
+    buffer.redo()  # nothing to redo
+    buffer.insert("d", run=True)
+    assert snapshots(buffer) == 2
+    assert buffer.lines == ["abcd"]
+
+
+def test_the_fuzzer_repro_keeps_two_steps() -> None:
+    # insert a, insert b, redo (empty), insert c: two steps, undo -> "ab".
+    buffer = Buffer.from_lines([""], Pos(0, 0))
+    buffer.insert("a", run=True)
+    buffer.insert("b", run=True)
+    buffer.redo()
+    buffer.insert("c", run=True)
+    assert snapshots(buffer) == 2
+    buffer.undo()
+    assert buffer.lines == ["ab"]
+    buffer.undo()
+    assert buffer.lines == [""]
