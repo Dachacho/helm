@@ -191,13 +191,15 @@ def test_the_margin_is_off_the_50k_compose_path():
 # ---------------------------------------------------------------------------
 
 
-def test_the_margin_clamp_adds_at_most_a_body_of_rows(monkeypatch):
-    """A margin frame wraps what a margin=0 frame wraps, plus O(body).
+def test_the_margin_clamp_never_adds_a_document_scan(monkeypatch):
+    """A margin frame wraps about what a margin=0 frame wraps, never a document.
 
     The uncached frame already scans to the caret's row (that is the 50k open
     cost the budget allows); what the clamp must not do is scan to the end of
     the document as well. Counting every wrap shows the clamp's own work is
-    bounded by the viewport, whatever the caret's position.
+    bounded by the viewport, whatever the caret's position. A margin can wrap
+    slightly fewer lines than no margin (the caret sits higher), never more
+    than a body's worth.
     """
     from helm import noteui
 
@@ -239,7 +241,7 @@ def test_the_margin_clamp_adds_at_most_a_body_of_rows(monkeypatch):
         assert baseline > 10  # the frame really did some work
         for margin in (2, 3):
             added = wraps(cursor, margin) - baseline
-            assert 0 <= added < 100, (cursor, margin, added)
+            assert abs(added) < 100, (cursor, margin, added)
 
 
 def test_rows_after_stops_at_the_limit(monkeypatch):
@@ -326,3 +328,131 @@ def test_the_bounded_clamp_equals_the_total_rows_clamp():
                         result.scroll,
                         expected,
                     )
+
+
+# ---------------------------------------------------------------------------
+# the anchor comes from the caret, not from the top of the note
+# ---------------------------------------------------------------------------
+
+
+def anchor_cases() -> list[tuple[list[str], Pos]]:
+    plain = ["## thu 03 dec"] + [f"line {index}" for index in range(60)]
+    wrapped = ["## thu 03 dec"] + [f"line {index}" for index in range(20)]
+    wrapped[20] = "word " * 40
+    return [
+        (plain, Pos(0, 0)),
+        (plain, Pos(1, 0)),
+        (plain, Pos(len(plain) // 2, 0)),
+        (plain, Pos(len(plain) - 2, 0)),
+        (plain, Pos(len(plain) - 1, 0)),
+        (wrapped, Pos(20, 60)),
+        (wrapped, Pos(20, len(wrapped[20]))),
+        (["## thu 03 dec", "", "one", ""], Pos(3, 0)),
+    ]
+
+
+def test_the_backward_anchor_equals_the_forward_scan():
+    """Walking up from the caret returns the pair the top-down scan returns."""
+    from helm import noteui
+
+    for lines, cursor in anchor_cases():
+        for width, height in SIZES:
+            tw = text_width(width)
+            body = BODY_ROWS[width]
+            cursor_row, in_line = noteui._cursor_visual(lines, tw, cursor)
+            total = sum(noteui._rows_of(text, tw) for text in lines)
+            for incoming in (0, 5, total + 50):
+                for margin in (0, 2, 3):
+                    scroll = min(
+                        scroll_for(cursor_row, incoming, body, margin),
+                        max(0, total - body),
+                    )
+                    rows_back = cursor_row - scroll
+                    assert rows_back <= 2 * body, (cursor, incoming, margin)
+                    assert noteui._anchor_back(
+                        lines, tw, cursor.line, in_line, rows_back
+                    ) == noteui._anchor(lines, tw, scroll), (width, cursor, incoming, margin)
+
+
+def test_the_frame_from_the_caret_equals_the_frame_from_the_top(monkeypatch):
+    """The whole frame is identical whichever way the anchor is found."""
+    from helm import noteui
+
+    cases = anchor_cases()
+    sizes = SIZES
+    incoming_scrolls = (0, 5, 10_000)
+    margins = (0, 2, 3)
+
+    fast = {}
+    for index, (lines, cursor) in enumerate(cases):
+        rail = build_rail(lines, NOW)
+        for width, height in sizes:
+            for incoming in incoming_scrolls:
+                for margin in margins:
+                    result = render_frame(
+                        lines,
+                        cursor,
+                        None,
+                        rail,
+                        NOW,
+                        width,
+                        height,
+                        margin=margin,
+                        scroll=incoming,
+                    )
+                    fast[(index, width, incoming, margin)] = (
+                        result.scroll,
+                        result.rows,
+                        [row.plain for row in result.lines],
+                    )
+
+    def forced(lines, width, cursor_line, in_line, rows_back):
+        top = sum(noteui._rows_of(text, width) for text in lines[:cursor_line])
+        return noteui._anchor(lines, width, top + in_line - rows_back)
+
+    monkeypatch.setattr(noteui, "_anchor_back", forced)
+    for index, (lines, cursor) in enumerate(cases):
+        rail = build_rail(lines, NOW)
+        for width, height in sizes:
+            for incoming in incoming_scrolls:
+                for margin in margins:
+                    result = render_frame(
+                        lines,
+                        cursor,
+                        None,
+                        rail,
+                        NOW,
+                        width,
+                        height,
+                        margin=margin,
+                        scroll=incoming,
+                    )
+                    assert (
+                        result.scroll,
+                        result.rows,
+                        [row.plain for row in result.lines],
+                    ) == fast[(index, width, incoming, margin)], (
+                        index,
+                        width,
+                        incoming,
+                        margin,
+                    )
+
+
+def test_the_uncached_frame_does_not_scan_from_the_top(monkeypatch):
+    """The fast path is the one the frame takes; `_anchor` is the fallback."""
+    from helm import noteui
+
+    lines = ["## thu 03 dec", ""] + [f"line {index}" for index in range(50_000)]
+    calls = {"n": 0}
+    real = noteui._anchor
+
+    def counted(*args, **kwargs):
+        calls["n"] += 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(noteui, "_anchor", counted)
+    for cursor in (Pos(len(lines) - 1, 0), Pos(25_000, 0), Pos(1, 0)):
+        for margin in (0, 2):
+            render_frame(lines, cursor, None, Rail(()), NOW, 60, 18, margin=margin)
+            assert calls["n"] == 0, (cursor, margin)

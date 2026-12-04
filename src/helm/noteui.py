@@ -671,6 +671,39 @@ def _cursor_visual(lines: Sequence[str], width: int, cursor: Pos) -> tuple[int, 
     return row + in_line, in_line
 
 
+def _anchor_back(
+    lines: Sequence[str],
+    width: int,
+    cursor_line: int,
+    in_line: int,
+    rows_back: int,
+) -> tuple[int, int]:
+    """``(line, row_offset)`` for ``scroll``, walking up from the caret.
+
+    ``rows_back`` is ``cursor_row - scroll``. ``scroll_for`` keeps it inside a
+    body height, so this walks at most a viewport's worth of rows and never
+    scans from the top of the note; the pair is exactly what ``_anchor``
+    returns. A caller whose scroll is further away than that should use
+    ``_anchor`` instead (the frame checks before calling).
+    """
+    if not lines:
+        return 0, 0
+    line = max(0, min(cursor_line, len(lines) - 1))
+    offset = max(0, in_line)
+    remaining = max(0, rows_back)
+    while remaining > 0:
+        if offset > 0:
+            offset -= 1
+            remaining -= 1
+        elif line > 0:
+            line -= 1
+            offset = max(0, _rows_of(lines[line], width) - 1)
+            remaining -= 1
+        else:
+            return 0, 0
+    return line, offset
+
+
 def _anchor(lines: Sequence[str], width: int, scroll: int) -> tuple[int, int]:
     """``(line, row_offset)`` for absolute visual row ``scroll`` (lazy scan)."""
     if scroll <= 0:
@@ -1517,7 +1550,21 @@ def render_frame(
         if cached:
             anchor_line, anchor_offset = _anchor_from_rows(cache.rows_before, new_scroll)
         else:
-            anchor_line, anchor_offset = _anchor(body_lines, text_width, new_scroll)
+            # Walk up from the caret instead of down from the top of the note:
+            # `scroll_for` keeps the scroll within a body height of the caret,
+            # so the anchor is O(visible). A scroll further away (never from
+            # `scroll_for`, but a caller may pass one) falls back to the scan.
+            rows_back = cursor_row - new_scroll
+            if 0 <= rows_back <= 2 * body_height:
+                anchor_line, anchor_offset = _anchor_back(
+                    body_lines,
+                    text_width,
+                    caret_pos.line,
+                    in_line,
+                    rows_back,
+                )
+            else:
+                anchor_line, anchor_offset = _anchor(body_lines, text_width, new_scroll)
         visible = _visible_rows(body_lines, text_width, anchor_line, anchor_offset, body_height)
         capture = (
             cache.capture
