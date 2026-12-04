@@ -111,6 +111,33 @@ def test_truncate_never_ends_on_a_joiner_or_half_flag() -> None:
     assert truncate("🇬🇪", 1) == "…"
 
 
+def test_truncate_keeps_every_whole_flag_in_a_run() -> None:
+    """A run of flags is whole pairs: only an odd trailing half is trimmed.
+
+    Reading "a regional indicator followed by another" as half a pair erased a
+    run of flags one indicator at a time, so a title or a find query of flags
+    collapsed to a bare ellipsis.
+    """
+    # Two cells per flag, one for the ellipsis: every full pair that fits stays.
+    assert truncate("🇯🇵🇯🇵🇯🇵", 5) == "🇯🇵🇯🇵…"
+    assert cell_width(truncate("🇯🇵🇯🇵🇯🇵", 5)) == 5
+    assert truncate("x🇯🇵🇯🇵🇯🇵", 6) == "x🇯🇵🇯🇵…"
+    assert truncate("🇯🇵🇺🇸🇬🇧🇫🇷🇩🇪", 9) == "🇯🇵🇺🇸🇬🇧🇫🇷…"
+    # The audit's exact case: one flag plus the ellipsis is three cells.
+    assert cell_width(truncate("🇬🇪🇬🇪", 3)) == 3
+    assert truncate("🇬🇪🇬🇪", 3) == "🇬🇪…"
+    # A pair that fits whole is never split or dropped.
+    assert truncate("🇯🇵🇯🇵", 4) == "🇯🇵🇯🇵"
+    assert truncate("🇯🇵🇯🇵", 3) == "🇯🇵…"
+    # Every width keeps whole pairs only: an even run of indicators.
+    for width in range(1, 12):
+        cut = truncate("🇯🇵🇺🇸🇬🇧🇫🇷🇩🇪", width)
+        assert cell_width(cut) <= width
+        body = cut.removesuffix("…")
+        assert not body.endswith("\u200d")
+        assert sum(1 for char in body if 0x1F1E6 <= ord(char) <= 0x1F1FF) % 2 == 0, cut
+
+
 def test_pad_right_reaches_width_after_a_trailing_joiner() -> None:
     text = "e\u0301👩\u200d"
     padded = pad_right(text, cell_width(text) + 2)

@@ -95,22 +95,29 @@ def _is_regional_indicator(char: str) -> bool:
     return ord(char) in _REGIONAL_INDICATORS
 
 
-def _ends_mid_cluster(cut: str, text: str) -> bool:
-    """True if ``cut`` ends on a joiner or the first half of a flag pair.
+def _regional_run(cut: str) -> int:
+    """How many regional indicators end ``cut``."""
+    run = 0
+    for char in reversed(cut):
+        if not _is_regional_indicator(char):
+            break
+        run += 1
+    return run
 
-    ``text`` is the untruncated source, so ``text[len(cut)]`` is the character
-    that was cut off.
+
+def _ends_mid_cluster(cut: str) -> bool:
+    """True if ``cut`` ends on a joiner or half of a flag pair.
+
+    A flag is two regional indicators, so a run of them ending at the cut is
+    half a pair only when the run is odd: an even run is whole flags, however
+    many there are. Reading "regional indicator followed by another" as half a
+    pair erased a run of flags one indicator at a time.
     """
     if not cut:
         return False
-    last = cut[-1]
-    if last == "\u200d":  # zero-width joiner
+    if cut[-1] == "\u200d":  # zero-width joiner
         return True
-    return (
-        _is_regional_indicator(last)
-        and len(cut) < len(text)
-        and _is_regional_indicator(text[len(cut)])
-    )
+    return _is_regional_indicator(cut[-1]) and _regional_run(cut) % 2 == 1
 
 
 def _cut(text: str, width: int) -> str:
@@ -136,7 +143,7 @@ def _cut(text: str, width: int) -> str:
         else:
             hi = mid - 1
     cut = text[:lo]
-    while cut and _ends_mid_cluster(cut, text):
+    while cut and _ends_mid_cluster(cut):
         cut = cut[:-1]
     return cut
 
