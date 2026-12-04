@@ -357,6 +357,42 @@ def test_caret_column_is_cells_not_code_points():
     assert result.caret == (5, 10)
 
 
+def test_the_caret_never_lands_on_a_wide_glyphs_second_cell():
+    """A full row of wide glyphs keeps the caret on a glyph boundary.
+
+    Clamping the display column to ``text_width - 1`` parked the hardware caret
+    on the second half of the last wide glyph. The caret steps back to the last
+    boundary at or before the limit instead.
+    """
+    for width, height in SIZES:
+        tw = text_width(width)
+        for glyph in ("あ", "🚀"):
+            glyphs = tw // 2  # fills the column at an even width, one short at odd
+            lines = ["## thu 03 dec", "", glyph * glyphs]
+            result = frame(
+                width, height, lines=lines, cursor=Pos(2, glyphs), show_caret=True
+            )
+            assert result.caret is not None
+            _, column = result.caret
+            cell = column - (PAD + GUTTER)
+            boundaries = {cell_len(glyph * count) for count in range(glyphs + 1)}
+            assert cell in boundaries, (width, glyph, cell, boundaries)
+            assert cell <= tw - 1, (width, glyph, cell)
+            if tw % 2 == 0:
+                # The last glyph occupies tw-2 and tw-1: never the second half.
+                assert cell == tw - 2, (width, glyph, cell)
+            assert_exact(result, width, height)
+
+
+def test_the_caret_still_reaches_the_row_end_after_narrow_text():
+    for width, height in SIZES:
+        tw = text_width(width)
+        lines = ["## thu 03 dec", "", "x" * tw]
+        result = frame(width, height, lines=lines, cursor=Pos(2, tw), show_caret=True)
+        assert result.caret is not None
+        assert result.caret[1] - (PAD + GUTTER) == tw - 1
+
+
 def test_caret_on_a_soft_wrapped_row():
     lines = ["## thu 03 dec", "", "word " * 40]
     # text_width is 54 at 60 columns. v0.5 wraps prose at the space, so row two
@@ -428,6 +464,49 @@ def test_stale_line_is_faint_with_its_age():
     dentist = row_with(result, "dentist tomorrow")
     assert "·" not in dentist.plain.split("dentist")[0]
     assert "· 11d" not in dentist.plain
+
+
+def test_a_full_stale_row_drops_its_age_rather_than_cutting_it():
+    """`· 11d` is painted whole or not at all, never a partial `· 1`.
+
+    A stale line that fills the column keeps its own text and loses the age;
+    a line with room for the whole suffix shows it. The rail still carries the
+    age for a stale task, so nothing is hidden, only moved.
+    """
+    suffix = " · 11d"
+    for width, height in SIZES:
+        tw = text_width(width)
+        for length in (tw, tw - 1, tw - 5, tw - 6):
+            lines = ["## sun 22 nov", "x" * length, ""]
+            result = frame(width, height, lines=lines, cursor=Pos(1, 0))
+            assert_exact(result, width, height)
+            rows = plain_rows(result)
+            body = sorted(entry.screen_row for entry in result.rows)
+            painted = "".join(
+                rows[index].split("│")[0][PAD + GUTTER :] for index in body
+            )
+            assert painted.count("x") == length, (width, length, painted)
+            for index in body:
+                row = rows[index]
+                if "·" not in row:
+                    continue
+                # Any age shown is the whole age, at the end of its row.
+                assert " · 11d" in row, (width, length, row)
+                assert row.split("│")[0].rstrip().endswith("11d"), (width, length, row)
+            if suffix not in painted:
+                assert length + len(suffix) > tw, (width, length)
+
+        # A task line wraps under its marker, so its last row is tighter still:
+        # the age never fits there and must not be cut.
+        line = "- [ ] " + "x" * (tw - 6)
+        result = frame(width, height, lines=["## sun 22 nov", line, ""], cursor=Pos(1, 0))
+        rows = plain_rows(result)
+        body = sorted(entry.screen_row for entry in result.rows)
+        painted = "".join(rows[index].split("│")[0] for index in body)
+        assert painted.count("x") == tw - 6, (width, painted)
+        assert "·" not in painted, width
+        if width == 120:
+            assert "11d" in rail_text(result, 120)
 
 
 def test_stale_rendering_agrees_with_note_stale_age():

@@ -629,6 +629,28 @@ def _row_in_line(text: str, width: int, col: int) -> tuple[int, int]:
     return len(rows) - 1, cell_len(text[start:col])
 
 
+def _caret_cell(text: str, start: int, end: int, col: int, limit: int) -> int:
+    """Display cell of the caret inside its row, never inside a wide glyph.
+
+    ``limit`` is the last cell the caret may occupy in the row. When the
+    caret's own cell is past it -- the end of a row whose last glyph is wide --
+    the cell steps back to the last glyph boundary at or before the limit, so
+    the hardware caret never parks on the second half of a character.
+    """
+    cells = cell_len(text[start:col])
+    if cells <= limit:
+        return cells
+    cells = 0
+    index = start
+    while index < end:
+        size = cell_len(text[index])
+        if cells + size > limit:
+            break
+        cells += size
+        index += 1
+    return cells
+
+
 def _cursor_visual(lines: Sequence[str], width: int, cursor: Pos) -> tuple[int, int]:
     """Absolute visual row of the caret, and its row inside its own line."""
     row = 0
@@ -1528,6 +1550,9 @@ def render_frame(
         span_cache: dict[int, list[tuple[int, int, str]]] = {}
         for body_index, (line_index, start, end) in enumerate(visible):
             text = body_lines[line_index]
+            # The first row keeps the marker at the gutter; every wrapped
+            # continuation row hangs under the text after it.
+            indent = _hanging_indent(text, text_width) if start > 0 else 0
             kind = kind_cache.get(line_index)
             if kind is None:
                 kind = _kind_of(text, today)
@@ -1568,15 +1593,21 @@ def render_frame(
                         text, start, end, base, spans, row_selection, palette
                     )
                 if age is not None and end == len(text):
-                    piece.append(f" · {age}d", style=palette.quiet)
+                    # The age is metadata: it is painted whole or not at all.
+                    # A row that fills the column keeps its text and drops the
+                    # age rather than showing a partial `· 9`; the rail still
+                    # carries the age on the stale row.
+                    suffix = f" · {age}d"
+                    if cell_len(text[start:end]) + cell_len(suffix) <= text_width - indent:
+                        piece.append(suffix, style=palette.quiet)
 
             on_caret_row = new_scroll + body_index == cursor_row
-            # The first row keeps the marker at the gutter; every wrapped
-            # continuation row hangs under the text after it.
-            indent = _hanging_indent(text, text_width) if start > 0 else 0
             if show_caret and line_index == caret_pos.line and on_caret_row:
-                caret_col = PAD + GUTTER + indent + min(
-                    cell_len(text[start:caret_pos.col]),
+                caret_col = PAD + GUTTER + indent + _caret_cell(
+                    text,
+                    start,
+                    end,
+                    caret_pos.col,
                     max(0, text_width - indent - 1),
                 )
                 caret_row_in_body = body_index
