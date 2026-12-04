@@ -14,12 +14,12 @@ from itertools import pairwise
 
 from rich.cells import cell_len
 
+from helm.noteapp import mouse_caret
 from helm.notebuf import Pos, row_count
 from helm.noterail import build_rail
 from helm.noteui import (
     GUTTER,
     PAD,
-    Frame,
     FrameRow,
     RenderCache,
     _line_width,
@@ -70,26 +70,6 @@ def text_width(width: int) -> int:
     return max(1, max(8, content) - GUTTER)
 
 
-def click(lines, frame: Frame, y: int, x: int) -> Pos:
-    """The shell's job in miniature: a screen cell to a ``(line, col)``.
-
-    Find the row on ``y`` and walk its span's cells from ``row.x``; a cell
-    inside a wide glyph stops before it, exactly as the buffer's own
-    ``visual_to_pos`` does.
-    """
-    row = next(entry for entry in frame.rows if entry.screen_row == y)
-    text = lines[row.line]
-    col = row.start
-    cells = 0
-    while col < row.end:
-        size = cell_len(text[col])
-        if cells + size > x - row.x:
-            break
-        cells += size
-        col += 1
-    return Pos(row.line, col)
-
-
 def line_runs(rows: tuple[FrameRow, ...]) -> dict[int, list[tuple[int, int]]]:
     runs: dict[int, list[tuple[int, int]]] = {}
     for row in rows:
@@ -126,25 +106,42 @@ def test_every_row_x_is_the_cell_its_span_starts_at():
 
 
 def test_a_click_at_each_row_x_maps_back_to_its_start():
+    """The product's own mapping, not a copy of it: ``noteapp.mouse_caret``."""
     for width, height in SIZES:
         frame = render(width, height)
+        column = text_width(width)
         for row in frame.rows:
-            assert click(NOTE, frame, row.screen_row, row.x) == Pos(row.line, row.start)
+            assert mouse_caret(frame, NOTE, column, row.x, row.screen_row) == Pos(
+                row.line, row.start
+            )
             # A few cells into an ASCII span land a few code points in.
             span = NOTE[row.line][row.start : row.end]
             if span.isascii() and len(span) >= 4:
-                assert click(NOTE, frame, row.screen_row, row.x + 3) == Pos(
+                assert mouse_caret(frame, NOTE, column, row.x + 3, row.screen_row) == Pos(
                     row.line, row.start + 3
                 )
+
+
+def test_a_click_outside_the_note_column_is_inert():
+    """The margin, the header and a cell past the text column map to nothing."""
+    frame = render(60, 18)
+    column = text_width(60)
+    first = frame.rows[0]
+    assert mouse_caret(frame, NOTE, column, 0, first.screen_row) is None
+    assert mouse_caret(frame, NOTE, column, 2, first.screen_row) is None
+    assert mouse_caret(frame, NOTE, column, PAD + GUTTER + column, first.screen_row) is None
+    assert mouse_caret(frame, NOTE, column, first.x, 0) is None
+    assert mouse_caret(None, NOTE, column, first.x, first.screen_row) is None
 
 
 def test_a_click_inside_a_wide_glyph_stops_before_it():
     lines = ["## thu 03 dec", "", "日本語のテキスト"]
     frame = render(60, 18, lines=lines, cursor=Pos(2, 0))
     row = next(entry for entry in frame.rows if entry.line == 2)
-    assert click(lines, frame, row.screen_row, row.x) == Pos(2, 0)
-    assert click(lines, frame, row.screen_row, row.x + 1) == Pos(2, 0)
-    assert click(lines, frame, row.screen_row, row.x + 2) == Pos(2, 1)
+    column = text_width(60)
+    assert mouse_caret(frame, lines, column, row.x, row.screen_row) == Pos(2, 0)
+    assert mouse_caret(frame, lines, column, row.x + 1, row.screen_row) == Pos(2, 0)
+    assert mouse_caret(frame, lines, column, row.x + 2, row.screen_row) == Pos(2, 1)
 
 
 # ---------------------------------------------------------------------------

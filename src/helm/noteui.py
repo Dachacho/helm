@@ -1162,7 +1162,7 @@ _KEYS_CARD: tuple[tuple[str, str, str], ...] = (
     ("enter tab", "new line · tab indents", "new line"),
     ("ctrl-s ctrl-l", "save · reload", "save, reload"),
     ("ctrl-o", "overwrite the file", "overwrite"),
-    ("ctrl-/ esc", "this card · close", "card / close"),
+    ("ctrl-/ esc", "close", "close"),
     ("ctrl-q", "quit", "quit"),
 )
 

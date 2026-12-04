@@ -979,8 +979,10 @@ def test_search_with_no_hits_paints_nothing_in_the_rail():
 def test_v042_copy_is_plain():
     """The taglines are gone: the ghost and the card say what happens next."""
     assert GHOST == "type here"
-    # v0.5 packs the card: esc shares a row with ctrl-/, and the row says close.
-    assert any("esc" in key and "close" in label for key, label, _ in _KEYS_CARD)
+    # v0.5 packs the card: esc shares a row with ctrl-/, and that row says close.
+    # An exact pair, so a label drift on the row fails here.
+    pairs = [(key, label) for key, label, _ in _KEYS_CARD]
+    assert ("ctrl-/ esc", "close") in pairs
     painted = " ".join(plain_rows(frame(60, 18)))
     assert "type here" in painted
     for tagline in ("it goes on top", "the note is the list", "the note is the record"):
@@ -1041,6 +1043,7 @@ def test_keys_card_lists_every_key_aligned_in_a_column():
         "ctrl-v",
         "ctrl-←/→",
         "ctrl-backspace",
+        "ctrl-delete",
         "ctrl-↑/↓",
         "shift-arrow",
         "home/end",
