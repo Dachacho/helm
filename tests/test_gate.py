@@ -197,18 +197,20 @@ def test_preview_is_exact_at_every_reference_size(size: str) -> None:
 
     # The chrome date is unpadded; the note's own marker keeps its zero pad.
     # At 60x18 today's block is longer than the body, so its marker has scrolled
-    # into the sticky row instead of being a note line.
+    # into the sticky row instead of being a note line; 80 and 120 must still
+    # paint the note's own `## ` row.
     header = HEADER_RE.match(lines[0])
     assert header is not None, f"{size} header does not match: {lines[0]!r}"
     assert header["day"] == str(int(header["day"])), f"{size} zero-pads the chrome day"
     marker_day = f"{int(header['day']):02d}"
     markers = [line for line in lines if MARKER_RE.match(line)]
-    if markers:
+    if size == "60x18":
+        assert "ctrl-t today" in lines[2], f"{size} lost the day marker and its sticky row"
+    else:
+        assert markers, f"{size} lost the note's day marker row"
         assert any(MARKER_RE.match(marker)["day"] == marker_day for marker in markers), (
             f"{size} rewrote today's marker: {markers!r} vs {lines[0]!r}"
         )
-    else:
-        assert "ctrl-t today" in lines[2], f"{size} lost the day marker and its sticky row"
 
     # v0.4.1 rail words: an age in words, an all-day row, a stale age.
     for word in RAIL_WORDS[size]:
@@ -250,8 +252,16 @@ def test_the_three_sizes_come_from_the_same_note() -> None:
         assert "apply to one job" in text, f"{size} lost the note body"
         assert "NEXT" in text, f"{size} lost the rail"
         assert GHOST in text, f"{size} lost the capture ghost"
-        # At 60 the marker is the sticky row; at 80 and 120 it is a note line.
-        assert "## " in text or "ctrl-t today" in text, f"{size} lost the day marker"
+        if size == "60x18":
+            # The note marker has scrolled away; exactly one sticky hint replaces it.
+            assert text.count("ctrl-t today") == 1, (
+                f"{size} lost or duplicated the sticky day hint"
+            )
+        else:
+            # The hint is always present; it cannot stand in for the note's marker.
+            assert any(MARKER_RE.match(line) for line in text.splitlines()), (
+                f"{size} lost the note's day marker row"
+            )
 
 
 def test_an_empty_strip_has_no_label_and_insets_its_message(tmp_path: Path) -> None:
