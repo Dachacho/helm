@@ -35,10 +35,13 @@ clock and never touches its own path; the file is never read and never written.
 from __future__ import annotations
 
 import asyncio
+import base64
 import inspect
 import os
+import shutil
 import signal
 import stat
+import subprocess
 import sys
 import time
 from collections.abc import Sequence
@@ -135,6 +138,21 @@ REORDER_MESSAGE = "note reordered to read top-down"
 REORDER_FAILED = "note reordered in memory · not saved"
 #: ``ctrl-l`` with unsaved edits is not a reload: it is a way to lose a line.
 UNSAVED_RELOAD = "unsaved changes · ctrl-s saves first"
+
+#: The clipboard: one internal slot, OSC 52 and a best-effort native fallback.
+CLIPBOARD_MAX = 100 * 1024
+COPIED = "copied · ctrl-v pastes"
+CUT = "cut · ctrl-z undoes"
+CLIPBOARD_SKIPPED = "copied inside helm · terminal clipboard skipped"
+CLIPBOARD_EMPTY = "clipboard is empty"
+#: OSC 52: the terminal's own clipboard, base64 text, terminated by BEL.
+OSC52_WRAP = "\x1b]52;c;{}\a"
+#: Native clipboard writers, tried in order; the first that exists is used.
+NATIVE_CLIPBOARD = (
+    ("pbcopy",),
+    ("wl-copy",),
+    ("xclip", "-selection", "clipboard"),
+)
 
 #: Always ``alt+r``; the other two spellings are only encoded by some terminals.
 ARCHIVE_CHORDS = frozenset({"alt+r", "ctrl+shift+r", "ctrl+g"})
@@ -279,6 +297,37 @@ def _project(
     return rail, cache
 
 
+def _osc52(text: str) -> str:
+    """The OSC 52 sequence that puts ``text`` on the terminal's clipboard."""
+    payload = base64.b64encode(text.encode("utf-8")).decode("ascii")
+    return OSC52_WRAP.format(payload)
+
+
+def _native_copy(text: str) -> bool:
+    """Put ``text`` on the OS clipboard with whichever writer exists.
+
+    Best effort, and deliberately run in a worker thread: a missing tool, a
+    hung helper or a refusal all mean "the terminal copy is all there is". No
+    new dependency and no import-time probe.
+    """
+    for command in NATIVE_CLIPBOARD:
+        if shutil.which(command[0]) is None:
+            continue
+        try:
+            subprocess.run(
+                command,
+                input=text.encode("utf-8"),
+                check=True,
+                timeout=2,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        return True
+    return False
+
+
 class NoteApp(App[None]):
     """One note, one caret, one rail. ``NoteApp(path)`` is the whole product."""
 
@@ -293,6 +342,10 @@ class NoteApp(App[None]):
     BINDINGS: ClassVar[list[Binding]] = [
         Binding("ctrl+q", "quit_note", "quit", priority=True),
         Binding("tab", "indent", "indent", priority=True),
+        # Priority, because Textual's Screen binds ctrl+c to its own
+        # copy-text action: outside the resize notice ctrl+c copies and never
+        # quits, and only the notice still exits on it.
+        Binding("ctrl+c", "copy", "copy", priority=True, show=False),
     ]
 
     def __init__(self, path: Path, demo: bool = False) -> None:
@@ -321,6 +374,10 @@ class NoteApp(App[None]):
         self.conflict = False
         #: The one footer answer, transient or a prompt; never stacks.
         self.message: str | None = None
+        #: The internal clipboard slot: what the last copy or cut took. Textual
+        #: already backs its read-only ``clipboard`` property with ``_clipboard``,
+        #: so ``app.clipboard`` is this one slot and nothing else.
+        self._clipboard = ""
         #: True once a fatal signal has saved (or reported) and asked to exit.
         self._signal_exit = False
         #: True when this open reordered a newest-first note and owes one write.
@@ -849,6 +906,89 @@ class NoteApp(App[None]):
         self.buffer.insert(TAB_SPACES)
         self._changed()
 
+    # ------------------------------------------------------------------ clipboard
+
+    def action_copy(self) -> None:
+        """``ctrl+c``: copy the selection, or the whole logical line.
+
+        A priority binding, so Textual's own ``ctrl+c`` copy-text action never
+        runs: outside the resize notice this key copies, and only the notice
+        still quits on it.
+        """
+        if self._below_minimum():
+            self.exit(0)
+            return
+        if self.read_only or self.search_open:
+            # An unreadable note is not an editor; the search band owns the keys.
+            return
+        if self.card:
+            self.card = False
+            self._paint()
+            return
+        self._copy()
+
+    def _copy(self) -> None:
+        """Copy the selection, or the logical line without its newline."""
+        text = self.buffer.selected_text()
+        if not text:
+            text = self.buffer.lines[self.buffer.cursor.line]
+        sent = self._put_clipboard(text)
+        self._show_message(COPIED if sent else CLIPBOARD_SKIPPED, seconds=NOTICE_SECONDS)
+
+    def _cut(self) -> None:
+        """``ctrl+x``: copy the same range, then remove it in one undo step."""
+        buffer = self.buffer
+        selected = buffer.selected_text()
+        if selected:
+            text = selected
+            buffer.backspace()  # deletes the selection
+        else:
+            line = buffer.lines[buffer.cursor.line]
+            if not line:
+                # An empty line is nothing to cut: say nothing, change nothing.
+                return
+            text = line
+            buffer.select_line()
+            buffer.backspace()
+        self.render_cache = None
+        self._changed()
+        sent = self._put_clipboard(text)
+        self._show_message(CUT if sent else CLIPBOARD_SKIPPED, seconds=NOTICE_SECONDS)
+
+    def _paste(self) -> None:
+        """``ctrl+v``: insert the internal slot, replacing a selection."""
+        if not self.clipboard:
+            self._show_message(CLIPBOARD_EMPTY, seconds=NOTICE_SECONDS)
+            return
+        self.buffer.insert(self.clipboard)
+        self.render_cache = None
+        # A paste that works says nothing: the transient from the copy that fed
+        # it is dismissed, never repeated. A save-conflict prompt has no timer
+        # and is not a transient, so it stays.
+        if self._message_timer is not None:
+            self._clear_message()
+        self._changed()
+
+    def _put_clipboard(self, text: str) -> bool:
+        """Set the slot and ask the terminal; False when it stayed inside helm.
+
+        The slot is always set first, so ``ctrl-v`` works even when the terminal
+        or the OS has no clipboard. OSC 52 goes through the driver; the native
+        fallback runs in a worker and is never awaited by a paint.
+        """
+        self._clipboard = text
+        if len(text.encode("utf-8")) > CLIPBOARD_MAX:
+            return False
+        if not self._write_terminal(_osc52(text)):
+            return False
+        self._native_copy_worker(text)
+        return True
+
+    @work(exclusive=True, group="clipboard")
+    async def _native_copy_worker(self, text: str) -> None:
+        """The OS clipboard, best effort, off the UI thread and never awaited."""
+        await asyncio.to_thread(_native_copy, text)
+
     async def action_quit_note(self) -> None:
         """Save the note and leave; a refused save never exits clean."""
         if self.conflict:
@@ -875,8 +1015,8 @@ class NoteApp(App[None]):
 
         if self._below_minimum():
             # The resize notice owns the screen: `q` must not type a `q` line.
-            if key == "ctrl+c":
-                self.exit(0)
+            # ``ctrl+c`` quits here through its priority binding (action_copy),
+            # which is the one place it still means quit.
             event.stop()
             return
 
@@ -1009,6 +1149,10 @@ class NoteApp(App[None]):
             self._next_row()
         elif key == "ctrl+z":
             self._undo()
+        elif key == "ctrl+x":
+            self._cut()
+        elif key == "ctrl+v":
+            self._paste()
         elif key == "ctrl+s":
             self._save_now()
         elif key == "ctrl+o":
