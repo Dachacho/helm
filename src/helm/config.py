@@ -13,57 +13,35 @@ from __future__ import annotations
 
 import os
 import tomllib
-from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
 
 CONFIG_PATH = Path.home() / ".config" / "helm" / "config.toml"
 
 
-@dataclass(frozen=True)
-class Config:
-    """The resolved config. ``note_path`` is the only field v0.4 reads."""
+def note_path(path: Path | None = None) -> Path:
+    """The note this process should open, config file included.
 
-    note_path: Path = Path.home() / "helm.md"
-
-
-def resolve_note_path(
-    paths: Mapping[str, object] | None = None,
-    *,
-    environ: Mapping[str, str] | None = None,
-) -> Path:
-    """``HELM_NOTE`` first, then ``[paths] note``, then ``~/helm.md``.
-
-    An empty override counts as absent, so a shell that exports ``HELM_NOTE=``
-    still gets the default note instead of a path called ``""``.
+    ``HELM_NOTE`` wins, then ``[paths] note`` in the config file, then
+    ``~/helm.md``. An empty override counts as absent, so a shell that exports
+    ``HELM_NOTE=`` still gets the default note. A missing, unreadable or
+    invalid config file means defaults too.
     """
-    env = os.environ if environ is None else environ
-    override = (env.get("HELM_NOTE") or "").strip()
+    override = (os.environ.get("HELM_NOTE") or "").strip()
     if override:
         return Path(override).expanduser()
 
-    configured = (paths or {}).get("note")
-    if isinstance(configured, str) and configured.strip():
-        return Path(configured).expanduser()
-
-    return Path.home() / "helm.md"
-
-
-def load_config(path: Path | None = None) -> Config:
-    """Read the config file if it is there and valid; otherwise use defaults."""
     target = CONFIG_PATH if path is None else Path(path)
-    data: dict = {}
+    configured: str | None = None
     try:
         data = tomllib.loads(target.read_text(encoding="utf-8"))
+        paths = data.get("paths", {})
+        if isinstance(paths, dict):
+            candidate = paths.get("note")
+            if isinstance(candidate, str) and candidate.strip():
+                configured = candidate
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-        data = {}
+        configured = None
 
-    paths = data.get("paths", {})
-    if not isinstance(paths, dict):
-        paths = {}
-    return Config(note_path=resolve_note_path(paths))
-
-
-def note_path(path: Path | None = None) -> Path:
-    """The note this process should open, config file included."""
-    return load_config(path).note_path
+    if configured:
+        return Path(configured).expanduser()
+    return Path.home() / "helm.md"

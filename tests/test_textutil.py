@@ -5,10 +5,7 @@ import pytest
 from helm.textutil import (
     cell_width,
     fit,
-    humanize_age,
-    humanize_minutes,
     pad_right,
-    plural,
     strip_ansi,
     truncate,
 )
@@ -162,38 +159,3 @@ def test_ansi_width_and_truncation() -> None:
     assert truncate(coloured, 8) == "hello w…"
     assert "\x1b" not in truncate(coloured, 8)
     assert cell_width(truncate(coloured, 8)) == 8
-
-
-def test_humanize_age_boundaries() -> None:
-    assert humanize_age(0) == "now"
-    assert humanize_age(-1) == "now"
-    assert humanize_age(-3600) == "now"
-    assert humanize_age(0.5) == "now"
-    assert humanize_age(59) == "59s"
-    assert humanize_age(59.9) == "59s"
-    assert humanize_age(60) == "1m"
-    assert humanize_age(3599) == "59m"
-    assert humanize_age(3600) == "1h"
-    assert humanize_age(86399) == "23h"
-    assert humanize_age(86400) == "1d"
-    assert humanize_age(90000) == "1d"
-
-
-def test_humanize_minutes() -> None:
-    assert humanize_minutes(0) == "0m"
-    assert humanize_minutes(-10) == "0m"
-    assert humanize_minutes(45) == "45m"
-    assert humanize_minutes(59) == "59m"
-    assert humanize_minutes(60) == "1h"
-    assert humanize_minutes(65) == "1h05"
-    assert humanize_minutes(120) == "2h"
-    assert humanize_minutes(605) == "10h05"
-
-
-def test_plural() -> None:
-    assert plural(0, "item") == "0 items"
-    assert plural(1, "item") == "1 item"
-    assert plural(3, "item") == "3 items"
-    assert plural(1, "person", "people") == "1 person"
-    assert plural(2, "person", "people") == "2 people"
-    assert plural(0, "entry", "entries") == "0 entries"

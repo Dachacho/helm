@@ -1,4 +1,4 @@
-"""Pure text helpers for a Rich/Textual screen: measuring, cutting, padding, ages.
+"""Pure text helpers for a Rich/Textual screen: measuring, cutting, padding.
 
 Everything here is display-width aware (wide CJK/emoji = 2 cells, combining
 marks = 0), never raises on empty strings or silly widths, and never prints.
@@ -19,10 +19,7 @@ from rich.cells import cell_len
 __all__ = [
     "cell_width",
     "fit",
-    "humanize_age",
-    "humanize_minutes",
     "pad_right",
-    "plural",
     "sanitize_text",
     "strip_ansi",
     "truncate",
@@ -216,43 +213,3 @@ def fit(text: str, width: int, align: str = "left") -> str:
     if align == "right":
         return " " * max(0, width - cell_width(cut)) + cut
     return pad_right(cut, width)
-
-
-def humanize_age(seconds: float) -> str:
-    """Age in one short token: ``now``, ``42s``, ``3m``, ``2h``, ``4d``.
-
-    Rounds down. Negative or sub-second ages are ``now``.
-    """
-    if seconds < 1:
-        return "now"
-    total = int(seconds)
-    if total < 60:
-        return f"{total}s"
-    if total < 3600:
-        return f"{total // 60}m"
-    if total < 86400:
-        return f"{total // 3600}h"
-    return f"{total // 86400}d"
-
-
-def humanize_minutes(minutes: int) -> str:
-    """Duration in one short token: ``45m``, ``1h05``, ``2h``; negatives are ``0m``."""
-    if minutes <= 0:
-        return "0m"
-    if minutes < 60:
-        return f"{minutes}m"
-    hours, rest = divmod(minutes, 60)
-    if rest == 0:
-        return f"{hours}h"
-    return f"{hours}h{rest:02d}"
-
-
-def plural(count: int, singular: str, plural_form: str | None = None) -> str:
-    """``count`` plus the right word form: ``1 item``, ``3 items``, ``2 people``."""
-    if count == 1:
-        word = singular
-    elif plural_form is not None:
-        word = plural_form
-    else:
-        word = singular + "s"
-    return f"{count} {word}"
