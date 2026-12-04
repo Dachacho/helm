@@ -124,4 +124,3 @@ class Palette:
 
 
 DARK = Palette()
-MONO = Palette(mono=True)

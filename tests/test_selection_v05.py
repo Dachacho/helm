@@ -18,7 +18,7 @@ from rich.text import Text
 from helm.notebuf import Buffer, Pos
 from helm.noterail import build_rail
 from helm.noteui import GUTTER, PAD, render_frame
-from helm.theme import DARK, MONO, Palette
+from helm.theme import DARK, Palette
 
 NOW = datetime(2026, 12, 3, 9, 41)
 SIZES = ((60, 18), (80, 24), (120, 40))
@@ -333,4 +333,3 @@ def test_mono_has_no_slab():
     mono = Palette(mono=True)
     assert mono.selection == ""
     assert mono.selected == ""
-    assert MONO.selection == "" and MONO.selected == ""
