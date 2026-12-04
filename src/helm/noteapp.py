@@ -183,10 +183,6 @@ _RENDER_CACHE: type | None = getattr(noteui_module, "RenderCache", None)
 _FRAME_PARAMS = frozenset(inspect.signature(render_frame).parameters)
 #: ``Buffer.replace_line`` arrives with the core stream.
 _HAS_REPLACE_LINE = hasattr(Buffer, "replace_line")
-#: Logical Home/End arrive with the editor primitives; the fallback below is the
-#: same behaviour through ``home``/``end`` plus the first-non-blank toggle.
-_HAS_LINE_HOME = hasattr(Buffer, "line_home")
-_HAS_LINE_END = hasattr(Buffer, "line_end")
 
 
 def _unavailable(path: Path) -> str | None:
@@ -1445,30 +1441,13 @@ class NoteApp(App[None]):
         self._paint()
 
     def _line_home(self, *, extend: bool) -> None:
-        """``home``: the first non-blank cell of the logical line, then column 0.
-
-        One press goes to the indentation's end; a second press (with the caret
-        already there) goes to the hard start. On an unindented line the two are
-        the same place, so there is nothing to toggle.
-        """
-        if _HAS_LINE_HOME:
-            self.buffer.line_home(extend)
-            self._paint()
-            return
-        line = self.buffer.cursor.line
-        text = self.buffer.lines[line]
-        first = len(text) - len(text.lstrip(" "))
-        if first and self.buffer.cursor.col == first:
-            first = 0
-        self.buffer.goto(Pos(line, first), extend=extend)
+        """``home``: the first non-blank cell of the logical line, then column 0."""
+        self.buffer.line_home(extend)
         self._paint()
 
     def _line_end(self, *, extend: bool) -> None:
         """``end``: the logical line end, even when the line wraps."""
-        if _HAS_LINE_END:
-            self.buffer.line_end(extend)
-        else:
-            self.buffer.end(extend)
+        self.buffer.line_end(extend)
         self._paint()
 
     def _jump(self, direction: str) -> None:
