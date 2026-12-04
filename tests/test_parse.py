@@ -10,7 +10,6 @@ from __future__ import annotations
 from datetime import datetime
 
 from helm.editor.parse import (
-    format_when,
     next_due,
     parse_estimate,
     parse_quick_add,
@@ -269,19 +268,3 @@ def test_next_due_without_a_repeat_or_due_is_none() -> None:
     assert next_due(None, "daily", NOW) is None
     assert next_due(datetime(2026, 12, 3, 9, 0), None, NOW) is None
     assert next_due(datetime(2026, 12, 3, 9, 0), "not a repeat", NOW) is None
-
-
-# ---------------------------------------------------------------------------
-# format_when
-# ---------------------------------------------------------------------------
-
-
-def test_format_when_labels() -> None:
-    assert format_when(datetime(2026, 12, 3, 14, 0), False, NOW) == "Today 14:00"
-    assert format_when(datetime(2026, 12, 3, 0, 0), True, NOW) == "Today"
-    assert format_when(datetime(2026, 12, 4, 0, 0), True, NOW) == "Tomorrow"
-    assert format_when(datetime(2026, 12, 2, 9, 0), False, NOW) == "Yesterday 09:00"
-    assert format_when(datetime(2026, 11, 28, 0, 0), True, NOW) == "5d overdue"
-    assert format_when(datetime(2026, 12, 5, 0, 0), True, NOW) == "Sat"
-    assert format_when(datetime(2026, 12, 12, 0, 0), True, NOW) == "12 Dec"
-    assert format_when(None, True, NOW) == "someday"

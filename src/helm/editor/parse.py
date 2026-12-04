@@ -369,29 +369,6 @@ def parse_quick_add(text: str, now: datetime) -> Parsed:
     )
 
 
-def format_when(due: datetime | None, all_day: bool, now: datetime) -> str:
-    """`Today 14:00`, `Tomorrow`, `Yesterday`, `5d overdue`, `Sat`, `12 Dec`."""
-    if due is None:
-        return "someday"
-    day = due.date()
-    today = now.date()
-    if day == today:
-        label = "Today"
-    elif day == today + timedelta(days=1):
-        label = "Tomorrow"
-    elif day == today - timedelta(days=1):
-        label = "Yesterday"
-    elif day < today:
-        label = f"{(today - day).days}d overdue"
-    elif day < today + timedelta(days=7):
-        label = due.strftime("%a")
-    else:
-        label = f"{due.day} {due.strftime('%b')}"
-    if all_day:
-        return label
-    return f"{label} {due:%H:%M}"
-
-
 def next_due(due: datetime | None, repeat: str | None, now: datetime) -> datetime | None:
     """The next occurrence after ``due``, skipping anything already gone.
 
