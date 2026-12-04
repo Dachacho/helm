@@ -33,6 +33,7 @@ from helm.notebuf import (
     _wrap_clusters,
     pos_to_visual,
     row_count,
+    visual_rows,
     visual_to_pos,
     wrap_line,
 )
@@ -371,3 +372,114 @@ def test_random_lines_tile_and_fit() -> None:
             bound = max(width, widest_cluster(text, start, end))
             assert cell_len(text[start:end]) <= bound
         assert row_count(text, width) == len(spans)
+
+
+# ---------------------------------------------------------------------------
+# the caret never lands inside a grapheme cluster
+# ---------------------------------------------------------------------------
+
+FLAG = "🇬🇪"  # two regional indicators, one glyph, two cells
+WAVE_TONE = "👋🏽"  # base plus a skin-tone modifier, one glyph
+RAINBOW = "🏳️\u200d🌈"  # white flag, variation selector, ZWJ, rainbow
+CLUSTERS = (FLAG, FAMILY, WAVE_TONE, RAINBOW, "你好世界", "e\u0301e\u0301")
+
+
+def cluster_bounds(text: str) -> list[int]:
+    """Every cluster boundary in ``text``, from 0 to ``len(text)``."""
+    bounds = [0]
+    index = 0
+    while index < len(text):
+        index = _cluster_end(text, index)
+        bounds.append(index)
+    return bounds
+
+
+def test_visual_to_pos_never_lands_inside_a_flag() -> None:
+    # Cell 1 is the first regional indicator; the caret stops before the glyph,
+    # the same rule as the second cell of a CJK character.
+    assert visual_to_pos([FLAG], 20, 0, 1) == Pos(0, 0)
+    assert visual_to_pos([FLAG], 20, 0, 2) == Pos(0, 2)
+    assert visual_to_pos([FLAG + "ab"], 20, 0, 1) == Pos(0, 0)
+    assert visual_to_pos([FLAG + "ab"], 20, 0, 3) == Pos(0, 3)
+
+
+def test_visual_to_pos_never_lands_inside_a_zwj_family() -> None:
+    text = FAMILY + "2026-12-05"
+    assert visual_to_pos([text], 20, 0, 3) == Pos(0, 6)
+    assert visual_to_pos([FAMILY], 20, 0, 1) == Pos(0, 0)
+    assert visual_to_pos([FAMILY], 20, 0, 2) == Pos(0, 5)
+    assert visual_to_pos([FAMILY + "x"], 20, 0, 1) == Pos(0, 0)
+    assert visual_to_pos([FAMILY + "x"], 20, 0, 2) == Pos(0, 5)
+
+
+def test_visual_to_pos_never_lands_inside_a_skin_tone() -> None:
+    assert visual_to_pos([WAVE_TONE], 20, 0, 1) == Pos(0, 0)
+    assert visual_to_pos([WAVE_TONE], 20, 0, 2) == Pos(0, 2)
+    assert visual_to_pos([WAVE_TONE + "x"], 20, 0, 2) == Pos(0, 2)
+
+
+def test_visual_to_pos_stops_before_a_wide_cjk_character() -> None:
+    # The v0.4.2 rule, kept: the caret stops before the glyph it cannot enter.
+    assert visual_to_pos(["你好世界"], 4, 0, 1) == Pos(0, 0)
+    assert visual_to_pos(["你好世界"], 4, 0, 2) == Pos(0, 1)
+    assert visual_to_pos(["你好世界"], 4, 0, 3) == Pos(0, 1)
+    assert visual_to_pos(["你好世界"], 4, 0, 4) == Pos(0, 2)
+
+
+def test_every_visual_cell_maps_onto_a_cluster_boundary() -> None:
+    for text in CLUSTERS + ("a" + FLAG + "b" + FAMILY + "你", FLAG * 3, FAMILY * 2):
+        bounds = set(cluster_bounds(text))
+        for width in (1, 2, 3, 5, 8, 20):
+            for row, _start, _end in visual_rows([text], width):
+                for display in range(max(1, width) + 1):
+                    back = visual_to_pos([text], width, row, display)
+                    assert back.col in bounds, (text, width, row, display, back)
+
+
+def test_the_round_trip_never_splits_a_cluster() -> None:
+    for text in CLUSTERS + ("a" + FLAG + "b" + FAMILY + "你" + WAVE_TONE,):
+        bounds = set(cluster_bounds(text))
+        for width in (1, 2, 3, 5, 8, 20):
+            for col in range(len(text) + 1):
+                row, display = pos_to_visual([text], width, Pos(0, col))
+                back = visual_to_pos([text], width, row, display)
+                assert back.col in bounds, (text, width, col, back)
+                typed = text[: back.col] + "x" + text[back.col :]
+                typed_bounds = set(cluster_bounds(typed))
+                # The typed "x" is its own cluster: it neither joins the glyph
+                # before it nor the one after it.
+                assert back.col in typed_bounds and back.col + 1 in typed_bounds, (
+                    text,
+                    width,
+                    col,
+                    back,
+                    typed,
+                )
+
+
+@pytest.mark.parametrize("wide", [FLAG, FAMILY, WAVE_TONE, "你好"])
+def test_down_onto_a_wide_cluster_never_splits_it(wide: str) -> None:
+    buf = Buffer.from_lines(["ab", wide], Pos(0, 1))
+    buf.down(20)
+    assert buf.cursor == Pos(1, 0)
+    buf.insert("x")
+    assert buf.lines == ["ab", "x" + wide]
+
+
+@pytest.mark.parametrize("wide", [FLAG, FAMILY, WAVE_TONE, "你好"])
+def test_up_onto_a_wide_cluster_never_splits_it(wide: str) -> None:
+    buf = Buffer.from_lines([wide, "ab"], Pos(1, 1))
+    buf.up(20)
+    assert buf.cursor == Pos(0, 0)
+    buf.insert("x")
+    assert buf.lines == ["x" + wide, "ab"]
+
+
+def test_page_onto_a_wide_cluster_never_splits_it() -> None:
+    buf = Buffer.from_lines([FLAG * 3], Pos(0, 6))
+    buf.page(-1, 2, 4)  # a 4-row viewport pages by one row
+    # The caret's display column was the row end (2), so it lands on the end of
+    # the row above, between two whole flags.
+    assert buf.cursor == Pos(0, 4)
+    buf.insert("x")
+    assert buf.lines == [FLAG + FLAG + "x" + FLAG]

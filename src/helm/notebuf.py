@@ -377,17 +377,25 @@ def _row_index(rows: Sequence[tuple[int, int, int]], pos: Pos) -> int:
 def _pos_in_span(text: str, line: int, start: int, end: int, goal: int) -> Pos:
     """The caret inside ``start..end`` closest to the display column ``goal``.
 
-    Never lands inside a wide glyph: if ``goal`` points at the second cell of a
-    CJK character the caret stops before it.
+    The caret only ever stops on a grapheme-cluster boundary: the walk measures
+    whole clusters with ``_cluster_end`` and adds their width, so a flag, an
+    emoji ZWJ family, a skin-tone sequence or a combining mark is never entered
+    half way. When ``goal`` lands inside a cluster's cells — the second cell of
+    a CJK character, the first regional indicator of a flag — the caret stops
+    **before** that cluster, the same rule v0.4.2 documented; the caret is one
+    cell per character in the model, so a position inside a glyph would draw,
+    type and wrap in the middle of it. A cluster wider than the row (one glyph
+    at width 1) still resolves to its own boundary, never to a loop.
     """
     cells = 0
     index = start
     while index < end:
-        size = cell_len(text[index])
+        following = min(_cluster_end(text, index), end)
+        size = cell_len(text[index:following])
         if cells + size > goal:
             break
         cells += size
-        index += 1
+        index = following
     return Pos(line, index)
 
 
