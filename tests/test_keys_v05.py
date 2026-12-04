@@ -269,10 +269,13 @@ async def test_end_is_the_logical_line_end_even_when_it_wraps(
 # ---------------------------------------------------------------------------
 
 
-async def test_ctrl_a_selects_all_and_alt_a_selects_the_line(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("width", "height"), SIZES)
+async def test_ctrl_a_selects_all_and_alt_a_selects_the_line(
+    tmp_path: Path, width: int, height: int
+) -> None:
     path = today_note(tmp_path, "first line", "second line")
     app = NoteApp(path)
-    async with app.run_test(size=(80, 24)) as pilot:
+    async with app.run_test(size=(width, height)) as pilot:
         await pilot.pause()
         app.buffer.goto(Pos(2, 0))
         await pilot.press("alt+a")

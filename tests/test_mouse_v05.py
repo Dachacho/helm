@@ -360,6 +360,36 @@ async def test_the_mouse_is_inert_in_read_only_card_and_search(tmp_path: Path) -
         assert app.query == "abc"
 
 
+async def test_the_mouse_is_inert_on_the_resize_notice(tmp_path: Path) -> None:
+    """The notice is the fourth state that owns the screen: no pointer action."""
+    app = NoteApp(map_note(tmp_path))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        await pilot.press("ctrl+home")
+        await pilot.pause()
+        before = (list(app.buffer.lines), app.buffer.cursor, app.buffer.selection())
+
+        await pilot.resize_terminal(50, 14)
+        await pilot.pause()
+        assert "needs 60x18" in app.painted()
+        assert not app._mouse_live()
+
+        await pilot.click(offset=(20, 6))
+        await pilot.double_click(offset=(20, 6))
+        await pilot.mouse_down(offset=(20, 6))
+        await pilot.hover(offset=(25, 8))
+        await pilot.mouse_up(offset=(25, 8))
+        app.post_message(events.MouseScrollDown(None, 20, 6, 0, 1, 0, False, False, False))
+        await pilot.pause()
+
+        assert (list(app.buffer.lines), app.buffer.cursor, app.buffer.selection()) == before
+
+
+async def test_textual_own_selectable_text_layer_is_off() -> None:
+    """One slab on screen: helm paints the selection, Textual does not."""
+    assert NoteApp.ALLOW_SELECT is False
+
+
 # ---------------------------------------------------------------------------
 # every mouse action has a keyboard twin
 # ---------------------------------------------------------------------------

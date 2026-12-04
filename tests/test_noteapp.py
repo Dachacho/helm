@@ -882,33 +882,44 @@ def long_note(tmp_path: Path, count: int = 60) -> Path:
     return today_note(tmp_path, *(f"- [ ] line {index:02d}" for index in range(count)))
 
 
-async def test_typing_keeps_the_caret_three_rows_above_the_edge_at_80(
+async def test_the_shell_hands_the_margin_to_the_frame(
     tmp_path: Path,
 ) -> None:
+    """Drive the caret down with real keys; the shell must scroll, not the test.
+
+    ``_paint_now`` passes ``_scroll_margin()`` into ``render_frame``; forcing
+    that handoff to zero leaves the caret on the bottom edge and fails here.
+    """
     path = long_note(tmp_path)
     app = NoteApp(path)
-    async with app.run_test(size=(80, 24)) as pilot:
+    async with app.run_test(size=(60, 18)) as pilot:
         await pilot.pause()
-        body_rows = app._viewport_rows()
-        assert body_rows == 15
-        assert app._scroll_margin() == 3
+        for width, height, margin in ((60, 18, 2), (80, 24, 3), (120, 40, 3)):
+            await pilot.resize_terminal(width, height)
+            await pilot.pause()
+            body_rows = app._viewport_rows()
+            assert app._scroll_margin() == margin
+            top = app.frame.rows[0].screen_row
 
-        app.buffer.goto(Pos(30, 0))
-        app.scroll = 30 - body_rows + 1 + 3
-        app._paint()
-        await pilot.pause()
-        top = app.frame.rows[0].screen_row
-        assert app.frame.caret is not None
-        assert app.frame.caret[0] == top + body_rows - 1 - 3
-        assert app.frame.scroll > 0
+            await pilot.press("ctrl+home")
+            await pilot.pause()
+            assert app.frame.scroll == 0
 
-        # Typing there does not push the caret onto the edge either.
-        await pilot.press("x")
-        await pilot.pause()
-        assert app.buffer.lines[30].startswith("x- [ ] line 28")
-        assert app.frame.caret is not None
-        assert app.frame.caret[0] == top + body_rows - 1 - 3
-        assert_exact(app, 80, 24)
+            # Enough real down presses to leave the top and reach the band.
+            await pilot.press(*["down"] * (body_rows + 10))
+            await pilot.pause()
+            assert app.frame.scroll > 0, (width, height)
+            assert app.frame.caret is not None
+            assert app.frame.caret[0] == top + body_rows - 1 - margin, (width, height)
+            assert app.frame.caret[0] < top + body_rows - 1
+
+            # Typing in that band keeps the same margin: the frame, not the
+            # test, decided where the caret sits.
+            await pilot.press("x")
+            await pilot.pause()
+            assert app.frame.caret is not None
+            assert app.frame.caret[0] == top + body_rows - 1 - margin, (width, height)
+            assert_exact(app, width, height)
 
 
 async def test_the_first_and_last_line_still_sit_on_the_edge(tmp_path: Path) -> None:
@@ -930,25 +941,6 @@ async def test_the_first_and_last_line_still_sit_on_the_edge(tmp_path: Path) -> 
         assert app.frame.caret[0] == top + body_rows - 1
         assert app.frame.scroll == len(app.buffer.lines) - body_rows
         assert_exact(app, 80, 24)
-
-
-async def test_the_margin_is_tighter_on_the_ten_row_body(tmp_path: Path) -> None:
-    path = long_note(tmp_path)
-    app = NoteApp(path)
-    async with app.run_test(size=(60, 18)) as pilot:
-        await pilot.pause()
-        body_rows = app._viewport_rows()
-        assert body_rows == 10
-        assert app._scroll_margin() == 2
-
-        app.buffer.goto(Pos(30, 0))
-        app.scroll = 30 - body_rows + 1 + 2
-        app._paint()
-        await pilot.pause()
-        top = app.frame.rows[0].screen_row
-        assert app.frame.caret is not None
-        assert app.frame.caret[0] == top + body_rows - 1 - 2
-        assert_exact(app, 60, 18)
 
 
 async def test_a_read_only_note_and_the_card_have_no_margin(tmp_path: Path) -> None:

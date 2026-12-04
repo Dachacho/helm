@@ -329,6 +329,24 @@ async def test_text_over_the_cap_skips_the_terminal(tmp_path: Path) -> None:
         assert app.clipboard == "\n".join(app.buffer.lines)
 
 
+async def test_the_cap_counts_utf8_bytes_not_characters(tmp_path: Path) -> None:
+    # Each CJK character is three UTF-8 bytes: under the char count, over the cap.
+    text = "日" * (CLIPBOARD_MAX // 3 + 1)
+    assert len(text) < CLIPBOARD_MAX
+    assert len(text.encode("utf-8")) > CLIPBOARD_MAX
+    app = NoteApp(tmp_path / "helm.md")
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        put(app, [today_marker(datetime.now()), "", text], Pos(2, 0))
+        writes = record(app)
+        await pilot.press("ctrl+c")
+        await pilot.pause()
+
+        assert CLIPBOARD_SKIPPED in app.painted()
+        assert osc_payloads(writes) == []
+        assert app.clipboard == text
+
+
 async def test_the_osc52_payload_round_trips_cjk_and_emoji(tmp_path: Path) -> None:
     text = "日本語のテキスト 👨‍👩‍👧‍👦 café"
     app = NoteApp(tmp_path / "helm.md")
