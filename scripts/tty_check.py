@@ -12,10 +12,6 @@ and checks the raw stream restored the terminal: alt-screen off, cursor shown,
 no traceback. The first frame is checked against the v0.4.1 copy: the ghost is
 ``type here``, the chrome date is unpadded, the footer names the six
 keys, and no cut v0.3 surface appears. It exits 0 only when every size passes.
-
-The four boundary repros the reviews demanded (alt chords, SIGTERM mid-typing,
-control bytes and a chmod-000 note) live in ``scripts/repro_v041.py``; this
-script stays the everyday story.
 """
 
 from __future__ import annotations
