@@ -630,12 +630,12 @@ def _row_in_line(text: str, width: int, col: int) -> tuple[int, int]:
 
 
 def _cursor_visual(lines: Sequence[str], width: int, cursor: Pos) -> tuple[int, int]:
-    """Absolute visual row of the caret and its display column (lazy scan)."""
+    """Absolute visual row of the caret, and its row inside its own line."""
     row = 0
     for index in range(min(cursor.line, len(lines))):
         row += _rows_of(lines[index], width)
-    in_line, column = _row_in_line(lines[cursor.line], width, cursor.col)
-    return row + in_line, column
+    in_line, _ = _row_in_line(lines[cursor.line], width, cursor.col)
+    return row + in_line, in_line
 
 
 def _anchor(lines: Sequence[str], width: int, scroll: int) -> tuple[int, int]:
@@ -651,13 +651,29 @@ def _anchor(lines: Sequence[str], width: int, scroll: int) -> tuple[int, int]:
     return max(0, len(lines) - 1), 0
 
 
-def _document_rows(lines: Sequence[str], width: int) -> int:
-    """Every visual row of the note, at the renderer's own wrap widths.
+def _rows_after(
+    lines: Sequence[str],
+    width: int,
+    cursor_line: int,
+    in_line: int,
+    limit: int,
+) -> int:
+    """Visual rows below the caret's row, capped at ``limit``.
 
-    Only the uncached path pays for this scan; a cached frame reads the last
-    entry of ``rows_before`` in O(1).
+    This is all the scroll clamp needs to know: when ``limit`` rows remain the
+    margin fits and the clamp cannot bite; when fewer remain, the document's
+    last row is the one that has to sit on the bottom row. Only the rest of the
+    caret's own line and at most ``limit`` following lines are wrapped, so an
+    uncached frame never scans the document to find its end.
     """
-    return sum(_rows_of(text, width) for text in lines)
+    if limit <= 0 or cursor_line < 0 or cursor_line >= len(lines):
+        return 0
+    rows = _rows_of(lines[cursor_line], width) - (in_line + 1)
+    index = cursor_line + 1
+    while rows < limit and index < len(lines):
+        rows += _rows_of(lines[index], width)
+        index += 1
+    return min(rows, limit)
 
 
 def _anchor_from_rows(rows_before: Sequence[int], scroll: int) -> tuple[int, int]:
@@ -1451,18 +1467,20 @@ def render_frame(
             in_line, _ = _row_in_line(body_lines[caret_pos.line], text_width, caret_pos.col)
             cursor_row = cache.rows_before[caret_pos.line] + in_line
         else:
-            cursor_row, _ = _cursor_visual(body_lines, text_width, caret_pos)
+            cursor_row, in_line = _cursor_visual(body_lines, text_width, caret_pos)
         new_scroll = scroll_for(cursor_row, scroll, body_height, margin)
         # The margin collapses at the end of the note rather than scrolling
-        # past the paper: no window starts after the last full one. The caret's
-        # own row bounds the total from below, so this scan only runs when the
-        # window could actually reach past the end -- a margin=0 frame with a
-        # caret on the edge never pays for it.
-        if new_scroll > 0 and new_scroll + body_height > cursor_row + 1:
-            total_rows = (
-                cache.rows_before[-1] if cached else _document_rows(body_lines, text_width)
-            )
-            new_scroll = min(new_scroll, max(0, total_rows - body_height))
+        # past the paper: the clamp only needs the rows below the caret's own
+        # row, so it is O(visible) and never a second pass over the document.
+        # The cap is the body height, not the margin: with margin=0 a caret
+        # that jumped up the note can legitimately sit on the top edge (the
+        # scroll is at most the caret's row), and clamping that to "one row
+        # below the caret" would jump the viewport. Counting up to a body's
+        # worth of rows is exact for every margin: when the rows below the
+        # caret fill the body the clamp cannot bite, and when they do not, the
+        # last row of the note sits on the bottom row.
+        after = _rows_after(body_lines, text_width, caret_pos.line, in_line, body_height - 1)
+        new_scroll = min(new_scroll, max(0, cursor_row + 1 + after - body_height))
         if cached:
             anchor_line, anchor_offset = _anchor_from_rows(cache.rows_before, new_scroll)
         else:

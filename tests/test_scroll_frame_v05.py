@@ -14,8 +14,8 @@ from datetime import datetime
 
 from rich.cells import cell_len
 
-from helm.notebuf import Pos
-from helm.noterail import build_rail
+from helm.notebuf import Pos, pos_to_visual, scroll_for
+from helm.noterail import Rail, build_rail
 from helm.noteui import PAD, RenderCache, render_frame
 
 NOW = datetime(2026, 12, 3, 9, 41)
@@ -184,3 +184,145 @@ def test_the_margin_is_off_the_50k_compose_path():
         p95 = samples[int(len(samples) * 0.95) - 1]
         assert p95 < 0.003, f"margin {margin}: p95 {p95 * 1e3:.2f} ms"
         assert result.scroll > 0
+
+
+# ---------------------------------------------------------------------------
+# the clamp is bounded: no second pass over the document
+# ---------------------------------------------------------------------------
+
+
+def test_the_margin_clamp_adds_at_most_a_body_of_rows(monkeypatch):
+    """A margin frame wraps what a margin=0 frame wraps, plus O(body).
+
+    The uncached frame already scans to the caret's row (that is the 50k open
+    cost the budget allows); what the clamp must not do is scan to the end of
+    the document as well. Counting every wrap shows the clamp's own work is
+    bounded by the viewport, whatever the caret's position.
+    """
+    from helm import noteui
+
+    lines = ["## thu 03 dec", ""] + [
+        f"line {index} of the note" for index in range(50_000)
+    ]
+    calls = {"n": 0}
+    real_count = noteui.row_count
+    real_wrap = noteui.wrap_line
+
+    def counted_count(text: str, width: int) -> int:
+        calls["n"] += 1
+        return real_count(text, width)
+
+    def counted_wrap(text: str, width: int) -> list[tuple[int, int]]:
+        calls["n"] += 1
+        return real_wrap(text, width)
+
+    monkeypatch.setattr(noteui, "row_count", counted_count)
+    monkeypatch.setattr(noteui, "wrap_line", counted_wrap)
+
+    def wraps(cursor: Pos, margin: int) -> int:
+        calls["n"] = 0
+        render_frame(
+            lines,
+            cursor,
+            None,
+            Rail(()),
+            NOW,
+            60,
+            18,
+            show_caret=True,
+            margin=margin,
+        )
+        return calls["n"]
+
+    for cursor in (Pos(len(lines) - 1, 0), Pos(25_000, 0), Pos(1, 0)):
+        baseline = wraps(cursor, 0)
+        assert baseline > 10  # the frame really did some work
+        for margin in (2, 3):
+            added = wraps(cursor, margin) - baseline
+            assert 0 <= added < 100, (cursor, margin, added)
+
+
+def test_rows_after_stops_at_the_limit(monkeypatch):
+    """The helper counts the rest of the line plus at most ``limit`` lines."""
+    from helm import noteui
+
+    lines = [f"line {index}" for index in range(50_000)]
+    calls = {"n": 0}
+    real_count = noteui.row_count
+
+    def counted_count(text: str, width: int) -> int:
+        calls["n"] += 1
+        return real_count(text, width)
+
+    monkeypatch.setattr(noteui, "row_count", counted_count)
+
+    assert noteui._rows_after(lines, 54, 0, 0, 2) == 2
+    assert calls["n"] <= 3, calls["n"]  # the caret's line and at most two more
+
+    calls["n"] = 0
+    assert noteui._rows_after(lines, 54, 0, 0, 0) == 0
+    assert calls["n"] == 0, "a margin of zero must not scan at all"
+
+    # Fewer rows remain than the margin asks for: the end of the note.
+    calls["n"] = 0
+    assert noteui._rows_after(lines, 54, len(lines) - 1, 0, 3) == 0
+    assert calls["n"] == 1
+
+    # A caret in the middle of a wrapped line counts the rest of that line.
+    wrapped = ["word " * 40] + [f"line {index}" for index in range(10)]
+    rows = noteui._rows_of(wrapped[0], 54)
+    assert noteui._rows_after(wrapped, 54, 0, 0, rows - 1) == rows - 1
+    # On the line's last row, the following lines are counted, capped by limit.
+    assert noteui._rows_after(wrapped, 54, 0, rows - 1, 1) == 1
+    assert noteui._rows_after(wrapped, 54, 0, rows - 1, 3) == 3
+
+
+def test_the_bounded_clamp_equals_the_total_rows_clamp():
+    """The new formula is the old ``min(scroll_for, total - body)``, exactly."""
+    from helm.noteui import _rows_of
+
+    cases = []
+    plain = ["## thu 03 dec"] + [f"line {index}" for index in range(60)]
+    cases.append((plain, Pos(0, 0)))
+    cases.append((plain, Pos(1, 0)))
+    cases.append((plain, Pos(len(plain) // 2, 0)))
+    cases.append((plain, Pos(len(plain) - 2, 0)))
+    cases.append((plain, Pos(len(plain) - 1, 0)))
+    wrapped = ["## thu 03 dec"] + [f"line {index}" for index in range(20)]
+    wrapped[20] = "word " * 40  # a caret line that wraps at every size
+    cases.append((wrapped, Pos(20, 60)))
+    cases.append((wrapped, Pos(20, len(wrapped[20]))))
+    short = ["## thu 03 dec", "", "one", ""]
+    cases.append((short, Pos(3, 0)))
+
+    for lines, cursor in cases:
+        for width, height in SIZES:
+            tw = text_width(width)
+            body = BODY_ROWS[width]
+            row, _ = pos_to_visual(lines, tw, cursor)
+            total = sum(_rows_of(text, tw) for text in lines)
+            for margin in (0, 2, 3):
+                for incoming in (0, 5, total + 50):
+                    expected = min(
+                        scroll_for(row, incoming, body, margin),
+                        max(0, total - body),
+                    )
+                    result = render_frame(
+                        lines,
+                        cursor,
+                        None,
+                        build_rail(lines, NOW),
+                        NOW,
+                        width,
+                        height,
+                        margin=margin,
+                        scroll=incoming,
+                    )
+                    assert result.scroll == expected, (
+                        width,
+                        cursor,
+                        margin,
+                        incoming,
+                        result.scroll,
+                        expected,
+                    )
