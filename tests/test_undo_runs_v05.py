@@ -483,3 +483,67 @@ def test_the_fuzzer_repro_keeps_two_steps() -> None:
     assert buffer.lines == ["ab"]
     buffer.undo()
     assert buffer.lines == [""]
+
+
+# ---------------------------------------------------------------------------
+# the undo stack is bounded by memory, not by a count
+#
+# SPEC, "Undo by typed run": at most 1000 snapshots, at least 20, and
+# 2,000,000 / lines in between — so a short note keeps a long history and a
+# 50k-line note keeps a short one. These pin all three edges, counting
+# snapshots instead of walking a 50k stack, so they stay fast.
+# ---------------------------------------------------------------------------
+
+
+def test_a_short_note_keeps_the_newest_thousand_snapshots() -> None:
+    buf = Buffer.from_lines(["", ""], Pos(0, 0))
+    assert buf._undo_limit() == 1000  # min(1000, 2_000_000 // 2)
+
+    for index in range(1500):
+        buf.replace_line(0, f"line {index}")
+    assert snapshots(buf) == 1000
+
+    # The 500 oldest steps are gone, not merely hidden: undoing every kept step
+    # stops on the state before edit 500, and one more undo does nothing.
+    for _ in range(1000):
+        buf.undo()
+    assert buf.lines[0] == "line 499"
+    buf.undo()
+    assert buf.lines[0] == "line 499"
+
+    # Redo walks the same 1000 steps back to the newest state.
+    for _ in range(1000):
+        buf.redo()
+    assert buf.lines[0] == "line 1499"
+    buf.redo()
+    assert buf.lines[0] == "line 1499"
+
+
+def test_a_50000_line_note_keeps_forty_snapshots() -> None:
+    lines = [f"line {index}" for index in range(50_000)]
+    buf = Buffer.from_lines(lines, Pos(0, 0))
+    assert buf._undo_limit() == 40  # 2_000_000 // 50_000
+
+    for index in range(200):
+        buf.replace_line(0, f"edit {index}")
+    assert snapshots(buf) == 40
+
+    # The newest snapshot is the real one: a single undo is all this test walks.
+    buf.undo()
+    assert buf.lines[0] == "edit 198"
+
+
+def test_a_note_too_large_for_the_budget_keeps_the_minimum_twenty() -> None:
+    # 2_000_000 / 100_001 is 19, so the floor of 20 holds.
+    buf = Buffer.from_lines([""] * 100_001, Pos(0, 0))
+    assert buf._undo_limit() == 20
+
+    for index in range(25):
+        buf.replace_line(0, f"line {index}")
+    assert snapshots(buf) == 20
+
+    for _ in range(20):
+        buf.undo()
+    assert buf.lines[0] == "line 4"
+    buf.undo()  # the oldest five steps were trimmed
+    assert buf.lines[0] == "line 4"
