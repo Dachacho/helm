@@ -325,11 +325,9 @@ def test_the_search_band_owns_the_keyboard_so_no_slab_is_painted():
 def test_the_slab_is_a_gray_and_the_accent_is_not_in_it():
     assert DARK.select == "#2E323A"
     assert DARK.selection == f"on {DARK.select}"
-    assert DARK.selected == f"{DARK.text} on {DARK.select}"
     assert DARK.accent not in DARK.selection
 
 
 def test_mono_has_no_slab():
     mono = Palette(mono=True)
     assert mono.selection == ""
-    assert mono.selected == ""

@@ -1413,7 +1413,6 @@ def render_frame(
     hit_index: int = -1,
     card: bool = False,
     error: str | None = None,
-    demo: bool = False,
     search_open: bool = False,
     cache: RenderCache | None = None,
     read_only: bool = False,
@@ -1430,10 +1429,8 @@ def render_frame(
     caret and the window edge while there is paper beyond it (default 0, the
     v0.4 edge rule); the scroll is clamped to the last full window, so the
     margin collapses at the first and last line instead of showing blank paper.
-    ``demo`` still changes nothing: sample data is the CLI's job, and the
-    parameter stays because the contract freezes it. ``rail_ready=False`` leaves
-    the rail blank: the first frame must not claim "no dates yet" about a note
-    whose projection has not been read.
+    ``rail_ready=False`` leaves the rail blank: the first frame must not claim
+    "no dates yet" about a note whose projection has not been read.
     """
     if width < MIN_WIDTH or height < MIN_HEIGHT:
         return _resize_notice(width, height)

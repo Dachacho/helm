@@ -45,3 +45,12 @@ def note_path(path: Path | None = None) -> Path:
     if configured:
         return Path(configured).expanduser()
     return Path.home() / "helm.md"
+
+
+def tilde_path(path: Path) -> str:
+    """``/Users/me/helm.md`` -> ``~/helm.md``; anything else stays absolute."""
+    try:
+        relative = Path(path).expanduser().relative_to(Path.home())
+    except (ValueError, RuntimeError, OSError):
+        return str(path)
+    return f"~/{relative.as_posix()}" if relative.parts else "~"

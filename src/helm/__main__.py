@@ -25,7 +25,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import NoReturn
 
-from .config import note_path
+from .config import note_path, tilde_path
 from .editor.parse import WEEKDAYS
 from .note import (
     ARCHIVE_MARKER,
@@ -149,15 +149,6 @@ def demo_note(now: datetime) -> tuple[list[str], int]:
 # ---------------------------------------------------------------------------
 
 
-def _tilde(path: Path) -> str:
-    """``/Users/me/helm.md`` -> ``~/helm.md``; anything else stays absolute."""
-    try:
-        relative = Path(path).expanduser().relative_to(Path.home())
-    except (ValueError, RuntimeError, OSError):
-        return str(path)
-    return f"~/{relative.as_posix()}" if relative.parts else "~"
-
-
 def render_text(
     lines: list[str],
     capture: int,
@@ -165,7 +156,6 @@ def render_text(
     width: int,
     height: int,
     *,
-    demo: bool = False,
     error: str | None = None,
     read_only: bool = False,
 ) -> str:
@@ -185,7 +175,6 @@ def render_text(
         width,
         height,
         show_caret=False,
-        demo=demo,
         error=error,
         read_only=read_only,
     )
@@ -197,13 +186,13 @@ def preview(path: Path, args: argparse.Namespace) -> None:
     now = datetime.now()
     if args.demo:
         lines, capture = demo_note(now)
-        text = render_text(lines, capture, now, width, height, demo=True)
+        text = render_text(lines, capture, now, width, height)
     else:
         note = Note.load(path)
         if note.load_error is not None:
             # The preview is a real frame: an unreadable note shows the same
             # body the app shows, never a clean new note that hides the error.
-            message = f"note unavailable · ctrl-l retry\n{_tilde(path)}"
+            message = f"note unavailable · ctrl-l retry\n{tilde_path(path)}"
             text = render_text(
                 [""],
                 0,
@@ -265,7 +254,7 @@ def add_line(path: Path, text: str, now: datetime) -> None:
     and exit 2. No traceback, no stdout, no half-written file.
     """
     note = Note.load(path)
-    error = _load_error(note)
+    error = str(note.load_error or "").strip()
     if error:
         _fail(f"cannot write {path} · {error}")
     try:
@@ -275,15 +264,6 @@ def add_line(path: Path, text: str, now: datetime) -> None:
     except OSError as exc:
         _fail(f"cannot write {path} · {_reason(exc)}")
     print(f"added · {path}")
-
-
-def _load_error(note: Note) -> str:
-    """The reason ``Note.load`` recorded for a note it could not read.
-
-    ``Note`` records ``load_error`` since v0.4.1; the attribute read keeps the
-    CLI from asserting on a model that predates it, and never invents content.
-    """
-    return str(getattr(note, "load_error", "") or "").strip()
 
 
 def _reason(exc: OSError) -> str:

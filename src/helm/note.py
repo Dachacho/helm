@@ -594,7 +594,7 @@ def _date_span(text: str) -> tuple[int, int] | None:
     return None
 
 
-def rescue_text(text: str, now: datetime) -> str:
+def rescue_text(text: str) -> str:
     """Re-date a line to today, keeping its clock time and everything else.
 
     An existing date expression is replaced; an undated line gets `` today``

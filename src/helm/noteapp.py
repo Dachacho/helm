@@ -56,6 +56,7 @@ from textual.css.query import NoMatches
 from textual.geometry import Offset
 from textual.widgets import Static
 
+from .config import tilde_path
 from .note import (
     ARCHIVE_MARKER,
     SEARCH_MIN,
@@ -178,24 +179,6 @@ REDO_CHORDS = frozenset({"alt+z", "ctrl+shift+z", "ctrl+y"})
 READ_ONLY_MESSAGE = "note unavailable · ctrl-l retry"
 
 
-def _load_error(note: Note) -> str | None:
-    """Why ``note`` could not be read, or None when the load was honest.
-
-    ``Note.load_error`` is the one-line reason a load failed; None when the load
-    was honest. The note layer always records it, so there is no fallback guess.
-    """
-    return note.load_error
-
-
-def _tilde(path: Path) -> str:
-    """``/Users/me/helm.md`` -> ``~/helm.md``; anything else stays absolute."""
-    try:
-        relative = Path(path).expanduser().relative_to(Path.home())
-    except (ValueError, RuntimeError, OSError):
-        return str(path)
-    return f"~/{relative.as_posix()}" if relative.parts else "~"
-
-
 def _one_line(text: object) -> str:
     """One short human line: a save refusal never grows rows."""
     words = " ".join(str(text or "").split())
@@ -220,7 +203,7 @@ def _not_saved(reason: str) -> None:
 
 def _read_only_error(path: Path) -> str:
     """The two-row body of an unreadable note: what happened, then where."""
-    return f"{READ_ONLY_MESSAGE}\n{_tilde(path)}"
+    return f"{READ_ONLY_MESSAGE}\n{tilde_path(path)}"
 
 
 def _typeable(character: str | None) -> bool:
@@ -639,7 +622,7 @@ class NoteApp(App[None]):
             self.error = None
         else:
             self.note = Note.load(self.path)
-            if _load_error(self.note) is not None:
+            if self.note.load_error is not None:
                 self._enter_read_only()
                 return
             loaded = self.note.lines()
@@ -751,7 +734,6 @@ class NoteApp(App[None]):
             hit_index=self.hit_index if self.search_open else -1,
             card=self.card,
             error=self.error,
-            demo=self.demo,
             search_open=self.search_open,
             message=self.message,
             cache=self.render_cache,
@@ -1485,7 +1467,7 @@ class NoteApp(App[None]):
         info = parse_line(text, self.now)
         stale = stale_age(self.buffer.lines, index, self.now) is not None
         dated = info.due is not None or info.repeat is not None
-        new = rescue_text(text, self.now) if dated or stale else text
+        new = rescue_text(text) if dated or stale else text
         if new == text or info.repeat is not None:
             self._show_message("nothing to rescue", seconds=NOTICE_SECONDS)
             return
@@ -1843,7 +1825,7 @@ class NoteApp(App[None]):
     @work(exclusive=True, group="load")
     async def _reload_worker(self) -> None:
         note = await asyncio.to_thread(Note.load, self.path)
-        if _load_error(note) is not None:
+        if note.load_error is not None:
             # The reason it is read-only survives a failed retry.
             self.note = note
             self._enter_read_only()

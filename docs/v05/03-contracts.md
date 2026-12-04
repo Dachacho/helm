@@ -40,7 +40,6 @@ mouse map all call it; no second wrap may exist.
 
 ```python
 def insert(self, text: str, *, run: bool = False) -> None
-def insert_block(self, text: str) -> None      # keep; nothing calls it
 def backspace(self, *, run: bool = False) -> None
 def delete(self, *, run: bool = False) -> None
 ```
@@ -56,7 +55,7 @@ def delete(self, *, run: bool = False) -> None
 - Any movement method, `clear_selection`, `select_all`, `select_line`,
   `goto`, `replace_line`, `replace_all`, `newline`, `undo`, `redo` closes the
   run, so the next `run=True` call takes a fresh snapshot.
-- Everything else (`replace_line`, `replace_all`, `newline`, `insert_block`,
+- Everything else (`replace_line`, `replace_all`, `newline`,
   `delete_word_left/right`) stays exactly one step.
 
 ### Word and line primitives (P1.1, P1.4, P1.6)
@@ -144,7 +143,6 @@ that `FrameRow.x` is exactly the screen cell of `start`.
 ```python
 Palette.select: str = "#2E323A"
 Palette.selection: str        # "on #2E323A" (empty in mono)
-Palette.selected: str         # body on select
 ```
 
 New `render_frame` keyword-only parameters (all defaulted, so old callers and
@@ -251,7 +249,6 @@ A short delta between this frozen page and the code that shipped in v0.5.0.
   reported but not painted while the search band is open — the reading §2's
   "selection is not painted while the band owns the keyboard" implies.
 - **Paste is `Buffer.insert(text)`**: one snapshot, closes the run.
-  `insert_block` is kept and nothing calls it, per §1.
 
 ## 4. Ownership and test files
 

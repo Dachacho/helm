@@ -117,10 +117,5 @@ class Palette:
         """
         return self.style(bg=self.select)
 
-    @property
-    def selected(self) -> str:
-        """Body text on the selection slab: 10.39:1 at the shipped palette."""
-        return self.style(self.text, bg=self.select)
-
 
 DARK = Palette()

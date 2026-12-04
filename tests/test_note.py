@@ -313,27 +313,27 @@ def test_old_stamp_is_replaced_by_today() -> None:
     ],
 )
 def test_rescue_redates_to_today_and_keeps_the_clock(before: str, after: str) -> None:
-    assert rescue_text(before, NOW) == after
+    assert rescue_text(before) == after
 
 
 def test_rescued_line_parses_as_today() -> None:
     for before in ("renew passport 30 nov", "dentist tomorrow 14:00", "clean the desk"):
-        parsed = parse_quick_add(rescue_text(before, NOW), NOW)
+        parsed = parse_quick_add(rescue_text(before), NOW)
         assert parsed.due is not None
         assert parsed.due.date() == TODAY
-    assert parse_quick_add(rescue_text("dentist tomorrow 14:00", NOW), NOW).due == datetime(
+    assert parse_quick_add(rescue_text("dentist tomorrow 14:00"), NOW).due == datetime(
         2026, 12, 3, 14, 0
     )
 
 
 def test_rescue_does_not_rewrite_a_repeat_phrase() -> None:
     # `mon` and `wed` are part of the recurrence, not a date word to replace.
-    assert rescue_text("gym every mon,wed 18:00", NOW) == "gym every mon,wed 18:00 today"
+    assert rescue_text("gym every mon,wed 18:00") == "gym every mon,wed 18:00 today"
 
 
 def test_rescue_leaves_empty_lines_alone() -> None:
-    assert rescue_text("", NOW) == ""
-    assert rescue_text("   ", NOW) == "   "
+    assert rescue_text("") == ""
+    assert rescue_text("   ") == "   "
 
 
 # ---------------------------------------------------------------------------
@@ -607,7 +607,7 @@ def test_cjk_and_emoji_survive_the_parser_and_actions() -> None:
     assert info.title == "日本語のメモ 🧠"
     assert info.due == datetime(2026, 12, 4, 14, 0)
     assert complete_text("日本語のメモ 🧠", NOW) == "- [ ] 日本語のメモ 🧠"
-    assert rescue_text("日本語 12 dec", NOW) == "日本語 today"
+    assert rescue_text("日本語 12 dec") == "日本語 today"
 
 
 # ---------------------------------------------------------------------------
