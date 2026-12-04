@@ -305,11 +305,32 @@ def wrap_line(text: str, width: int) -> list[tuple[int, int]]:
 def row_count(text: str, width: int) -> int:
     """How many visual rows ``text`` occupies at ``width`` cells.
 
-    Exactly ``len(wrap_line(text, width))`` — one wrap rule, so the renderer's
-    row arithmetic and the caret's row can never disagree. An empty line is one
-    row.
+    Exactly ``len(wrap_line(text, width))`` — the same break rule, walked once
+    with no span list and no tuple per row. The ASCII loop below is
+    ``_wrap_ascii`` with the ``spans.append(...)`` replaced by a counter, and
+    ``_count_clusters`` is ``_wrap_clusters`` the same way; the equality is
+    asserted over the whole boundary table, a width sweep and a random sweep in
+    ``tests/test_wrap_v05.py``. The renderer asks this for every line before the
+    caret, so a 50,000-line frame must not build 50,000 span lists to throw them
+    away. An empty line is one row.
     """
-    return len(wrap_line(text, width))
+    length = len(text)
+    if not length:
+        return 1
+    width = max(width, 1)
+    if text.isascii():
+        # The common case, inline: one bounded search per row, `rows` counting
+        # the first row up front, so a line that fits never enters the loop.
+        rows = 1
+        start = 0
+        while True:
+            limit = start + width
+            if limit >= length:
+                return rows
+            space = text.rfind(" ", start, limit)
+            start = space + 1 if space >= start else limit
+            rows += 1
+    return _count_clusters(text, width)
 
 
 def _wrap_ascii(text: str, width: int) -> list[tuple[int, int]]:
@@ -376,6 +397,44 @@ def _wrap_clusters(text: str, width: int) -> list[tuple[int, int]]:
             spans.append((start, end))
             start = end
     return spans
+
+
+def _count_clusters(text: str, width: int) -> int:
+    """The row count of ``_wrap_clusters``, with no span list and no tuples.
+
+    The same walk — every cluster measured once, the last space remembered —
+    with the three break cases returning a new ``start`` instead of appending a
+    span. The equality with ``wrap_line`` is asserted in
+    ``tests/test_wrap_v05.py`` over the boundary table, a width sweep and a
+    random sweep.
+    """
+    rows = 0
+    length = len(text)
+    start = 0
+    while start < length:
+        index = start
+        cells = 0
+        last_space = -1
+        while index < length:
+            end = _cluster_end(text, index)
+            size = cell_len(text[index:end])
+            if cells + size > width and index > start:
+                break
+            cells += size
+            if text[index] == " ":
+                last_space = end
+            index = end
+        if index >= length:
+            return rows + 1
+        if last_space > start:
+            start = last_space
+        elif index > start:
+            start = index
+        else:
+            # One cluster wider than the whole column: its own row.
+            start = _cluster_end(text, start)
+        rows += 1
+    return rows
 
 
 def visual_rows(lines: Sequence[str], width: int) -> list[tuple[int, int, int]]:

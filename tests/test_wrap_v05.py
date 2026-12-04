@@ -483,3 +483,84 @@ def test_page_onto_a_wide_cluster_never_splits_it() -> None:
     assert buf.cursor == Pos(0, 4)
     buf.insert("x")
     assert buf.lines == [FLAG + FLAG + "x" + FLAG]
+
+
+# ---------------------------------------------------------------------------
+# row_count is wrap_line, counted: one rule, and no span list
+# ---------------------------------------------------------------------------
+
+
+def test_row_count_equals_wrap_line_for_the_boundary_table() -> None:
+    for text, width, _expected in BOUNDARIES:
+        assert row_count(text, width) == len(wrap_line(text, width)), (text, width)
+
+
+def test_row_count_equals_wrap_line_over_a_width_sweep() -> None:
+    corpus = (
+        "",
+        " ",
+        "   ",
+        " " * 50,
+        PROSE,
+        "word " * 30,
+        "x" * 70,
+        "y" * 61 + " tail",
+        "a" + " " * 30 + "b",
+        "你好世界",
+        "你好" * 20,
+        FAMILY,
+        FAMILY * 3,
+        FLAG,
+        FLAG * 3,
+        WAVE_TONE * 3,
+        "e\u0301" * 9,
+        RAINBOW,
+        "a" + FLAG + "b" + FAMILY + "你" + WAVE_TONE,
+        "- [ ] a task that wraps somewhere past the column",
+        "2026-12-05 #tag 45m",
+    )
+    for text in corpus:
+        for width in range(-2, 81):
+            assert row_count(text, width) == len(wrap_line(text, width)), (text, width)
+
+
+def test_row_count_equals_wrap_line_on_random_lines() -> None:
+    rng = random.Random(20261206)
+    alphabet = (
+        "a",
+        "b",
+        "Z",
+        "9",
+        "_",
+        " ",
+        "  ",
+        "-",
+        "#tag",
+        "2026-12-05",
+        "你",
+        "好",
+        "世界",
+        FAMILY,
+        FLAG,
+        WAVE_TONE,
+        RAINBOW,
+        "e\u0301",
+        "x" * 40,
+    )
+    for _ in range(600):
+        text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 12)))
+        width = rng.randint(-2, 40)
+        assert row_count(text, width) == len(wrap_line(text, width)), (text, width)
+
+
+def test_row_count_does_not_materialise_the_spans(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The renderer calls this for every line before the caret, so going through
+    # wrap_line would build a list and a tuple per line only to throw them away.
+    def fail(*_: object) -> list[tuple[int, int]]:
+        raise AssertionError("row_count must not build the span list")
+
+    monkeypatch.setattr(notebuf, "wrap_line", fail)
+    assert row_count("hello world", 5) == 3
+    assert row_count("你好世界", 4) == 2
+    assert row_count(FAMILY, 1) == 1
+    assert row_count("", 0) == 1
