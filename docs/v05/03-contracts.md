@@ -220,6 +220,32 @@ Write DECSCUSR `ESC[5 q` on mount and `ESC[0 q` on every exit path
 On open, a newest-first file is reordered in memory, written once in a worker,
 and the footer says `note reordered to read top-down`.
 
+## 3a. What actually shipped
+
+A short delta between this frozen page and the code that shipped in v0.5.0.
+§1–§4 above are the contract as frozen and are not rewritten here.
+
+- **Mouse (P2) did not ship.** `noteapp.py` has no mouse handlers: click, drag,
+  double-click, shift-click and the wheel do nothing beyond the terminal's own
+  selection, and there is no `tests/test_mouse_v05.py`. `Frame.rows` /
+  `FrameRow` did ship exactly as specified (`screen_row`, `line`, `start`, `end`,
+  `x`, `indent`) and are covered by `tests/test_frame_map_v05.py`, so the map a
+  handler needs exists; no handler uses it. Every key in §3's table shipped as
+  written, including `alt+backspace`.
+- **The scroll margin is implemented but not wired.** `scroll_for(...,
+  margin=)` and `render_frame(..., margin=)` ship, with the tested values of two
+  rows at 60×18 and three at 80×24/120×40 (`tests/test_scroll_v05.py`,
+  `tests/test_scroll_frame_v05.py`), and the `margin: int = 0` default is
+  unchanged. The shell passes no margin, so the running app scrolls at
+  `margin=0`, the v0.4 edge rule.
+- **The cut message is `cut · ctrl-z undoes`.** The "plus the paste hint if it
+  fits" was dropped; the paste hint stays on the copy message.
+- **`Frame.selection` is `None` for the keys card and a read-only note**, and is
+  reported but not painted while the search band is open — the reading §2's
+  "selection is not painted while the band owns the keyboard" implies.
+- **Paste is `Buffer.insert(text)`**: one snapshot, closes the run.
+  `insert_block` is kept and nothing calls it, per §1.
+
 ## 4. Ownership and test files
 
 | File | Owner | New tests |

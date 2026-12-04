@@ -2,12 +2,14 @@
 
 **Status:** v0.5.0. This document describes the behaviour that ships: one
 chronological note, written top-down, with today's block last and the capture
-line the last line of that block. The editor-feel items of v0.5 (word wrap,
-selection, undo runs, scroll margin, caret shape, word motion, clipboard,
-select all, paragraph movement, mouse, hanging indent) are in progress; they are
-named in Scope and specified only as they land. The v0.3 agenda, NOW hero, focus
-timer, receipt, weather and command palette are gone; anything in older commits
-that describes them is history, not behaviour.
+line the last line of that block — and a buffer that edits like a text editor.
+The editor-feel release ships word-aware soft wrap, a painted selection, undo by
+typed run, an editor caret, word and paragraph motion, logical Home/End, select
+all and select line, auto-indent on `enter`, copy/cut/paste with OSC 52, and a
+hanging indent for wrapped task rows. It does not ship mouse handlers, and the
+shell asks the frame for no scroll margin (both are named as limits in Scope).
+No v0.3 timer, receipt, weather or command palette is left; anything in older
+commits that describes one is history, not behaviour.
 
 helm is a terminal note that sorts itself. One plain-text file, `~/helm.md`, is
 the whole product. It reads top-down: oldest day first, today's block last, the
@@ -67,7 +69,10 @@ read the attention paper, take notes
   text you typed stays above the caret and the new blank line under it becomes
   the capture line, so the note is written downward. There is no commit step
   and nothing is reordered; `enter` in the middle of a day splits the line in
-  place. `ctrl-t` returns to today's capture line from anywhere.
+  place. An indented line continues its leading spaces (spaces only) on the new
+  line; a blank or unindented line copies nothing, so the capture line stays at
+  column 0. The split and the indent are one undo step. `ctrl-t` returns to
+  today's capture line from anywhere.
 - A multi-line **paste** inserts at the caret as typing does, keeping the
   block's shape; the caret ends after the pasted lines and `enter` adds the next
   line below them. One action, one undo step.
@@ -141,6 +146,164 @@ Order: **overdue** (oldest first) → **today** (timed before all-day) → **nex
 
 ---
 
+## The editor
+
+The note is an ordinary text buffer with one caret and one optional selection.
+There is no insert mode, no normal mode and no command mode: printable keys
+type, and every action is a `ctrl`/`alt` chord. The rules below are what the
+buffer, the renderer and the shell all obey.
+
+### Soft wrap, by word
+
+A line wraps at a space, never inside a word. A row fills greedily to the
+column, then ends at the last space in it: that space is the row's final
+character (one blank cell at the edge) and the next row starts on the next word.
+The only word ever split is one wider than the whole column, which is hard-split
+at the width. An empty line is one row.
+
+`wrap_line` is the one implementation: the buffer's caret row, the renderer's
+visible window, the `RenderCache` row counts and the frame's row map all call it,
+so the caret and the screen cannot disagree. Widths are terminal cells: a CJK
+character or an emoji is two, and a grapheme-ish cluster (a combining mark, a
+variation selector, a skin tone, a flag's letter pair, a ZWJ sequence) is never
+split — a cluster wider than the column gets a row of its own rather than an
+infinite loop. A caret that would land inside a cluster stops before it.
+
+A wrapped continuation row of a task or bullet hangs under the text: `- [ ] `,
+`- [x] ` and `- ` start the first row only, and continuation rows are padded by
+the marker's width in cells, clamped to half the text column. Prose, day
+markers and blank lines do not hang. The caret, the selection and the frame's
+row map all count the indent.
+
+### The selection
+
+Selection is buffer state, not a mode: the anchor is the other end and the caret
+stays the active one. `shift-arrow` extends by a character or a visual row,
+`shift-home`/`shift-end` extend to the line ends, `ctrl-shift-left/right` extend
+by a word, `ctrl-shift-up/down` by a paragraph, `ctrl-a` selects the note,
+`alt-a` selects the logical line, and `esc` clears it without touching the text.
+
+The painted slab is graphite `#2E323A` (`Palette.select`) as a background only:
+every token keeps its foreground, so a selected date stays muted and selected
+body text stays body. `faint` tokens (the checkbox brackets, tags and the
+`@done` stamp) are lifted to `muted` while selected, because faint on the slab
+is 1.88:1, under the 4.5:1 body-text floor. The two-cell gutter is never
+selected, and `▌` stays the only accent on the caret's row. In mono there is no
+slab and no lift beyond the styles that already exist.
+
+No selection means no slab: a frame with nothing selected is byte-identical to
+one composed before selection was painted. While the search band is open the
+slab is not painted (the band owns the keyboard) and the selection is still
+reported to the shell; `esc` ends the search by selecting the current hit, so
+what comes back is that line. A read-only note and the keys card publish no
+selection.
+
+### Undo by typed run
+
+Undo is by action, not by character, and the rule is the seam, not a clock.
+`insert`, `backspace` and `delete` take `run=True` for a typed key. A key joins
+the open run only when all of these hold:
+
+- the previous edit was the same kind (insert, backspace or delete);
+- the caret is exactly where that edit left it;
+- nothing is selected;
+- the character on the inside of the seam and the new character are both ASCII
+  word characters: `A-Z`, `a-z`, `0-9`, `_`.
+
+A combining mark, variation selector, skin tone or ZWJ joins whatever precedes
+it, and a ZWJ waiting for its base lets the base join too. Whitespace,
+punctuation, a newline, a CJK character, an accented letter and an emoji each
+start a new step. So `hello` is one step, `hello world` is three (the space is
+its own step), and a backspace run deletes a word at a time.
+
+Everything else is exactly one step: a paste, `tab`, `enter` (the split and the
+indent together), `ctrl-d`, `ctrl-r`, `ctrl-g`, a reload, a word delete, a line
+join. Any movement, any selection change, and undo or redo — even a no-op — close
+the run, so the next typed key starts its own step. There is no time grouping
+and no timer: the same keystrokes always produce the same steps.
+
+The stack is bounded by memory, not by a fixed count: at most 1000 snapshots,
+at least 20, and `2,000,000 / lines` in between, so a short note keeps a long
+history and a 50k-line note keeps a short one.
+
+### Scroll margin and the caret
+
+`notebuf.scroll_for(cursor_row, scroll, height, margin)` is the smallest change
+that keeps the caret visible with `margin` rows of context, and `render_frame`
+takes the same `margin` (default 0, the v0.4 edge rule). The tested margin is two
+rows at 60×18 and three at 80×24 and 120×40; it cannot exceed half the window and
+collapses at the first and last line instead of scrolling past the paper. That
+behaviour is implemented and pinned by `tests/test_scroll_v05.py` and
+`tests/test_scroll_frame_v05.py`.
+
+**Limit in this build:** the shell passes no margin to the frame, so the running
+app scrolls with `margin=0`, the v0.4 edge rule. The buffer, the frame and the
+tested values are in place; the shell wiring that would make the margin visible
+is not in 0.5.0, and this spec does not claim it.
+
+The caret is an editor bar, not a block: helm writes DECSCUSR `ESC[5 q` (steady
+bar) once on mount and `ESC[0 q` back on every exit path — quit, unmount,
+`SIGTERM`/`SIGHUP`/`SIGINT`. It is best effort: a terminal that ignores the
+sequence loses nothing, and the painted `▌` cell is still what shows the caret's
+position. There is no blink timer and no animation.
+
+### Motion and deletion
+
+- `← →` move one code point, across line ends; `↑ ↓` move one visual row and
+  keep the display column where the next row has one.
+- `ctrl-←` / `ctrl-→` move by word, across line ends. A word is a maximal run of
+  ASCII letters, digits and `_`; punctuation and whitespace separate words; each
+  CJK character and each accented letter is a word on its own. `- [ ] `, `#tag`
+  and `2026-12-05` break on their punctuation.
+- `ctrl-backspace` (and `alt-backspace`) delete back to the start of the previous
+  word; `ctrl-delete` deletes to the end of the next word. Each is one undo step
+  and joins lines when the word crosses a line end.
+- `ctrl-↑` / `ctrl-↓` move to the previous / next blank line or day marker and
+  land in column 0; with no boundary they go to the start or the end of the note.
+- `pgup` / `pgdn` move one viewport less a three-row overlap.
+- `home` goes to the first non-blank cell of the logical line; a second press
+  with the caret already there goes to column 0, and a third toggles back. On an
+  unindented line both are column 0. `end` goes to the logical line end, even
+  when the line wraps. `ctrl-home` / `ctrl-end` remain note start and end.
+  `shift` extends to any of them.
+
+### Clipboard
+
+One internal slot, the terminal, and a best-effort native fallback.
+
+- `ctrl-c` copies the selection, or the whole logical line without its newline
+  when nothing is selected. `ctrl-x` cuts the same range and empties the line in
+  one undo step; `ctrl-v` pastes the slot at the caret, replacing a selection, in
+  one undo step.
+- The text goes into the slot first, so `ctrl-v` works even when the terminal or
+  the OS has no clipboard. Then the terminal's clipboard: OSC 52
+  (`ESC]52;c;<base64>BEL`) through the driver. Then a native writer in a worker —
+  `pbcopy`, else `wl-copy`, else `xclip -selection clipboard`, two-second timeout
+  — which no frame ever awaits.
+- Text over 100 KB (UTF-8 bytes), a driver that refuses the write, or a failing
+  native writer each copy inside helm only, and the footer says exactly
+  `copied inside helm · terminal clipboard skipped`. A successful copy says
+  `copied · ctrl-v pastes`; a cut says `cut · ctrl-z undoes`; a paste that works
+  says nothing; an empty slot says `clipboard is empty`.
+- `ctrl-c` no longer quits. It is a priority binding, so the only place it still
+  exits is the `needs 60×18` resize notice.
+- The terminal's own bracketed paste still arrives as typing at the caret;
+  helm's `ctrl-v` is the internal slot, not the system clipboard.
+
+The keys card teaches `ctrl-a alt-a`, `ctrl-c ctrl-x`, `ctrl-v`, `ctrl-←/→`,
+`ctrl-backspace` and `ctrl-↑/↓`, so none of this needs the manual.
+
+### Mouse
+
+There are no mouse handlers in 0.5.0: click, drag, double-click, shift-click and
+the wheel do nothing beyond the terminal's own selection. The frame does publish
+the visible-row map (`Frame.rows`, one `FrameRow` per visible note row with the
+exact cell of its first code point and its hanging indent) so a later release can
+add the mouse without a second wrap; the map is covered by
+`tests/test_frame_map_v05.py`. No action is or may become mouse-only.
+
+---
+
 ## The screen
 
 Three sizes, one frame. The note owns the width; the rail is a right margin at
@@ -150,7 +313,7 @@ below is real output of `helm --demo --preview WxH` with the padding trimmed.
 ### 60×18
 
 ```text
-  helm                                   fri 4 dec · 03:06
+  helm                                   fri 4 dec · 13:14
   ────────────────────────────────────────────────────────
   fri 4 dec                                   ctrl-t today
     - [ ] apply to one job today
@@ -178,7 +341,7 @@ of the viewport; `ctrl-t today` sits beside it.
 ### 80×24
 
 ```text
-  helm                                                       fri 4 dec · 03:06
+  helm                                                       fri 4 dec · 13:14
   ────────────────────────────────────────────────────────────────────────────
   wed 25 nov                                                      ctrl-t today
     - [ ] read CSAPP ch 3 · 9d
@@ -212,7 +375,7 @@ the bottom.
 ### 120×40
 
 ```text
-  helm                                                                                               fri 4 dec · 03:06
+  helm                                                                                               fri 4 dec · 13:14
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
                                                                                                           ctrl-t today
     ## wed 25 nov                                                                │  OVERDUE
@@ -268,19 +431,26 @@ The capture line is the row directly above `## archive`.
   `ctrl-t today` on the right. It never scrolls.
 - **Note.** One column with a one-cell cursor gutter (`▌` accent on the current
   line). Checkbox brackets are faint, titles body, dates muted, tags faint, done
-  lines struck and muted. No line numbers, no fold markers. The note reads
+  lines struck and muted. A selection is a graphite slab behind the text, never
+  a hue, and the caret keeps the accent. A wrapped task row hangs under its text,
+  not under its dash. No line numbers, no fold markers. The note reads
   top-down; the viewport opens at its end, on today's capture line.
 - **Rail.** `OVERDUE` / `TODAY` / `NEXT` / `LATER` / `STALE` labels in uppercase
   muted; rows are `when  title` with the time in accent. Below 108 columns it is
   a `NEXT` strip instead of a panel.
 - **Footer.** Keys in bold body, labels muted: six keys at 60 and 80, eight at
   120 (`ctrl-g archive` replaces `ctrl-t today`, which the sticky marker keeps).
+  A footer answer to an action takes the keys' place for a moment and never
+  stacks.
 
 **v0.5.0.** The note reads top-down: oldest day first, today's block last, the
 capture line the last line of that block, `## archive` at the very bottom. The
 frames above are real output of this build, so they open at the end of the note
 and the sticky marker names the day at the top of the viewport; `ctrl-t` goes
-back to today's capture line.
+back to today's capture line. Prose wraps by word, a selection is painted, undo
+is by typed run, and copy/cut/paste reach the terminal's clipboard; the frames
+above are unchanged by all of it, because a frame with no selection is
+byte-identical to the one before the slab existed.
 
 **v0.4.1.** Rows are dim metadata, titles muted; the accent appears only on the
 cursor bar and today's timed rail row. Footer keys are bold body weight, labels
@@ -303,6 +473,7 @@ Every empty state is written:
 | prose only | rail `no dates — ctrl-d makes a task` |
 | nothing left today (everything open is done) | rail `nothing due today` |
 | no search hits | `no match · esc`; under three characters, no message |
+| paste with nothing copied | footer `clipboard is empty`; the note is unchanged |
 | file unreadable | body is `note unavailable · ctrl-l retry` and the `~`-shortened path; no ghost, no caret, no rail |
 | below 60×18 | the resize notice, padded to the real size |
 
@@ -316,13 +487,19 @@ normal, or command mode, and no `:` prompt.
 | Key | Action |
 |---|---|
 | printable | insert at the caret; replaces the selection |
-| `enter` | newline below the caret, everywhere; on the capture line the text stays above and the new blank line becomes the capture line |
+| `enter` | newline below the caret, everywhere, continuing an indent as spaces; on the capture line the text stays above and the new blank line becomes the capture line |
 | `backspace` `delete` | delete before / after the caret, or the selection |
 | `tab` | two spaces (never moves focus) |
-| `↑ ↓ ← →` / `alt-↑ ↓` | one line / six lines |
-| `pgup` `pgdn` | one viewport |
-| `home` `end` / `ctrl-home` `ctrl-end` | line / note start and end |
-| `shift-arrow` / `ctrl-a` | extend selection / select the line |
+| `↑ ↓ ← →` / `alt-↑ ↓` | one visual row or code point / six rows |
+| `pgup` `pgdn` | one viewport, less a three-row overlap |
+| `home` `end` / `ctrl-home` `ctrl-end` | first non-blank then column 0 / logical line end; `ctrl-` note start and end |
+| `shift-arrow` `shift-home` `shift-end` | extend the selection by a character or to the line ends |
+| `ctrl-← →` / `ctrl-shift-← →` | word left/right / extend by a word |
+| `ctrl-↑ ↓` / `ctrl-shift-↑ ↓` | paragraph up/down / extend by a paragraph |
+| `ctrl-backspace` / `alt-backspace` | delete the word before the caret, one step |
+| `ctrl-delete` | delete the word after the caret, one step |
+| `ctrl-a` / `alt-a` | select the whole note / select the logical line |
+| `ctrl-c` `ctrl-x` `ctrl-v` | copy / cut / paste; the slot when nothing is selected |
 | `ctrl-d` | complete / uncomplete; on a plain line, promote to `- [ ]` first and say `promoted · ctrl-d completes` |
 | `ctrl-r` | rescue: move a stale line to today and add `today`; re-date a future line to today; on a plain line say `nothing to rescue` |
 | `ctrl-shift-r` / `alt-r` / `ctrl-g` | archive / unarchive under `## archive` |
@@ -335,20 +512,23 @@ normal, or command mode, and no `:` prompt.
 | `ctrl-/` / `F1` | one static keys card; any key closes it |
 | `esc` | close the transient, clear the selection |
 
-`ctrl-d` is the only overloaded key, and the footer calls it `done`. Shifted
-`ctrl` chords are only encoded by Kitty/Ghostty/WezTerm-class terminals;
-`alt-r`, `alt-z` and `F1` are the fallbacks. Nothing in the core loop depends on
-a shifted chord. The keys card shows every key at every size: at 60 it is two
-columns with a 13-cell key column and short labels, and `any key closes` shares
-the title row, because dropping seven keys silently is worse than a shorter
-label.
+`ctrl-d` is the only key that does two different things to a line, and the
+footer calls it `done`. Shifted `ctrl` chords are only encoded by
+Kitty/Ghostty/WezTerm-class terminals. Where a chord has a fallback it is an
+`alt` spelling (`alt-r`, `alt-z`, `alt-a`, `alt-backspace`) or `F1` for the
+card; the shifted motions (`ctrl-shift-arrow`, `ctrl-shift-↑/↓`) have none, and
+nothing in the core loop depends on them. The keys card shows every key at every
+size: 24 rows of `key · label`, two columns with a 15-cell key column at 60, 80
+and 120, and `any key closes` shares the title row at 60, because dropping keys
+silently is worse than a shorter label.
 
 `ctrl-g` archives/unarchives and `ctrl-y` redoes: one chord each that every
 terminal encodes. `alt` chords are dispatched before the printable branch, and
-an unhandled `alt+letter` is swallowed rather than typed. Autosave is the 400 ms
-debounce plus a maximum interval: a dirty note is flushed at least once a second
-even while typing continues, and `SIGTERM`/`SIGHUP`/`SIGINT` save synchronously
-and restore the terminal before exit.
+an unhandled `alt+letter` is swallowed rather than typed. `ctrl-c` copies; it no
+longer quits anywhere outside the resize notice. Autosave is the 400 ms debounce
+plus a maximum interval: a dirty note is flushed at least once a second even
+while typing continues, and `SIGTERM`/`SIGHUP`/`SIGINT` save synchronously and
+restore the terminal and the caret shape before exit.
 
 ### Search
 
@@ -360,13 +540,15 @@ without the keys card. Non-matching lines dim in
 place: a dimmed line is muted (`#9AA0AA`, 7.44:1), never faint, so it stays
 readable while the hits keep body weight; the rail narrows with the search. The
 current hit keeps body weight and
-the `▌` stays the only accent on its line. `esc` closes the band and lands the
-cursor on the current hit with its text selected; zero hits returns the cursor
-to where search opened.
+the `▌` stays the only accent on its line. While the band is open it owns the
+keyboard: printable keys and paste go to the query, the note does not change,
+and no selection slab is painted. `esc` closes the band and lands the cursor on
+the current hit with its text selected; zero hits returns the cursor to where
+search opened.
 
-At 50k lines a plain Python scan is 10–11 ms p95, inside the debounce, so there
-is no index to keep in sync. SQLite FTS5 remains the escape hatch past ~100k
-lines.
+At 50k lines a plain Python scan is 8.5–12.3 ms p95 across three queries (20
+runs each), inside the 120 ms debounce, so there is no index to keep in sync.
+SQLite FTS5 remains the escape hatch past ~100k lines.
 
 ---
 
@@ -446,25 +628,29 @@ PYTHONPATH=src .venv/bin/python scripts/tty_check.py 60x18 80x24 120x40
 PYTHONPATH=src .venv/bin/python scripts/bench_note.py --lines 50000
 ```
 
-Measured on the build machine at 50,000 lines (`bench_note.py`, 2026-12-04):
+Measured on the build machine at 50,000 lines: one
+`bench_note.py --lines 50000` run on 2026-12-04 with no other work running,
+which exited 0 (every budget met):
 
 | Metric | Budget | Measured |
 |---|---|---|
-| Note open (`bench_note.py`) | < 350 ms | ~57 ms |
-| Frame compose | < 3 ms p95 | ~0.46 ms p95 |
-| RSS after open | < 80 MB | ~61 MB |
-| Rail build, 50k lines | off the UI thread | ~0.6 s, in a worker |
-| Render cache build, 50k lines | off the UI thread | ~1.4 s, in the same worker |
-| Typing echo, line 1 and last line | < 16.7 ms p95 | 0.47 ms / 0.44 ms p95; `bench_note.py` gates both |
-| Typing echo at 120×40 (panel) | < 16.7 ms p95 | ~1.1 ms / ~1.5 ms p95; gated too |
+| Note open (`bench_note.py`) | < 350 ms | 71.5 ms |
+| Frame compose | < 3 ms p95 | 0.465 ms p95 (p50 0.384) |
+| RSS after open | < 80 MB | 49.0 MB |
+| Rail build, 50k lines | off the UI thread | 505.8 ms, in a worker |
+| Render cache build, 50k lines | off the UI thread | 1.25 s, in the same worker |
+| Typing echo, line 1 and last line | < 16.7 ms p95 | 0.458 ms / 0.412 ms p95 |
+| Typing echo at 120×40 (panel) | < 16.7 ms p95 | 1.143 ms / 1.614 ms p95 |
 
 A burst of keystrokes is coalesced into one paint of the latest buffer state:
 the request is made per edit, the frame is composed at paint time, and an
 intermediate frame can never win. That is why the caret's row is current after
 a 400-line burst and why the visible slice, not the document, is re-wrapped.
 
-Cold process start is ~280–290 ms wall, of which ~108 ms is Python + Textual
-import. The honest budget is < 350 ms to first frame, not 150 ms.
+A cold `helm --demo --preview 80x24` — a Python process that imports `rich` and
+the note modules but not Textual — took 105–135 ms wall in three runs; the app
+path also imports Textual and the Textual shell. The budget is < 350 ms to first
+frame, and `bench_note.py` measures the model-level open above at 71.5 ms.
 
 `render_frame` never raises for width ≥ 60 and height ≥ 18, returns exactly
 `height` lines, and no line exceeds `width` cells. CJK and emoji are measured in
@@ -499,17 +685,31 @@ fits and tells the truth; the copy is plain; find teaches its own next step;
 archive and undo keep the reader's place; rescue reports what it did; and a
 block pasted at the capture line leaves a capture line (reversed in v0.5).
 
-**v0.5.0 (this release):** the model pivot. The note is chronological: oldest
-day first, today's block last, the capture line the last line of that block,
-`## archive` at the very bottom. `enter` is a plain newline below the caret
-everywhere; the 0.4.2 commit-and-open-above rule and its paste rule are
-removed, and a paste inserts at the caret. A newest-first note is reordered once
-on first open, in memory first and then in one atomic write, with no backup and
-no second store. The CLI and the rail are unchanged. The editor-feel work of
-v0.5 — word wrap, selection, undo runs, scroll margin, caret shape, word
-motion, clipboard, select all, logical Home/End, auto-indent, paragraph
-movement, mouse, hanging indent — is in progress and is specified as it lands,
-not shipped here.
+**v0.5.0 (this release):** two halves. The model pivot: the note is
+chronological — oldest day first, today's block last, the capture line the last
+line of that block, `## archive` at the very bottom. `enter` is a plain newline
+below the caret everywhere; the 0.4.2 commit-and-open-above rule and its paste
+rule are removed, and a paste inserts at the caret. A newest-first note is
+reordered once on first open, in memory first and then in one atomic write, with
+no backup and no second store. The CLI and the rail are unchanged.
+
+The editor-feel half: word-aware soft wrap with one implementation behind the
+caret, the screen and the row map; a painted graphite selection that keeps the
+accent on the caret; undo by typed run with a seam rule and no clock; a steady
+bar caret restored on every exit path; word motion and word delete (with
+`alt-backspace`); paragraph motion on `ctrl-↑/↓`; logical Home/End with the
+first-non-blank toggle; `ctrl-a` select all and `alt-a` select line (a
+deliberate break of the 0.4.2 binding); auto-indent on `enter`; copy, cut and
+paste through OSC 52, a best-effort native fallback and one internal slot, with
+`ctrl-c` no longer quitting outside the resize notice; and a hanging indent for
+wrapped task rows. The keys card shows every key at 60, 80 and 120.
+
+**Not in this build:** mouse handlers (click, drag, double-click, shift-click,
+wheel), and the shell wiring for the scroll margin — the buffer and the frame
+implement and test a margin of two rows at 60×18 and three at 80×24 and 120×40,
+but the app passes none, so the running viewport still uses the v0.4 edge rule.
+The frame publishes the row map the mouse would need; both are named here so no
+later document claims them.
 
 **Cut and never coming back by the back door:** timer, focus score, NOW hero,
 and never a receipt, a sparkline, a week chart, weather or a command palette;

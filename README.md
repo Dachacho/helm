@@ -38,12 +38,29 @@ writes yours over it, `esc` keeps editing with autosave off — and `ctrl-q`
 refuses to exit until you choose. An unreadable note opens read-only: it shows
 the path and `ctrl-l retry`, and no key can overwrite it.
 
+### Editing
+
+helm is a text editor with no mode to enter. `shift-arrow` selects, and the
+selection is painted behind the text as a graphite slab, never a hue, so the
+accent stays on the `▌` caret. Typing replaces it; `esc` clears it. Undo is by
+typed run: `hello` is one step, `hello world` is three, and a paste, a word
+delete or an archive is one step each. `ctrl-←/→` move by word,
+`ctrl-backspace` deletes one, `ctrl-↑/↓` jump between blank lines and day
+markers, `home` goes to the first non-blank cell and then column 0, and `enter`
+continues an indent. `ctrl-a` selects the whole note; `alt-a` selects the line.
+`ctrl-c` and `ctrl-x` copy and cut to the terminal's clipboard through OSC 52
+and to one internal slot, so `ctrl-v` pastes even in a terminal with no
+clipboard; over 100 KB, or when the terminal refuses, the footer says
+`copied inside helm · terminal clipboard skipped`. `ctrl-c` no longer quits.
+Prose wraps by word, and a wrapped task line hangs under its text. There is no
+mouse handling in this release: keys do everything.
+
 ### 80×24
 
 Real output of `helm --demo --preview 80x24`:
 
 ```text
-  helm                                                       fri 4 dec · 03:06
+  helm                                                       fri 4 dec · 13:14
   ────────────────────────────────────────────────────────────────────────────
   wed 25 nov                                                      ctrl-t today
     - [ ] read CSAPP ch 3 · 9d
@@ -74,7 +91,7 @@ Real output of `helm --demo --preview 80x24`:
 The minimum. The note keeps 10 rows and the rail becomes a two-row strip:
 
 ```text
-  helm                                   fri 4 dec · 03:06
+  helm                                   fri 4 dec · 13:14
   ────────────────────────────────────────────────────────
   fri 4 dec                                   ctrl-t today
     - [ ] apply to one job today
@@ -110,11 +127,16 @@ insert mode and no normal mode.
 
 | Key | What it does |
 |---|---|
-| `enter` | newline below the caret; the note is written downward |
-| `↑ ↓ ← →` | one line; `alt-↑ ↓` moves six |
+| `enter` | newline below the caret, continuing an indent; the note is written downward |
+| `↑ ↓ ← →` | one line or character; `alt-↑ ↓` moves six |
 | `pgup` `pgdn` | one viewport |
-| `home` `end` / `ctrl-home` `ctrl-end` | line / note start and end |
-| `shift-arrow` / `ctrl-a` | extend selection / select the line |
+| `home` `end` | first non-blank, then column 0 / logical line end; `ctrl-home` `ctrl-end` note start and end |
+| `shift-arrow` `shift-home` `shift-end` | extend the selection |
+| `ctrl-← →` / `ctrl-shift-← →` | move / extend by a word |
+| `ctrl-↑ ↓` / `ctrl-shift-↑ ↓` | move / extend by a paragraph |
+| `ctrl-backspace` `ctrl-delete` | delete the word before / after the caret, one step |
+| `ctrl-a` / `alt-a` | select the whole note / select the line |
+| `ctrl-c` `ctrl-x` `ctrl-v` | copy / cut / paste; the line when nothing is selected |
 | `tab` | two spaces, never focus |
 | `ctrl-d` | done / undone; on a plain line, promote it to `- [ ]` first |
 | `ctrl-r` | rescue: re-date a stale or future line to today; a plain line gets `nothing to rescue` |
@@ -184,7 +206,8 @@ no database. `helm` without a TTY prints the note path and a hint.
 - No boxes inside boxes. Thin `─` rules, one `▌` cursor bar, one `│` divider at
   wide sizes. Uppercase only for rail section labels.
 - Metadata is dim, content is body, rules are faint. Done lines are struck
-  through, never green.
+  through, never green. A selection is a graphite slab (`#2E323A`) behind the
+  text, so the accent is never in it.
 - Every empty state is written: `type here`,
   `no dates yet — add one to a line`, `no dates — ctrl-d makes a task`,
   `nothing due today`, `no match · esc`,
@@ -213,9 +236,10 @@ buffer; `noterail.py` is the pure projection; `noteui.py` is the exact renderer;
 the note path; `theme.py` holds the colours. `docs/SPEC.md` is the behaviour spec;
 `docs/DESIGN-BRIEF.md` is the v0.4 record.
 
-Measured at 50,000 lines: open ~57 ms, frame compose ~0.46 ms p95, typing
-echo 0.47 ms p95 at line 1 and 0.44 ms p95 at the last line, RSS ~61 MB.
-The rail and render cache are built off the UI thread (~2 s combined).
+Measured at 50,000 lines (`bench_note.py --lines 50000`, 2026-12-04): open
+71.5 ms, frame compose 0.465 ms p95, typing echo 0.458 ms p95 at line 1 and
+0.412 ms p95 at the last line, RSS 49.0 MB. The rail and render cache are built
+off the UI thread (505.8 ms and 1.25 s in a worker).
 `tests/test_gate.py` runs the fast gate; the 50k bench is run by hand.
 
 ## What it refuses
