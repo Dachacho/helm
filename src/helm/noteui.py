@@ -50,23 +50,8 @@ from .note import ARCHIVE_MARKER, parse_marker
 from .notebuf import Pos, row_count, scroll_for, wrap_line
 from .noterail import Rail, RailRow
 from .textutil import fit, truncate
+from .textutil import sanitize_text as _clean
 from .theme import DARK, Palette
-
-try:  # the one sanitiser, owned by the data stream
-    from .textutil import sanitize_text as _clean
-except ImportError:  # pragma: no cover - only until that module lands
-
-    def _clean(text: str) -> str:
-        """Strip C0/C1 controls and expand tabs; no control byte reaches a frame."""
-        if not text:
-            return text
-        expanded = text.replace("\t", "  ")
-        return "".join(
-            char
-            for char in expanded
-            if not (ord(char) < 32 or 0x7F <= ord(char) <= 0x9F)
-        )
-
 
 __all__ = ["Frame", "RenderCache", "render_frame"]
 
@@ -88,8 +73,6 @@ STRIP_ROWS_SMALL = 2
 #: The rail's `when` column: wide enough for `fri 10:00`, `3d late`, `all day`.
 WHEN_COLUMN = 10
 
-#: The keys card: a fixed key column, then the label, at every column count.
-KEY_COLUMN = 18
 #: `ctrl-backspace` (14) plus one cell: the widest key the v0.5 card teaches
 #: must not push its own label out of alignment.
 KEY_COLUMN_TWO = 15
@@ -1344,10 +1327,6 @@ def _card_rows(
                     )
                 )
             rows.append(out)
-    else:
-        for key, label, _ in _KEYS_CARD[: max(0, rooms)]:
-            rows.append(_card_entry(key, label, width, palette, KEY_COLUMN))
-
     rows.append(Text("any key closes", style=palette.quiet))
     return rows[:height]
 
