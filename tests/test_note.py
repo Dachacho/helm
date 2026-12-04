@@ -22,7 +22,6 @@ from helm.note import (
     LineInfo,
     Note,
     archive_lines,
-    capture_index,
     complete_text,
     ensure_capture,
     marker_above,
@@ -346,7 +345,7 @@ def test_capture_on_an_empty_note() -> None:
     lines, index = ensure_capture([], NOW)
     assert lines == [MARKER, ""]
     assert index == 1
-    assert capture_index([], NOW) == 1
+    assert ensure_capture([], NOW)[1] == 1
 
 
 def test_capture_reuses_the_blank_line_at_the_end_of_todays_block() -> None:
@@ -356,7 +355,7 @@ def test_capture_reuses_the_blank_line_at_the_end_of_todays_block() -> None:
     assert once == lines
     assert twice == lines
     assert (index, index_again) == (2, 2)
-    assert capture_index(lines, NOW) == 2
+    assert ensure_capture(lines, NOW)[1] == 2
 
 
 def test_capture_ignores_a_whitespace_only_line() -> None:
