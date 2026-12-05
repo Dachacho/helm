@@ -1,4 +1,4 @@
-# helm v0.4 — one note, one path.
+# helm v0.5 — one note, one path.
 #
 # Copy to ~/.config/helm/config.toml and edit the note path. HELM_NOTE wins over
 # this file, and a missing file simply means ~/helm.md.

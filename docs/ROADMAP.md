@@ -129,3 +129,5 @@ app, a second capture surface.
 
 Every item must pass: *does this help me write the next line and find the one
 that matters, in under 10 seconds?*
+
+v1 (0.5.0) is archived; v2 is a TypeScript rewrite.

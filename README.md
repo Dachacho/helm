@@ -1,3 +1,7 @@
+> **Status: v1, complete — archived.** Successor: a TypeScript rewrite
+> (helm-ts). v0.3 was a dashboard; v0.5 cut it to one note. This repo is frozen
+> as the reference implementation.
+
 # helm
 
 helm is a terminal note that sorts itself. One plain-text file, `~/helm.md`,
@@ -246,10 +250,10 @@ buffer; `noterail.py` is the pure projection; `noteui.py` is the exact renderer;
 the note path; `theme.py` holds the colours. `docs/SPEC.md` is the behaviour spec;
 `docs/DESIGN-BRIEF.md` is the v0.4 record.
 
-Measured at 50,000 lines (`bench_note.py --lines 50000`, 2026-12-04, quiet
-machine): open 48.5 ms, frame compose 0.258 ms p95, typing echo 0.269 ms p95 at
-line 1 and 0.255 ms p95 at the last line, RSS 53.2 MB. The rail and render cache
-are built off the UI thread (311.5 ms and 693.7 ms in a worker).
+Measured at 50,000 lines (`bench_note.py --lines 50000`, 2026-12-06, quiet
+machine): open 56.2 ms, frame compose 0.245 ms p95, typing echo 0.28 ms p95 at
+line 1 and 0.245 ms p95 at the last line, RSS 55.0 MB. The rail and render cache
+are built off the UI thread (307.7 ms and 682.6 ms in a worker).
 `tests/test_gate.py` runs the fast gate; the 50k bench is run by hand.
 
 ## What it refuses
